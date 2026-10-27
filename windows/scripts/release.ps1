@@ -5,7 +5,8 @@
 # release with both files. Set <Version> in src\MegaGlass\MegaGlass.csproj and commit first.
 #
 #   .\scripts\release.ps1 0.1.0
-#   .\scripts\release.ps1 0.1.0 -NotesFile notes.md   # the release text (else generated from the commits)
+#   .\scripts\release.ps1 0.1.0 -NotesFile notes.md   # the release text ({SHA256}: the zip's hash);
+#                                                     # without it, generated from the commits
 #   .\scripts\release.ps1 1.0.0 -Stable               # not a pre-release
 
 [CmdletBinding()]
@@ -41,7 +42,14 @@ git push --quiet origin HEAD "v$Version"
 if ($LASTEXITCODE -ne 0) { throw "git push failed" }
 
 $arguments = @("release", "create", "v$Version", $zip, $sums, "--title", "MegaGlass $Version")
-if ($NotesFile) { $arguments += @("--notes-file", $NotesFile) } else { $arguments += "--generate-notes" }
+if ($NotesFile) {
+    # {SHA256} in the notes becomes the hash of the zip.
+    $notes = Join-Path $dist "release-notes.md"
+    [IO.File]::WriteAllText($notes, (Get-Content $NotesFile -Raw).Replace("{SHA256}", $hash))
+    $arguments += @("--notes-file", $notes)
+} else {
+    $arguments += "--generate-notes"
+}
 if (-not $Stable) { $arguments += "--prerelease" }
 gh @arguments
 if ($LASTEXITCODE -ne 0) { throw "gh release create failed" }
