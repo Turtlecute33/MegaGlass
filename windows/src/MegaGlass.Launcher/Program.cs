@@ -1,0 +1,151 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//
+// The release exe of MegaGlass. A WinUI app is a folder (the Windows App SDK runtime, resources,
+// the engine DLL), so the exe carries that folder, zipped, and unpacks it once for this user into
+// %LOCALAPPDATA%\Programs\MegaGlass\app-<version>. Each start after that only starts the app,
+// with the same command line (links). A newer exe unpacks its own version next to the old one
+// and removes the old one when it is not in use.
+using System.Diagnostics;
+using System.IO.Compression;
+using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+
+namespace MegaGlass.Launcher;
+
+internal static partial class Program
+{
+    private const string Title = "MegaGlass";
+    private const string Marker = ".megaglass-payload";
+
+    [STAThread]
+    private static int Main(string[] args)
+    {
+        try
+        {
+            var assembly = typeof(Program).Assembly;
+            string version = assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+')[0] ?? "0";
+            string payloadHash = assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
+                .FirstOrDefault(a => a.Key == "PayloadSha256")?.Value ?? "";
+            string root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "MegaGlass");
+            string target = Path.Combine(root, "app-" + version);
+
+            // Two starts at the same time (a double click, a link) unpack once.
+            using (var gate = new Mutex(false, @"Local\app.megaglass.launcher"))
+            {
+                try { gate.WaitOne(); } catch (AbandonedMutexException) { }
+                try
+                {
+                    if (!IsInstalled(target, payloadHash)) Install(assembly, root, target, payloadHash);
+                }
+                finally
+                {
+                    gate.ReleaseMutex();
+                }
+            }
+
+            // The app comes to the front as if this exe had started it directly.
+            AllowSetForegroundWindow(-1 /* ASFW_ANY */);
+            var start = new ProcessStartInfo(Path.Combine(target, "MegaGlass.exe")) { UseShellExecute = false, WorkingDirectory = target };
+            foreach (var arg in args) start.ArgumentList.Add(arg);
+            using (Process.Start(start)) { }
+
+            RemoveOtherVersions(root, target);
+            return 0;
+        }
+        catch (Exception error)
+        {
+            MessageBoxW(0, $"MegaGlass could not start.\n\n{error.Message}", Title, 0x10 /* MB_ICONERROR */);
+            return 1;
+        }
+    }
+
+    private static bool IsInstalled(string target, string payloadHash)
+    {
+        string marker = Path.Combine(target, Marker);
+        return File.Exists(Path.Combine(target, "MegaGlass.exe")) && File.Exists(marker)
+            && File.ReadAllText(marker).Trim() == payloadHash;
+    }
+
+    private static void Install(Assembly assembly, string root, string target, string payloadHash)
+    {
+        using var payload = assembly.GetManifestResourceStream("payload.zip")
+            ?? throw new InvalidOperationException("This MegaGlass exe has no app inside. Download it again.");
+        // A damaged download must not become the installed app.
+        if (payloadHash.Length > 0 && Convert.ToHexStringLower(SHA256.HashData(payload)) != payloadHash)
+            throw new InvalidDataException("This MegaGlass exe is damaged. Download it again.");
+        payload.Position = 0;
+
+        Directory.CreateDirectory(root);
+        // Unpacked next to the target and moved into place at the end: a crash or a full disk
+        // leaves no half app behind.
+        string staging = Path.Combine(root, ".unpack-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            ZipFile.ExtractToDirectory(payload, staging);
+            File.WriteAllText(Path.Combine(staging, Marker), payloadHash);
+            if (Directory.Exists(target))
+            {
+                // The same version, damaged or from another build.
+                try { Directory.Delete(target, recursive: true); }
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+                {
+                    throw new IOException("MegaGlass is running. Quit it (right-click its icon in the notification area > Quit), then start it again.", error);
+                }
+            }
+            Directory.Move(staging, target);
+        }
+        finally
+        {
+            if (Directory.Exists(staging)) TryDelete(staging);
+        }
+    }
+
+    /// Older versions, and unpacking leftovers. A version that still runs stays until next time:
+    /// a partial delete would remove files that it still loads.
+    private static void RemoveOtherVersions(string root, string target)
+    {
+        var running = RunningFolders();
+        foreach (var folder in Directory.EnumerateDirectories(root))
+        {
+            string name = Path.GetFileName(folder);
+            if (string.Equals(folder, target, StringComparison.OrdinalIgnoreCase) || running.Contains(Path.GetFullPath(folder))) continue;
+            if (name.StartsWith("app-", StringComparison.OrdinalIgnoreCase) || name.StartsWith(".unpack-", StringComparison.Ordinal))
+            {
+                TryDelete(folder);
+            }
+        }
+    }
+
+    /// The folders of the MegaGlass processes of this user.
+    private static HashSet<string> RunningFolders()
+    {
+        var folders = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var process in Process.GetProcessesByName("MegaGlass"))
+        {
+            try
+            {
+                if (process.MainModule?.FileName is { } path && Path.GetDirectoryName(path) is { } folder) folders.Add(Path.GetFullPath(folder));
+            }
+            catch (Exception error) when (error is System.ComponentModel.Win32Exception or InvalidOperationException) { }
+            finally
+            {
+                process.Dispose();
+            }
+        }
+        return folders;
+    }
+
+    private static void TryDelete(string folder)
+    {
+        try { Directory.Delete(folder, recursive: true); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+    }
+
+    [LibraryImport("user32.dll", StringMarshalling = StringMarshalling.Utf16)]
+    private static partial int MessageBoxW(nint owner, string text, string caption, uint type);
+
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool AllowSetForegroundWindow(int processId);
+}

@@ -6,6 +6,7 @@
 # code (Native AOT): it starts fast and needs no JIT.
 #
 #   .\scripts\build-app.ps1              # build into dist\win-x64
+#   .\scripts\build-app.ps1 -Exe         # and pack it into dist\MegaGlass-windows-<version>.exe (the release)
 #   .\scripts\build-app.ps1 -Zip         # and package dist\MegaGlass-windows-<version>.zip
 #   .\scripts\build-app.ps1 -Run         # and start it
 #   .\scripts\build-app.ps1 -SkipNative  # use the MegaGlass.Native.dll already in build\native
@@ -15,6 +16,7 @@
 
 [CmdletBinding()]
 param(
+    [switch]$Exe,
     [switch]$Zip,
     [switch]$Run,
     [switch]$SkipNative,
@@ -49,12 +51,33 @@ if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed with exit code $LASTEXIT
 
 # Debug symbols are not part of the app.
 Get-ChildItem $output -Filter *.pdb | Remove-Item
-$exe = Join-Path $output "MegaGlass.exe"
+$appExe = Join-Path $output "MegaGlass.exe"
 $sizeMb = [math]::Round(((Get-ChildItem $output -Recurse -File | Measure-Object Length -Sum).Sum) / 1MB, 1)
-Write-Host "Built $exe ($sizeMb MB with the runtime)" -ForegroundColor Green
+Write-Host "Built $appExe ($sizeMb MB with the runtime)" -ForegroundColor Green
+$version = (Get-Item $appExe).VersionInfo.ProductVersion.Split('+')[0]
+
+if ($Exe) {
+    # One exe for the release: the launcher (src\MegaGlass.Launcher) carries the app folder,
+    # zipped, and unpacks it once into %LOCALAPPDATA%\Programs\MegaGlass.
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $payload = Join-Path $root "build\payload.zip"
+    New-Item -ItemType Directory -Force (Split-Path $payload) | Out-Null
+    Remove-Item $payload -ErrorAction SilentlyContinue
+    [IO.Compression.ZipFile]::CreateFromDirectory($output, $payload, [IO.Compression.CompressionLevel]::Optimal, $false)
+    $payloadHash = (Get-FileHash $payload -Algorithm SHA256).Hash.ToLowerInvariant()
+    $launcher = Join-Path $root "build\launcher"
+    Remove-Item $launcher -Recurse -Force -ErrorAction SilentlyContinue
+    dotnet publish (Join-Path $root "src\MegaGlass.Launcher\MegaGlass.Launcher.csproj") -c $Configuration -r win-x64 -o $launcher `
+        --nologo "-p:PayloadZip=$payload" "-p:PayloadHash=$payloadHash" "-p:Version=$version"
+    if ($LASTEXITCODE -ne 0) { throw "The launcher did not build (exit code $LASTEXITCODE)" }
+    $release = Join-Path $root "dist\MegaGlass-windows-$version.exe"
+    Copy-Item (Join-Path $launcher "MegaGlass.exe") $release -Force
+    $exeMb = [math]::Round((Get-Item $release).Length / 1MB, 1)
+    Write-Host "Packed $release ($exeMb MB)" -ForegroundColor Green
+    Write-Host "SHA-256 $((Get-FileHash $release -Algorithm SHA256).Hash.ToLowerInvariant())"
+}
 
 if ($Zip) {
-    $version = (Get-Item $exe).VersionInfo.ProductVersion.Split('+')[0]
     $archive = Join-Path $root "dist\MegaGlass-windows-$version.zip"
     Remove-Item $archive -ErrorAction SilentlyContinue
     Compress-Archive -Path (Join-Path $output "*") -DestinationPath $archive
@@ -63,4 +86,4 @@ if ($Zip) {
     Write-Host "SHA-256 $hash"
 }
 
-if ($Run) { Start-Process $exe }
+if ($Run) { Start-Process $appExe }

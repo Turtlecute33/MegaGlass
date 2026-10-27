@@ -48,16 +48,19 @@ Also on macOS: [MegaGlass-macOS](https://github.com/Turtlecute33/MegaGlass-macOS
 
 ## Install
 
-Download `MegaGlass-windows-<version>.zip` from
-[Releases](https://github.com/Turtlecute33/MegaGlass-Windows/releases), unzip it into a folder of
-your choice (for example `%LOCALAPPDATA%\Programs\MegaGlass`) and run `MegaGlass.exe`. It needs
-no installer, no administrator rights and no runtime: .NET and the Windows App SDK are inside the
-folder. To update, quit MegaGlass and replace the folder; your login and settings stay.
+Download `MegaGlass-windows-<version>.exe` from
+[Releases](https://github.com/Turtlecute33/MegaGlass-Windows/releases) and run it. That is all: no
+installer, no administrator rights and no runtime to install.
+
+The exe carries the app. The first time, it unpacks the app for your user into
+`%LOCALAPPDATA%\Programs\MegaGlass` (less than a second), then starts it; after that it only starts
+it. Keep the exe where you like, or pin MegaGlass to Start or the taskbar once it runs. To update,
+quit MegaGlass and run the exe of the new version; your login and settings stay.
 
 MegaGlass is alpha software. Keep a copy of important files.
 
-Before you run it, check the zip. Its SHA-256 is in `SHA256SUMS` on the release page; compare it
-with the output of `Get-FileHash MegaGlass-windows-<version>.zip` in PowerShell.
+Before you run it, check the exe. Its SHA-256 is in `SHA256SUMS` on the release page; compare it
+with the output of `Get-FileHash MegaGlass-windows-<version>.exe` in PowerShell.
 
 The app is not signed with a code-signing certificate. On the first start, Microsoft Defender
 SmartScreen can show "Windows protected your PC": click **More info**, then **Run anyway**.
@@ -66,7 +69,8 @@ SmartScreen can show "Windows protected your PC": click **More info**, then **Ru
 <summary><b>Uninstall</b></summary>
 
 1. Log out in MegaGlass. Deleting the app does not end the session on the MEGA server.
-2. Quit MegaGlass (right-click the icon in the notification area > Quit) and delete its folder.
+2. Quit MegaGlass (right-click the icon in the notification area > Quit). Delete
+   `%LOCALAPPDATA%\Programs\MegaGlass` (the app) and the exe that you downloaded.
 3. Delete `%LOCALAPPDATA%\MegaGlass` (the engine data and caches).
 4. In Credential Manager (Windows credentials), remove the items that start with
    `app.megaglass.session` and `app.megaglass.bypass`.
@@ -128,7 +132,7 @@ SDK, and git.
 .\scripts\bootstrap.ps1      # MEGA SDK (pinned) with patches\
 .\scripts\build-deps.ps1     # curl, OpenSSL, Crypto++, libsodium, libuv, ICU, SQLite from source (long, once)
 .\scripts\build-native.ps1   # build\native\MegaGlass.Native.dll: the SDK and the C interface for the app
-.\scripts\build-app.ps1      # dist\win-x64\MegaGlass.exe, Native AOT, self-contained (-Zip packages it, -Run starts it)
+.\scripts\build-app.ps1      # dist\win-x64\MegaGlass.exe, Native AOT, self-contained (-Exe packs the release exe, -Run starts it)
 ```
 
 `build-app.ps1` runs the first three scripts again. They do nothing when `Vendor\` already has the
@@ -168,9 +172,10 @@ differences on purpose, and what is not checked yet.
 <summary><b>Releases</b></summary>
 
 Set `<Version>` in `src\MegaGlass\MegaGlass.csproj` and commit. Then run
-`.\scripts\release.ps1 <version>`. It builds the app, packs `MegaGlass-windows-<version>.zip`
-and `SHA256SUMS`, tags `v<version>` and publishes the GitHub release (a pre-release while
-MegaGlass is alpha).
+`.\scripts\release.ps1 <version>`. It builds the app, packs it into the single
+`MegaGlass-windows-<version>.exe` (`src\MegaGlass.Launcher`: the app folder, zipped, with its
+SHA-256, unpacked on first run) and writes `SHA256SUMS`, tags `v<version>` and publishes the GitHub
+release (a pre-release while MegaGlass is alpha).
 
 </details>
 
@@ -202,6 +207,7 @@ MegaGlass is alpha).
 | `src/MegaGlass/UI` | Window shell (sidebar), styles, platform helpers |
 | `patches/` | SDK patches: local names in folder downloads; faster stream jumps; UTF-8 paths for the thumbnail processor (the SDK gives UTF-16 bytes on Windows); the toolset for Ninja and Visual Studio 2022 builds |
 | `scripts/` | Bootstrap, dependency build, native build, app build, icon, notices |
+| `src/MegaGlass.Launcher` | The release exe: carries the app and unpacks it on first run |
 | `tests/`, `tools/` | xUnit tests; the engine benchmark |
 
 Not included: File Explorer integration (overlay icons and context menus need a signed shell
