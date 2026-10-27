@@ -48,35 +48,46 @@ Also on macOS: [MegaGlass-macOS](https://github.com/Turtlecute33/MegaGlass-macOS
 
 ## Install
 
-Download `MegaGlass-windows-<version>.exe` from
-[Releases](https://github.com/Turtlecute33/MegaGlass-Windows/releases) and run it. That is all: no
-installer, no administrator rights and no runtime to install.
+Download `MegaGlass-windows-<version>-setup.exe` from
+[Releases](https://github.com/Turtlecute33/MegaGlass-Windows/releases) and run it. It installs
+MegaGlass for your user into `%LOCALAPPDATA%\Programs\MegaGlass`, with no administrator rights and
+no runtime to install, and adds it to the Start menu and to Settings > Apps. To update, run the
+setup of the new version; your login and settings stay.
 
-The exe carries the app. The first time, it unpacks the app for your user into
-`%LOCALAPPDATA%\Programs\MegaGlass` (less than a second), then starts it; after that it only starts
-it. Keep the exe where you like, or pin MegaGlass to Start or the taskbar once it runs. To update,
-quit MegaGlass and run the exe of the new version; your login and settings stay.
+**Portable**: `MegaGlass-windows-<version>.exe` is the app in one exe, with no setup. The first
+time, it unpacks the app for your user into `%LOCALAPPDATA%\Programs\MegaGlass` (less than a
+second), then starts it; after that it only starts it. Keep the exe where you like, or pin
+MegaGlass to Start or the taskbar once it runs. To update, quit MegaGlass and run the exe of the
+new version. If you run the setup later, the installed app takes the place of the unpacked one.
 
 MegaGlass is alpha software. Keep a copy of important files.
 
-Before you run it, check the exe. Its SHA-256 is in `SHA256SUMS` on the release page; compare it
-with the output of `Get-FileHash MegaGlass-windows-<version>.exe` in PowerShell.
+Before you run a download, check it. Its SHA-256 is in `SHA256SUMS` on the release page; compare it
+with the output of `Get-FileHash <file>` in PowerShell.
 
-The app is not signed with a code-signing certificate. On the first start, Microsoft Defender
-SmartScreen can show "Windows protected your PC": click **More info**, then **Run anyway**.
+The setup and the app are not signed with a code-signing certificate. On the first start,
+Microsoft Defender SmartScreen can show "Windows protected your PC": click **More info**, then
+**Run anyway**.
 
 <details>
 <summary><b>Uninstall</b></summary>
 
 1. Log out in MegaGlass. Deleting the app does not end the session on the MEGA server.
-2. Quit MegaGlass (right-click the icon in the notification area > Quit). Delete
-   `%LOCALAPPDATA%\Programs\MegaGlass` (the app) and the exe that you downloaded.
-3. Delete `%LOCALAPPDATA%\MegaGlass` (the engine data and caches).
-4. In Credential Manager (Windows credentials), remove the items that start with
-   `app.megaglass.session` and `app.megaglass.bypass`.
-5. If you turned them on: Settings > Apps > Default apps no longer lists MegaGlass once you delete
-   `HKEY_CURRENT_USER\Software\Clients\StartMenuInternet\MegaGlass`; the `mega` link handler is
-   `HKEY_CURRENT_USER\Software\Classes\mega`.
+2. If MegaGlass is your default web browser, choose another one in Settings > Apps > Default apps.
+3. Settings > Apps > Installed apps > MegaGlass > Uninstall. It removes the app and its link
+   registrations, and asks whether to delete your data too: the engine data, the caches and the
+   items in Credential Manager.
+
+With the portable exe, do step 3 by hand:
+
+- Quit MegaGlass (right-click the icon in the notification area > Quit). Delete
+  `%LOCALAPPDATA%\Programs\MegaGlass` (the app) and the exe that you downloaded.
+- Delete `%LOCALAPPDATA%\MegaGlass` (the engine data and caches).
+- In Credential Manager (Windows credentials), remove the items that start with
+  `app.megaglass.session` and `app.megaglass.bypass`.
+- If you turned them on: Settings > Apps > Default apps no longer lists MegaGlass once you delete
+  `HKEY_CURRENT_USER\Software\Clients\StartMenuInternet\MegaGlass`; the `mega` link handler is
+  `HKEY_CURRENT_USER\Software\Classes\mega`.
 
 </details>
 
@@ -126,13 +137,13 @@ SmartScreen can show "Windows protected your PC": click **More info**, then **Ru
 
 Requirements: Windows 10 or 11 x64, Visual Studio 2022 or its Build Tools with the
 **Desktop development with C++** workload (MSVC, CMake, Ninja and the Windows SDK), the .NET 10
-SDK, and git.
+SDK, and git. The setup also needs Inno Setup 6 (`winget install JRSoftware.InnoSetup`).
 
 ```powershell
 .\scripts\bootstrap.ps1      # MEGA SDK (pinned) with patches\
 .\scripts\build-deps.ps1     # curl, OpenSSL, Crypto++, libsodium, libuv, ICU, SQLite from source (long, once)
 .\scripts\build-native.ps1   # build\native\MegaGlass.Native.dll: the SDK and the C interface for the app
-.\scripts\build-app.ps1      # dist\win-x64\MegaGlass.exe, Native AOT, self-contained (-Exe packs the release exe, -Run starts it)
+.\scripts\build-app.ps1      # dist\win-x64\MegaGlass.exe, Native AOT, self-contained (-Setup builds the setup, -Exe the portable exe, -Run starts it)
 ```
 
 `build-app.ps1` runs the first three scripts again. They do nothing when `Vendor\` already has the
@@ -172,9 +183,10 @@ differences on purpose, and what is not checked yet.
 <summary><b>Releases</b></summary>
 
 Set `<Version>` in `src\MegaGlass\MegaGlass.csproj` and commit. Then run
-`.\scripts\release.ps1 <version>`. It builds the app, packs it into the single
+`.\scripts\release.ps1 <version>`. It builds the app, the setup
+`MegaGlass-windows-<version>-setup.exe` (`installer\MegaGlass.iss`, Inno Setup) and the portable
 `MegaGlass-windows-<version>.exe` (`src\MegaGlass.Launcher`: the app folder, zipped, with its
-SHA-256, unpacked on first run) and writes `SHA256SUMS`, tags `v<version>` and publishes the GitHub
+SHA-256, unpacked on first run), writes `SHA256SUMS`, tags `v<version>` and publishes the GitHub
 release (a pre-release while MegaGlass is alpha).
 
 </details>
@@ -207,7 +219,8 @@ release (a pre-release while MegaGlass is alpha).
 | `src/MegaGlass/UI` | Window shell (sidebar), styles, platform helpers |
 | `patches/` | SDK patches: local names in folder downloads; faster stream jumps; UTF-8 paths for the thumbnail processor (the SDK gives UTF-16 bytes on Windows); the toolset for Ninja and Visual Studio 2022 builds |
 | `scripts/` | Bootstrap, dependency build, native build, app build, icon, notices |
-| `src/MegaGlass.Launcher` | The release exe: carries the app and unpacks it on first run |
+| `installer/` | The setup (Inno Setup): installs for the user with no administrator rights; its uninstaller also removes the link registrations and, on request, the data |
+| `src/MegaGlass.Launcher` | The portable exe: carries the app and unpacks it on first run |
 | `tests/`, `tools/` | xUnit tests; the engine benchmark |
 
 Not included: File Explorer integration (overlay icons and context menus need a signed shell

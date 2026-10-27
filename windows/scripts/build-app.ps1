@@ -6,17 +6,20 @@
 # code (Native AOT): it starts fast and needs no JIT.
 #
 #   .\scripts\build-app.ps1              # build into dist\win-x64
-#   .\scripts\build-app.ps1 -Exe         # and pack it into dist\MegaGlass-windows-<version>.exe (the release)
+#   .\scripts\build-app.ps1 -Exe         # and pack it into dist\MegaGlass-windows-<version>.exe (the portable release)
+#   .\scripts\build-app.ps1 -Setup       # and build the installer dist\MegaGlass-windows-<version>-setup.exe
 #   .\scripts\build-app.ps1 -Zip         # and package dist\MegaGlass-windows-<version>.zip
 #   .\scripts\build-app.ps1 -Run         # and start it
 #   .\scripts\build-app.ps1 -SkipNative  # use the MegaGlass.Native.dll already in build\native
 #   .\scripts\build-app.ps1 -NoAot       # JIT build with ReadyToRun code instead of Native AOT
 #
-# Requires the .NET 10 SDK and Visual Studio 2022 (Build Tools are enough) with the C++ workload.
+# Requires the .NET 10 SDK and Visual Studio 2022 (Build Tools are enough) with the C++ workload;
+# -Setup also Inno Setup 6 (winget install JRSoftware.InnoSetup).
 
 [CmdletBinding()]
 param(
     [switch]$Exe,
+    [switch]$Setup,
     [switch]$Zip,
     [switch]$Run,
     [switch]$SkipNative,
@@ -75,6 +78,23 @@ if ($Exe) {
     $exeMb = [math]::Round((Get-Item $release).Length / 1MB, 1)
     Write-Host "Packed $release ($exeMb MB)" -ForegroundColor Green
     Write-Host "SHA-256 $((Get-FileHash $release -Algorithm SHA256).Hash.ToLowerInvariant())"
+}
+
+if ($Setup) {
+    # The installer (installer\MegaGlass.iss). Inno Setup's compiler is on PATH or where its
+    # installer puts it, for this user or for all users.
+    $iscc = (Get-Command ISCC.exe -ErrorAction SilentlyContinue).Source
+    if (-not $iscc) {
+        $iscc = @("$env:LOCALAPPDATA\Programs", ${env:ProgramFiles(x86)}, $env:ProgramFiles) |
+            ForEach-Object { Join-Path $_ "Inno Setup 6\ISCC.exe" } | Where-Object { Test-Path $_ } | Select-Object -First 1
+    }
+    if (-not $iscc) { throw "Inno Setup 6 was not found. Install it: winget install JRSoftware.InnoSetup" }
+    & $iscc /Q "/DSourceDir=$output" "/DOutputDir=$(Join-Path $root 'dist')" "/DAppVersion=$version" (Join-Path $root "installer\MegaGlass.iss")
+    if ($LASTEXITCODE -ne 0) { throw "The installer did not build (exit code $LASTEXITCODE)" }
+    $setupExe = Join-Path $root "dist\MegaGlass-windows-$version-setup.exe"
+    $setupMb = [math]::Round((Get-Item $setupExe).Length / 1MB, 1)
+    Write-Host "Built $setupExe ($setupMb MB)" -ForegroundColor Green
+    Write-Host "SHA-256 $((Get-FileHash $setupExe -Algorithm SHA256).Hash.ToLowerInvariant())"
 }
 
 if ($Zip) {

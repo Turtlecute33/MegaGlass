@@ -1,12 +1,13 @@
 # SPDX-License-Identifier: GPL-3.0-only
 #
-# Publishes release <version>: builds the app and packs it into the single exe
-# MegaGlass-windows-<version>.exe (build-app.ps1 -Exe), writes SHA256SUMS, tags v<version> and
-# creates the GitHub release with both files. Set <Version> in src\MegaGlass\MegaGlass.csproj and
-# commit first.
+# Publishes release <version>: builds the app, the installer MegaGlass-windows-<version>-setup.exe
+# (build-app.ps1 -Setup) and the portable single exe MegaGlass-windows-<version>.exe
+# (build-app.ps1 -Exe), writes SHA256SUMS, tags v<version> and creates the GitHub release with the
+# three files. Set <Version> in src\MegaGlass\MegaGlass.csproj and commit first.
 #
 #   .\scripts\release.ps1 0.1.0
-#   .\scripts\release.ps1 0.1.0 -NotesFile notes.md   # the release text ({SHA256}: the exe's hash);
+#   .\scripts\release.ps1 0.1.0 -NotesFile notes.md   # the release text ({SETUP_SHA256}: the setup's
+#                                                     # hash, {SHA256}: the portable exe's hash);
 #                                                     # without it, generated from the commits
 #   .\scripts\release.ps1 1.0.0 -Stable               # not a pre-release
 
@@ -27,26 +28,29 @@ $projectVersion = ($project.Project.PropertyGroup | Where-Object { $_.Version } 
 if ($projectVersion -ne $Version) { throw "src\MegaGlass\MegaGlass.csproj has version $projectVersion, not $Version." }
 if (git tag --list "v$Version") { throw "The tag v$Version exists already." }
 
-& (Join-Path $PSScriptRoot "build-app.ps1") -Exe
+& (Join-Path $PSScriptRoot "build-app.ps1") -Exe -Setup
 
 $dist = Join-Path $root "dist"
+$setupExe = Join-Path $dist "MegaGlass-windows-$Version-setup.exe"
 $exe = Join-Path $dist "MegaGlass-windows-$Version.exe"
-if (-not (Test-Path $exe)) { throw "$exe was not built." }
+foreach ($file in $setupExe, $exe) { if (-not (Test-Path $file)) { throw "$file was not built." } }
+$setupHash = (Get-FileHash $setupExe -Algorithm SHA256).Hash.ToLowerInvariant()
 $hash = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLowerInvariant()
 $sums = Join-Path $dist "SHA256SUMS"
 # The format of sha256sum: the hash, two spaces, the file name; LF line ends.
-[IO.File]::WriteAllText($sums, "$hash  $(Split-Path $exe -Leaf)`n")
-Write-Host "SHA-256 $hash"
+[IO.File]::WriteAllText($sums, "$setupHash  $(Split-Path $setupExe -Leaf)`n$hash  $(Split-Path $exe -Leaf)`n")
+Write-Host "SHA-256 $setupHash (setup)"
+Write-Host "SHA-256 $hash (portable)"
 
 git tag "v$Version"
 git push --quiet origin HEAD "v$Version"
 if ($LASTEXITCODE -ne 0) { throw "git push failed" }
 
-$arguments = @("release", "create", "v$Version", $exe, $sums, "--title", "MegaGlass $Version")
+$arguments = @("release", "create", "v$Version", $setupExe, $exe, $sums, "--title", "MegaGlass $Version")
 if ($NotesFile) {
-    # {SHA256} in the notes becomes the hash of the exe.
+    # {SETUP_SHA256} and {SHA256} in the notes become the hashes of the setup and of the portable exe.
     $notes = Join-Path $dist "release-notes.md"
-    [IO.File]::WriteAllText($notes, (Get-Content $NotesFile -Raw).Replace("{SHA256}", $hash))
+    [IO.File]::WriteAllText($notes, (Get-Content $NotesFile -Raw).Replace("{SETUP_SHA256}", $setupHash).Replace("{SHA256}", $hash))
     $arguments += @("--notes-file", $notes)
 } else {
     $arguments += "--generate-notes"
