@@ -1,0 +1,144 @@
+<?xml version="1.0" encoding="utf-8"?>
+<UserControl
+    x:Class="MegaGlass.Features.Tray.TrayFlyout"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:MegaGlass.Features.Tray"
+    xmlns:transfers="using:MegaGlass.Features.Transfers"
+    VerticalAlignment="Top">
+
+    <StackPanel
+        x:Name="Root"
+        Width="340"
+        Padding="16"
+        Spacing="14">
+        <Grid ColumnSpacing="8">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <FontIcon
+                FontSize="16"
+                Foreground="{ThemeResource MegaRedBrush}"
+                Glyph="&#xE753;" />
+            <TextBlock
+                Grid.Column="1"
+                AutomationProperties.HeadingLevel="Level1"
+                Style="{StaticResource BodyStrongTextBlockStyle}"
+                Text="MegaGlass" />
+            <TextBlock
+                Grid.Column="2"
+                VerticalAlignment="Center"
+                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                Style="{StaticResource CaptionTextBlockStyle}"
+                Text="{x:Bind Status.StatusText, Mode=OneWay}" />
+        </Grid>
+
+        <Border
+            Padding="12"
+            Style="{StaticResource CardStyle}"
+            Visibility="{x:Bind Status.ShowsTransfers, Mode=OneWay}">
+            <StackPanel Spacing="8">
+                <StackPanel Orientation="Horizontal" Spacing="12">
+                    <StackPanel
+                        AutomationProperties.Name="Download speed"
+                        Opacity="{x:Bind Status.DownloadSpeedOpacity, Mode=OneWay}"
+                        Orientation="Horizontal"
+                        Spacing="4">
+                        <FontIcon FontSize="12" Glyph="&#xE74B;" />
+                        <TextBlock
+                            MinWidth="78"
+                            Style="{StaticResource CaptionTextBlockStyle}"
+                            Text="{x:Bind Status.DownloadSpeedText, Mode=OneWay}" />
+                    </StackPanel>
+                    <StackPanel
+                        AutomationProperties.Name="Upload speed"
+                        Opacity="{x:Bind Status.UploadSpeedOpacity, Mode=OneWay}"
+                        Orientation="Horizontal"
+                        Spacing="4">
+                        <FontIcon FontSize="12" Glyph="&#xE74A;" />
+                        <TextBlock
+                            MinWidth="78"
+                            Style="{StaticResource CaptionTextBlockStyle}"
+                            Text="{x:Bind Status.UploadSpeedText, Mode=OneWay}" />
+                    </StackPanel>
+                </StackPanel>
+                <ItemsRepeater ItemsSource="{x:Bind Status.TopTransfers}">
+                    <ItemsRepeater.Layout>
+                        <StackLayout Spacing="8" />
+                    </ItemsRepeater.Layout>
+                    <ItemsRepeater.ItemTemplate>
+                        <DataTemplate x:DataType="transfers:TransferItem">
+                            <StackPanel Spacing="3">
+                                <TextBlock
+                                    MaxLines="1"
+                                    Style="{StaticResource CaptionTextBlockStyle}"
+                                    Text="{x:Bind Name, Mode=OneWay}"
+                                    TextTrimming="CharacterEllipsis" />
+                                <ProgressBar
+                                    AutomationProperties.Name="{x:Bind Name, Mode=OneWay}"
+                                    Maximum="1"
+                                    ShowPaused="{x:Bind IsPaused, Mode=OneWay}"
+                                    Value="{x:Bind Progress, Mode=OneWay}" />
+                            </StackPanel>
+                        </DataTemplate>
+                    </ItemsRepeater.ItemTemplate>
+                </ItemsRepeater>
+                <TextBlock
+                    Style="{StaticResource SecondaryTextStyle}"
+                    Text="{x:Bind Status.MoreText, Mode=OneWay}"
+                    Visibility="{x:Bind Status.ShowsMore, Mode=OneWay}" />
+            </StackPanel>
+        </Border>
+
+        <Grid ColumnSpacing="8" Visibility="{x:Bind Status.ShowsSyncs, Mode=OneWay}">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+            <FontIcon FontSize="14" Glyph="&#xE895;" />
+            <TextBlock
+                Grid.Column="1"
+                Style="{StaticResource CaptionTextBlockStyle}"
+                Text="{x:Bind Status.SyncText, Mode=OneWay}"
+                TextWrapping="Wrap" />
+        </Grid>
+
+        <StackPanel Spacing="4" Visibility="{x:Bind Status.ShowsStorage, Mode=OneWay}">
+            <ProgressBar
+                AutomationProperties.Name="Storage used"
+                Foreground="{x:Bind local:TrayFlyout.UsageBrush(Status.StorageFraction), Mode=OneWay}"
+                Maximum="1"
+                Value="{x:Bind Status.StorageFraction, Mode=OneWay}" />
+            <TextBlock Style="{StaticResource SecondaryTextStyle}" Text="{x:Bind Status.StorageText, Mode=OneWay}" />
+        </StackPanel>
+
+        <Rectangle Height="1" Fill="{ThemeResource DividerStrokeColorDefaultBrush}" />
+
+        <Grid ColumnSpacing="8">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <Button
+                x:Name="OpenButton"
+                Click="OnOpenClick"
+                Content="Open MegaGlass"
+                Style="{StaticResource AccentButtonStyle}" />
+            <Button
+                Grid.Column="1"
+                Click="OnPauseClick"
+                Content="{x:Bind Status.PauseButtonText, Mode=OneWay}"
+                ToolTipService.ToolTip="{x:Bind local:TrayFlyout.PauseTip(Status.PauseButtonText), Mode=OneWay}"
+                Visibility="{x:Bind Status.ShowsPauseButton, Mode=OneWay}" />
+            <Button
+                Grid.Column="3"
+                Click="OnQuitClick"
+                Content="Quit"
+                ToolTipService.ToolTip="Quit MegaGlass" />
+        </Grid>
+    </StackPanel>
+</UserControl>

@@ -1,0 +1,221 @@
+<div align="center">
+
+<img src="docs/logo.svg" width="96" alt="MegaGlass logo">
+
+# MegaGlass
+
+**Open-source MEGA cloud client for Windows.**<br>
+Native, fast and private, with a Fluent (WinUI 3) interface. No telemetry in the app.
+
+[![Windows 10 1809+ and 11](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4?logo=windows&logoColor=white)](#install)
+[![MEGA SDK](https://img.shields.io/badge/MEGA%20SDK-10.21.0-D21F24)](https://github.com/meganz/sdk)
+[![Release](https://img.shields.io/github/v/release/Turtlecute33/MegaGlass-Windows?include_prereleases&color=D21F24)](https://github.com/Turtlecute33/MegaGlass-Windows/releases)
+[![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-blue)](LICENSE)
+
+<img src="docs/banner.png" width="100%" alt="MegaGlass for Windows: an open folder link in the grid view, and a photo in a preview window">
+
+</div>
+
+## About
+
+MegaGlass is an unofficial client for [MEGA](https://mega.io) cloud storage on Windows 10 (1809)
+and Windows 11, x64. It uses the official MEGA C++ SDK, the same engine as the MEGA desktop and
+mobile apps, with desktop transfer settings. The interface is WinUI 3 with Mica, in C# on .NET 10.
+Chat and meetings are not included.
+
+Also on macOS: [MegaGlass-macOS](https://github.com/Turtlecute33/MegaGlass-macOS), and on Android:
+[MegaGlass-Android](https://github.com/Turtlecute33/MegaGlass-Android).
+
+## Features
+
+- **Cloud Drive**: list and grid views, thumbnails, search, sort, labels, favourites, Recents,
+  Backups, Rubbish Bin and file versions, with a details pane as in File Explorer.
+- **Fast transfers**: 8 connections in each direction and hardware AES (AES-NI). Pause, resume,
+  retry and move to top. Drag files and folders from File Explorer to upload them.
+- **Previews**: images, video and audio streaming, PDF and text, in their own windows.
+- **MEGA links**: open many file and folder links at the same time, with or without an account.
+  Download them or import them to your Cloud Drive. Password-protected links work too.
+- **Links from other apps**: `mega://` links, drag and drop, an opt-in clipboard watch and an
+  optional browser router (choose MegaGlass as the default browser: MEGA and protector links open
+  here, all other links go to your browser).
+- **Bypass**: opens links behind link protectors and shorteners. It asks you only when all
+  services fail.
+- **Sync and backup**: two-way sync and one-way backup, with issue reports.
+- **Sharing**: public links (expiry date and password on Pro), shared folders and contacts.
+- **Account**: storage and transfer quota, two-factor authentication and password change.
+- **Notification area**: transfer and sync status. Transfers and syncs continue when you close
+  the window.
+
+## Install
+
+Download `MegaGlass-windows-<version>.zip` from
+[Releases](https://github.com/Turtlecute33/MegaGlass-Windows/releases), unzip it into a folder of
+your choice (for example `%LOCALAPPDATA%\Programs\MegaGlass`) and run `MegaGlass.exe`. It needs
+no installer, no administrator rights and no runtime: .NET and the Windows App SDK are inside the
+folder. To update, quit MegaGlass and replace the folder; your login and settings stay.
+
+MegaGlass is alpha software. Keep a copy of important files.
+
+Before you run it, check the zip. Its SHA-256 is in `SHA256SUMS` on the release page; compare it
+with the output of `Get-FileHash MegaGlass-windows-<version>.zip` in PowerShell.
+
+The app is not signed with a code-signing certificate. On the first start, Microsoft Defender
+SmartScreen can show "Windows protected your PC": click **More info**, then **Run anyway**.
+
+<details>
+<summary><b>Uninstall</b></summary>
+
+1. Log out in MegaGlass. Deleting the app does not end the session on the MEGA server.
+2. Quit MegaGlass (right-click the icon in the notification area > Quit) and delete its folder.
+3. Delete `%LOCALAPPDATA%\MegaGlass` (the engine data and caches).
+4. In Credential Manager (Windows credentials), remove the items that start with
+   `app.megaglass.session` and `app.megaglass.bypass`.
+5. If you turned them on: Settings > Apps > Default apps no longer lists MegaGlass once you delete
+   `HKEY_CURRENT_USER\Software\Clients\StartMenuInternet\MegaGlass`; the `mega` link handler is
+   `HKEY_CURRENT_USER\Software\Classes\mega`.
+
+</details>
+
+## Privacy
+
+- No telemetry or analytics in the app.
+- The MEGA SDK sends some diagnostic events to MEGA, for example load times and errors. The SDK
+  has no setting to turn them off.
+- Your files are encrypted on your PC before upload.
+- The session token and the API keys are in the Windows Credential Manager, for this PC only (they
+  do not roam with your profile). The app never stores your password.
+- Copied MEGA links stay on this PC: they are kept out of the clipboard history, the cloud
+  clipboard and clipboard managers.
+- Bypass sends protector links only to the services that you enable. It never sends your MEGA
+  links.
+
+<details>
+<summary><b>Privacy and security details</b></summary>
+
+- **SDK reports**: each time the account or a folder link loads, the SDK sends the load time and
+  the item count. It also sends error events, for example a file that it cannot decrypt, or a
+  sync or database problem.
+- **Bypass**: it opens each protector link and its result pages from your internet address, in
+  private WebView2 pages with no stored cookies, no pop-ups and no downloads. It sends the link,
+  and each link that a locker gives back (not the MEGA links), to the enabled third-party
+  services. These services have their own privacy policies. An API key goes only to its own API
+  host, never on a redirect to another host.
+- **Local network**: Bypass blocks addresses on this PC and on the local network, by number or by
+  local name, also for the requests of a web page.
+- **Clipboard watch**: off by default. It reads a copy only when it contains a web address, and
+  never a copy that a password manager marks as secret.
+- **Downloads** get the Mark of the Web, as browser downloads do: SmartScreen and Office check
+  them before they run or open.
+- **Logout without network**: the app logs out on this PC and deletes the local cache. The session
+  stays active on the MEGA server until it expires, or until you close it in MEGA on the web.
+- **Caches**: thumbnails and previews are in `%LOCALAPPDATA%\MegaGlass\Cache`. A preview becomes
+  viewable only after the SDK completes it. The app removes preview files when you close the
+  preview, and removes leftovers from a crash at the next start.
+- **Dependencies**: built from source at pinned versions with vcpkg (curl with OpenSSL for TLS,
+  HTTP and WebSocket only). The SDK authenticates the MEGA API by its pinned public key
+  (`CURLOPT_PINNEDPUBLICKEY`). Transfer connections carry end-to-end encrypted data. The pins do
+  not update automatically: see [scripts/ports](scripts/ports/README.md).
+
+</details>
+
+## Build
+
+Requirements: Windows 10 or 11 x64, Visual Studio 2022 or its Build Tools with the
+**Desktop development with C++** workload (MSVC, CMake, Ninja and the Windows SDK), the .NET 10
+SDK, and git.
+
+```powershell
+.\scripts\bootstrap.ps1      # MEGA SDK (pinned) with patches\
+.\scripts\build-deps.ps1     # curl, OpenSSL, Crypto++, libsodium, libuv, ICU, SQLite from source (long, once)
+.\scripts\build-native.ps1   # build\native\MegaGlass.Native.dll: the SDK and the C interface for the app
+.\scripts\build-app.ps1      # dist\win-x64\MegaGlass.exe, Native AOT, self-contained (-Zip packages it, -Run starts it)
+```
+
+`build-app.ps1` runs the first three scripts again. They do nothing when `Vendor\` already has the
+pinned versions. The first dependency build takes about 45 minutes (ICU is most of it); `Vendor\`
+then uses about 2 GB. For development, build and run the app with
+`dotnet build src\MegaGlass -c Debug` once `build-native.ps1` has run.
+
+`scripts\make-icon.py` draws the icons from `docs\logo.svg` (needs Pillow), and
+`scripts\make-notices.py` writes `THIRD-PARTY-NOTICES.txt` from the license files of the
+dependencies. If MegaGlass stops unexpectedly, `%LOCALAPPDATA%\MegaGlass\crash.log` has the error
+for a bug report (it stays on your PC).
+
+<details>
+<summary><b>Tests and benchmark</b></summary>
+
+```powershell
+dotnet test tests\MegaGlass.Tests
+```
+
+The tests use xUnit, fake authentication and credentials, and fixed callback and file system
+fixtures. They do not read a saved account, change the cloud, or change a real Credential Manager
+item. Tests that start a real engine are in the `Engine` category (filter them out with
+`--filter "Category!=Engine"`).
+
+Engine check without the UI (crypto speed, 100 MB public test download, folder link):
+
+```powershell
+dotnet run -c Release --project tools\MegaGlass.Bench
+```
+
+The [Windows port notes](docs/WINDOWS_PORT_NOTES.md) map the macOS app to this one, list the
+differences on purpose, and what is not checked yet.
+
+</details>
+
+<details>
+<summary><b>Releases</b></summary>
+
+Set `<Version>` in `src\MegaGlass\MegaGlass.csproj` and commit. Then run
+`.\scripts\release.ps1 <version>`. It builds the app, packs `MegaGlass-windows-<version>.zip`
+and `SHA256SUMS`, tags `v<version>` and publishes the GitHub release (a pre-release while
+MegaGlass is alpha).
+
+</details>
+
+<details>
+<summary><b>Performance</b></summary>
+
+- **Desktop engine settings**: 8 download and 8 upload connections, 16 MB requests (the SDK's
+  desktop values), more worker threads for chunk encryption and MAC (a setting, default 4).
+- **Hardware AES**: Crypto++ uses AES-NI on every x64 CPU that has it (Ryzen 7 5800X3D:
+  AES-128-CTR 2.3 GB/s; MEGA's 100 MB test file downloads in about 2.5 s on a fast line).
+- **Native code**: the app is compiled ahead of time (Native AOT): no JIT at start. The engine
+  is one native DLL with the static C runtime, so no Visual C++ Redistributable is needed.
+- **Responsive UI**: the UI reads the engine only on background threads and keeps value copies of
+  the nodes. The engine sorts folders in C++. Transfer callbacks are merged and shown about 6
+  times each second. Lists are virtualized and thumbnails are decoded off the UI thread.
+- **No background throttling while busy**: while transfers or syncs run, Windows power throttling
+  (EcoQoS) is off for MegaGlass; the PC can still go to sleep.
+
+</details>
+
+<details>
+<summary><b>Project layout</b></summary>
+
+| Path | Contents |
+|---|---|
+| `native/` | MegaGlass.Native.dll: the flat C interface (`include/megaglass.h`), thumbnails with WIC, Media Foundation and Windows.Data.Pdf |
+| `src/MegaGlass/Engine` | P/Invoke layer, engine wrapper, async requests, node snapshots, thumbnails, Credential Manager |
+| `src/MegaGlass/Features` | Browser, transfers, sync, links, bypass, contacts, account, settings, preview, tray |
+| `src/MegaGlass/UI` | Window shell (sidebar), styles, platform helpers |
+| `patches/` | SDK patches: local names in folder downloads; faster stream jumps; UTF-8 paths for the thumbnail processor (the SDK gives UTF-16 bytes on Windows); the toolset for Ninja and Visual Studio 2022 builds |
+| `scripts/` | Bootstrap, dependency build, native build, app build, icon, notices |
+| `tests/`, `tools/` | xUnit tests; the engine benchmark |
+
+Not included: File Explorer integration (overlay icons and context menus need a signed shell
+extension), chat and meetings.
+
+</details>
+
+## License
+
+MegaGlass is free software under the [GNU General Public License v3.0](LICENSE). It includes the
+MEGA SDK (BSD 2-Clause) and other open-source libraries. Their licenses are in
+[THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt), which is next to `MegaGlass.exe` and shown in
+Settings > About.
+
+---
+
+<sub>MegaGlass is an independent project. It is not affiliated with or endorsed by MEGA.</sub>

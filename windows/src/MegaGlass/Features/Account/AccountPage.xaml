@@ -1,0 +1,282 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The account: profile and plan, storage and transfer quota, security, and file versions and
+     the Rubbish Bin. -->
+<UserControl
+    x:Class="MegaGlass.Features.Account.AccountPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:settings="using:MegaGlass.Features.Settings">
+
+    <ScrollViewer HorizontalScrollMode="Disabled" VerticalScrollBarVisibility="Auto">
+        <StackPanel
+            MaxWidth="{StaticResource PageMaxWidth}"
+            Padding="{StaticResource PagePadding}"
+            Spacing="4">
+            <TextBlock Style="{StaticResource PageTitleStyle}" Text="Account" />
+
+            <!-- Profile -->
+            <Border Padding="20" Style="{StaticResource CardStyle}">
+                <Grid ColumnSpacing="16">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <Grid Width="64" Height="64">
+                        <Ellipse>
+                            <Ellipse.Fill>
+                                <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                                    <GradientStop Offset="0" Color="#E5383D" />
+                                    <GradientStop Offset="1" Color="#B81B20" />
+                                </LinearGradientBrush>
+                            </Ellipse.Fill>
+                        </Ellipse>
+                        <TextBlock
+                            x:Name="Initial"
+                            HorizontalAlignment="Center"
+                            VerticalAlignment="Center"
+                            FontSize="28"
+                            FontWeight="SemiBold"
+                            Foreground="White" />
+                    </Grid>
+                    <StackPanel
+                        Grid.Column="1"
+                        VerticalAlignment="Center"
+                        Spacing="2">
+                        <TextBlock
+                            x:Name="NameText"
+                            Style="{StaticResource SubtitleTextBlockStyle}"
+                            TextTrimming="CharacterEllipsis" />
+                        <TextBlock
+                            x:Name="EmailText"
+                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                            IsTextSelectionEnabled="True"
+                            TextTrimming="CharacterEllipsis" />
+                        <Border
+                            x:Name="PlanBadge"
+                            Margin="0,6,0,0"
+                            Padding="8,3"
+                            HorizontalAlignment="Left"
+                            Background="{ThemeResource MegaRedSubtleBrush}"
+                            CornerRadius="10"
+                            Visibility="Collapsed">
+                            <TextBlock
+                                x:Name="PlanText"
+                                FontSize="12"
+                                FontWeight="SemiBold" />
+                        </Border>
+                    </StackPanel>
+                    <Button
+                        Grid.Column="2"
+                        VerticalAlignment="Center"
+                        Click="OnLogoutClick"
+                        Content="Log out…" />
+                </Grid>
+            </Border>
+
+            <!-- Storage and transfer quota -->
+            <TextBlock Style="{StaticResource SectionHeaderStyle}" Text="Storage" />
+            <Border Padding="20" Style="{StaticResource CardStyle}">
+                <Grid>
+                    <ProgressRing
+                        x:Name="StorageLoading"
+                        Width="24"
+                        Height="24"
+                        HorizontalAlignment="Left"
+                        IsActive="False"
+                        Visibility="Collapsed" />
+                    <StackPanel
+                        x:Name="StorageUnavailable"
+                        Orientation="Horizontal"
+                        Spacing="12"
+                        Visibility="Collapsed">
+                        <TextBlock
+                            VerticalAlignment="Center"
+                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                            Text="The storage details did not load." />
+                        <HyperlinkButton Click="OnRetryStorageClick" Content="Try again" />
+                    </StackPanel>
+                    <StackPanel
+                        x:Name="StoragePanel"
+                        Spacing="12"
+                        Visibility="Collapsed">
+                        <TextBlock x:Name="StorageText" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                        <ProgressBar
+                            x:Name="StorageBar"
+                            Height="6"
+                            MinHeight="6"
+                            CornerRadius="3"
+                            Maximum="1" />
+                        <Grid
+                            Margin="0,4,0,0"
+                            ColumnSpacing="10"
+                            RowSpacing="6">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                            </Grid.RowDefinitions>
+                            <Ellipse
+                                Width="9"
+                                Height="9"
+                                Fill="{ThemeResource MegaRedBrush}" />
+                            <TextBlock Grid.Column="1" Text="Cloud Drive" />
+                            <TextBlock
+                                x:Name="CloudValue"
+                                Grid.Column="2"
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                TextAlignment="Right" />
+                            <Ellipse
+                                Grid.Row="1"
+                                Width="9"
+                                Height="9"
+                                Fill="#F7630C" />
+                            <TextBlock
+                                Grid.Row="1"
+                                Grid.Column="1"
+                                Text="Backups" />
+                            <TextBlock
+                                x:Name="BackupsValue"
+                                Grid.Row="1"
+                                Grid.Column="2"
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                TextAlignment="Right" />
+                            <Ellipse
+                                Grid.Row="2"
+                                Width="9"
+                                Height="9"
+                                Fill="#8A8A8A" />
+                            <TextBlock
+                                Grid.Row="2"
+                                Grid.Column="1"
+                                Text="Rubbish Bin" />
+                            <TextBlock
+                                x:Name="RubbishValue"
+                                Grid.Row="2"
+                                Grid.Column="2"
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                TextAlignment="Right" />
+                            <Ellipse
+                                Grid.Row="3"
+                                Width="9"
+                                Height="9"
+                                Fill="#0099BC" />
+                            <TextBlock
+                                Grid.Row="3"
+                                Grid.Column="1"
+                                Text="Incoming shares" />
+                            <TextBlock
+                                x:Name="IncomingValue"
+                                Grid.Row="3"
+                                Grid.Column="2"
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                TextAlignment="Right" />
+                            <Ellipse
+                                Grid.Row="4"
+                                Width="9"
+                                Height="9"
+                                Fill="#8764B8" />
+                            <TextBlock
+                                Grid.Row="4"
+                                Grid.Column="1"
+                                Text="Versions" />
+                            <TextBlock
+                                x:Name="VersionsValue"
+                                Grid.Row="4"
+                                Grid.Column="2"
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                TextAlignment="Right" />
+                        </Grid>
+
+                        <StackPanel
+                            x:Name="TransferPanel"
+                            Spacing="12"
+                            Visibility="Collapsed">
+                            <Border
+                                Height="1"
+                                Margin="0,6"
+                                Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
+                            <TextBlock Style="{StaticResource BodyStrongTextBlockStyle}" Text="Transfer quota" />
+                            <ProgressBar
+                                x:Name="TransferBar"
+                                Height="6"
+                                MinHeight="6"
+                                CornerRadius="3"
+                                Maximum="1" />
+                            <TextBlock x:Name="TransferText" />
+                        </StackPanel>
+                    </StackPanel>
+                </Grid>
+            </Border>
+
+            <!-- Security -->
+            <TextBlock Style="{StaticResource SectionHeaderStyle}" Text="Security" />
+            <settings:SettingCard
+                Description="Logging in needs a code from an authenticator app as well as the password."
+                Glyph="&#xEA18;"
+                Header="Two-factor authentication">
+                <StackPanel Orientation="Horizontal" Spacing="12">
+                    <TextBlock
+                        x:Name="TwoFactorState"
+                        VerticalAlignment="Center"
+                        Visibility="Collapsed" />
+                    <ProgressRing
+                        x:Name="TwoFactorLoading"
+                        Width="20"
+                        Height="20"
+                        IsActive="True" />
+                    <Button
+                        x:Name="TwoFactorButton"
+                        Click="OnTwoFactorClick"
+                        Visibility="Collapsed" />
+                </StackPanel>
+            </settings:SettingCard>
+            <settings:SettingCard Glyph="&#xE8D7;" Header="Password">
+                <Button Click="OnChangePasswordClick" Content="Change password…" />
+            </settings:SettingCard>
+
+            <!-- Files -->
+            <TextBlock Style="{StaticResource SectionHeaderStyle}" Text="Files" />
+            <settings:SettingCard
+                Description="MEGA keeps older versions when you change a file."
+                Glyph="&#xE81C;"
+                Header="Keep file versions">
+                <Grid>
+                    <ToggleSwitch
+                        x:Name="VersionsToggle"
+                        MinWidth="0"
+                        AutomationProperties.Name="Keep file versions"
+                        Toggled="OnVersionsToggled"
+                        Visibility="Collapsed" />
+                    <ProgressRing
+                        x:Name="VersionsLoading"
+                        Width="20"
+                        Height="20"
+                        IsActive="True" />
+                </Grid>
+            </settings:SettingCard>
+            <settings:SettingCard
+                x:Name="VersionsCard"
+                Glyph="&#xE81C;"
+                Header="Previous versions">
+                <Button Click="OnDeleteVersionsClick" Content="Delete all versions…" />
+            </settings:SettingCard>
+            <settings:SettingCard
+                x:Name="RubbishCard"
+                Glyph="&#xE74D;"
+                Header="Rubbish Bin">
+                <Button
+                    x:Name="EmptyRubbishButton"
+                    Click="OnEmptyRubbishClick"
+                    Content="Empty Rubbish Bin…" />
+            </settings:SettingCard>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

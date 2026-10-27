@@ -1,0 +1,17 @@
+diff --git a/cmake/modules/sdklib_variables.cmake b/cmake/modules/sdklib_variables.cmake
+index d3e7d35..dd631b2 100644
+--- a/cmake/modules/sdklib_variables.cmake
++++ b/cmake/modules/sdklib_variables.cmake
+@@ -8,7 +8,11 @@ if (NOT WIN32)
+     set(USE_CPPTHREAD 0)
+ else()
+     set(USE_CPPTHREAD 1)
+-    set(CMAKE_GENERATOR_TOOLSET "v142")
++    # MegaGlass: only the Visual Studio generators take a toolset, and it must be one that is
++    # installed. Ninja and Visual Studio 2022 (v143) builds use the compiler of the environment.
++    if(CMAKE_GENERATOR MATCHES "Visual Studio 16")
++        set(CMAKE_GENERATOR_TOOLSET "v142")
++    endif()
+ endif()
+ 
+ include(detect_host_architecture)

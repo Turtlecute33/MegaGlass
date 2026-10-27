@@ -1,0 +1,159 @@
+// SPDX-License-Identifier: GPL-3.0-only
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+using System.Text;
+
+namespace MegaGlass.Engine;
+
+public static class AppPaths
+{
+    public const string AppId = "app.megaglass.MegaGlass";
+
+    /// Tests keep all engine data in their own folder (MEGAGLASS_TEST_DATA).
+    private static readonly string? testRoot = Environment.GetEnvironmentVariable("MEGAGLASS_TEST_DATA");
+
+    /// Local, not roaming: the engine data and the caches stay on this PC.
+    public static readonly string Support = testRoot is { Length: > 0 } ? Path.Combine(testRoot, "support")
+        : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "MegaGlass");
+
+    public static readonly string Caches = testRoot is { Length: > 0 } ? Path.Combine(testRoot, "caches")
+        : Path.Combine(Support, "Cache");
+
+    /// Engine state of the account (node cache, transfers, syncs).
+    public static string AccountEngine => Ensure(Path.Combine(Support, "engine"));
+    public static string LinkEngine(string id) => Ensure(Path.Combine(Caches, "links", id));
+    public static string Thumbnails(string scope) => Ensure(Path.Combine(Caches, "thumbnails", scope));
+    public static string Previews => Ensure(Path.Combine(Caches, "previews"));
+    public static string Avatars => Ensure(Path.Combine(Caches, "avatars"));
+    public static string WebViewData => Ensure(Path.Combine(Caches, "webview"));
+    public static string SettingsFile => Path.Combine(Ensure(Support), "settings.json");
+
+    /// Decrypted content lives in folders under the user's local app data, which only this
+    /// user (and administrators) can read.
+    public static string Ensure(string path)
+    {
+        try { Directory.CreateDirectory(path); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        return path;
+    }
+
+    public static void RemoveAll(string path)
+    {
+        try
+        {
+            if (Directory.Exists(path)) Directory.Delete(path, recursive: true);
+            else if (File.Exists(path)) File.Delete(path);
+        }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+    }
+
+    /// Empties a folder and keeps it (an engine still uses the folder).
+    public static void RemoveContents(string path)
+    {
+        if (!Directory.Exists(path)) return;
+        foreach (var entry in Directory.EnumerateFileSystemEntries(path)) RemoveAll(entry);
+    }
+}
+
+/// Stores secrets (the session token, the Bypass API keys) in the Windows Credential Manager,
+/// as generic credentials of this PC only: they do not roam with the profile. The password is
+/// never stored.
+public static partial class CredentialStore
+{
+    public const string SessionService = "app.megaglass.session";
+    public const string BypassService = "app.megaglass.bypass";
+
+    public sealed class Failure(int code) : Exception($"The Windows Credential Manager failed ({new Win32Exception(code).Message}).")
+    {
+        public int Code { get; } = code;
+    }
+
+    private static string Target(string service, string account) => $"{service}/{account}";
+
+    public static unsafe void Save(string value, string account, string service = SessionService)
+    {
+        byte[] blob = Encoding.UTF8.GetBytes(value);
+        fixed (byte* data = blob)
+        fixed (char* target = Target(service, account))
+        fixed (char* user = account)
+        {
+            var credential = new Credential
+            {
+                Type = 1, // CRED_TYPE_GENERIC
+                TargetName = target,
+                CredentialBlobSize = (uint)blob.Length,
+                CredentialBlob = data,
+                Persist = 2, // CRED_PERSIST_LOCAL_MACHINE: this PC only, never roams
+                UserName = user,
+            };
+            if (!CredWriteW(&credential, 0)) throw new Failure(Marshal.GetLastPInvokeError());
+        }
+        CryptographicZero(blob);
+    }
+
+    public static string? Read(string account, string service = SessionService)
+    {
+        try { return Load(account, service); } catch (Failure) { return null; }
+    }
+
+    public static unsafe string? Load(string account, string service = SessionService)
+    {
+        Credential* credential;
+        if (!CredReadW(Target(service, account), 1, 0, &credential))
+        {
+            int error = Marshal.GetLastPInvokeError();
+            if (error == 1168) return null; // ERROR_NOT_FOUND
+            throw new Failure(error);
+        }
+        try
+        {
+            if (credential->CredentialBlob == null || credential->CredentialBlobSize == 0) return "";
+            return Encoding.UTF8.GetString(credential->CredentialBlob, (int)credential->CredentialBlobSize);
+        }
+        finally
+        {
+            CredFree(credential);
+        }
+    }
+
+    public static void Delete(string account, string service = SessionService)
+    {
+        if (CredDeleteW(Target(service, account), 1, 0)) return;
+        int error = Marshal.GetLastPInvokeError();
+        if (error != 1168) throw new Failure(error);
+    }
+
+    private static void CryptographicZero(byte[] data) => System.Security.Cryptography.CryptographicOperations.ZeroMemory(data);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private unsafe struct Credential
+    {
+        public uint Flags;
+        public uint Type;
+        public char* TargetName;
+        public char* Comment;
+        public long LastWritten;
+        public uint CredentialBlobSize;
+        public byte* CredentialBlob;
+        public uint Persist;
+        public uint AttributeCount;
+        public nint Attributes;
+        public char* TargetAlias;
+        public char* UserName;
+    }
+
+    [LibraryImport("advapi32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static unsafe partial bool CredWriteW(Credential* credential, uint flags);
+
+    [LibraryImport("advapi32.dll", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static unsafe partial bool CredReadW(string target, uint type, uint flags, Credential** credential);
+
+    [LibraryImport("advapi32.dll", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool CredDeleteW(string target, uint type, uint flags);
+
+    [LibraryImport("advapi32.dll")]
+    private static unsafe partial void CredFree(void* buffer);
+}

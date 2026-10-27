@@ -1,0 +1,640 @@
+// SPDX-License-Identifier: GPL-3.0-only
+using CommunityToolkit.Mvvm.ComponentModel;
+using MegaGlass.Engine;
+using MegaGlass.Features.Browser;
+using MegaGlass.Features.Bypass;
+using MegaGlass.Features.Links;
+using MegaGlass.Features.Session;
+using MegaGlass.Features.Settings;
+using MegaGlass.Features.Sync;
+using MegaGlass.Features.Transfers;
+using MegaGlass.UI;
+
+namespace MegaGlass.Model;
+
+public sealed record Toast(string Text, string Glyph)
+{
+    public Guid Id { get; } = Guid.NewGuid();
+}
+
+public sealed record AlertItem(string Title, string Message)
+{
+    public Guid Id { get; } = Guid.NewGuid();
+}
+
+/// Opens a preview window for one node of one engine.
+public sealed record PreviewRequest(string EngineId, ulong Handle)
+{
+    /// The media files of the folder, in browser order, for the viewer's previous and next.
+    public IReadOnlyList<ulong> Siblings { get; init; } = [];
+}
+
+/// The account reloads (the engine asked for it): an action stops between two steps.
+public sealed class AccountReloading() : Exception(
+    "The account was reloading, so the action stopped. Some items can be done already: check them, then try again.");
+
+public enum LinkSource { Clipboard, Scheme, Drop, Paste }
+
+public sealed record PendingLinks(LinkSorter.Result Sorted, LinkSource Source);
+
+/// App-wide state and the node operations that views share.
+public sealed partial class AppModel : ObservableObject
+{
+    public AppSettings Settings { get; }
+    public MegaEngine Engine { get; }
+    public Session Session { get; }
+    public TransferCenter Transfers { get; }
+    public SyncCenter Syncs { get; }
+    public LinkCenter Links { get; }
+    public BypassCenter Bypass { get; }
+    public ClipboardWatcher Clipboard { get; } = new();
+
+    [ObservableProperty] public partial Toast? Toast { get; set; }
+    [ObservableProperty] public partial AlertItem? Alert { get; set; }
+    /// A folder that the main window must show (for example after "Show in MEGA").
+    [ObservableProperty] public partial ulong? RevealRequest { get; set; }
+    [ObservableProperty] public partial bool ShowOpenLinks { get; set; }
+    /// Set by the transfer status; the main window shows the transfers.
+    [ObservableProperty] public partial bool TransfersRequested { get; set; }
+    /// Set when links go to Bypass; the main window shows the Bypass section.
+    [ObservableProperty] public partial bool BypassRequested { get; set; }
+    /// A link session that the main window must select after it opens.
+    [ObservableProperty] public partial Guid? LinkToShow { get; set; }
+    /// Many links from a copy or from another app: they open after you say yes.
+    [ObservableProperty] public partial PendingLinks? PendingLinks { get; set; }
+    /// Preview windows that stream from the local HTTP server.
+    public int StreamingClients { get; set; }
+    /// Open preview windows for each engine ID. A folder link with one keeps its engine.
+    public Dictionary<string, int> PreviewEngines { get; } = [];
+    /// Opens the main window, or brings it to the front (set by the app).
+    public Action? OpenMainWindow { get; set; }
+    /// The main window's handle, for pickers and dialogs.
+    public Func<nint>? MainWindowHandle { get; set; }
+    /// Opens a preview window (set by the app).
+    public Action<PreviewRequest>? OpenPreview { get; set; }
+
+    private CancellationTokenSource? toastTimer;
+    private LinkSorter.Result schemeLinks = new();
+    private CancellationTokenSource? schemeTimer;
+    private bool started;
+
+    public AppModel(AppSettings? settings = null)
+    {
+        Settings = settings ?? new AppSettings();
+        Engine = new MegaEngine(MegaEngine.EngineKind.Account, "account", AppPaths.AccountEngine, Settings.WorkerThreads);
+        Session = new Session(Engine, new CredentialSessionCredentials(Settings), localCache: AppPaths.AccountEngine);
+        Transfers = new TransferCenter(Engine);
+        Syncs = new SyncCenter(Engine);
+        Links = new LinkCenter();
+        Bypass = new BypassCenter(Settings);
+        Links.IsInUse = id => PreviewEngines.GetValueOrDefault(id) > 0;
+
+        Session.OnError = error => Show(error, "Session operation failed");
+        Transfers.OnError = error => Show(error, "Transfer operation failed");
+        Bypass.OnError = (error, title) => Show(error, title);
+        Transfers.ApplyLimits(Settings);
+        Bypass.OnLinks = async (found, all) =>
+        {
+            int keep = all || Settings.BypassKeepLargest == 0 ? LinkCenter.OpenLimit : Settings.BypassKeepLargest;
+            var chosen = await LinkCenter.Largest(found, keep, Engine);
+            var shown = chosen.Links.Take(LinkCenter.OpenLimit).ToList();
+            // In the background: the window stays on Bypass while the links open.
+            var opened = Links.Open(string.Join("\n", shown), Engine, Settings.WorkerThreads);
+            Notify(BypassOpenedText(found, shown, opened.Count, chosen.BySize), Glyphs.Link);
+        };
+        Bypass.OnNeedsYou = host =>
+        {
+            // Only after every automatic service failed.
+            Notify($"Bypass needs you for {host}", Glyphs.Attention);
+            BypassRequested = true;
+            WindowAttention.Request();
+        };
+        Clipboard.OnText = text => HandleIncoming(text, LinkSource.Clipboard);
+        Clipboard.SetEnabled(Settings.ClipboardWatch);
+        Session.OnSignedIn = () =>
+        {
+            Syncs.Reload();
+            Transfers.LoadExisting().Forget();
+        };
+        Session.OnSignedOut = () =>
+        {
+            Syncs.Reload();
+            Transfers.Reset();
+        };
+        Session.OnLoggedOut = Settings.ClearFolderViews;
+        Session.OnSessionEnded = ShowMainWindow;
+        Transfers.OnFinished = item =>
+        {
+            if (item.State == TransferState.Failed && item.ErrorMessage is { } message)
+                Notify($"{item.Name}: {message}", Glyphs.Warning);
+        };
+        Engine.OnAccountNotice = reason =>
+        {
+            const string title = "Your MEGA account needs verification";
+            // Each failed request can repeat the notice: one alert at a time.
+            if (Alert?.Title == title) return;
+            Alert = new AlertItem(title, reason ?? "MEGA suspended your account until you verify it. Follow the steps in the email from MEGA.");
+            ShowMainWindow();
+        };
+        Engine.OnFatalError = reason =>
+        {
+            if (MegaFailure.FatalErrorMessage(reason) is not { } message) return;
+            Alert = new AlertItem("Syncs stopped", message);
+            ShowMainWindow();
+        };
+        Transfers.PropertyChanged += (_, _) => TrackActivity();
+        Syncs.PropertyChanged += (_, _) => TrackActivity();
+    }
+
+    /// Transfers and syncs go on when the window is closed or in the background: Windows must
+    /// not slow the app down (power throttling, EcoQoS) while they run. The PC can still sleep.
+    private void TrackActivity() => PowerThrottling.SetBusy(Transfers.HasActivity || Syncs.IsSyncing);
+
+    public async Task StartOnce()
+    {
+        if (started) return;
+        started = true;
+        // Recover plaintext cache leftovers from a crash before starting any writers.
+        AppPaths.RemoveAll(AppPaths.Previews);
+        Links.Restore(Engine, Settings.WorkerThreads);
+        await Session.Start();
+        // Without an account, the restored links open as a guest; say why the login failed.
+        if (!Session.IsSignedIn && Links.Sessions.Count > 0)
+        {
+            Session.IsGuest = true;
+            if (Session.StartupMessage is { } message) Alert = new AlertItem("You are not logged in", message);
+        }
+    }
+
+    /// The toast after Bypass opens `opened` links: `shown` of the `links` it found.
+    public static string BypassOpenedText(IReadOnlyList<string> links, IReadOnlyList<string> shown, int opened, bool bySize)
+    {
+        if (shown.Count >= links.Count) return opened == 1 ? "1 MEGA link opens in Open Links" : $"{opened} MEGA links open in Open Links";
+        if (!bySize) return $"{opened} of {links.Count} MEGA links open in Open Links";
+        // Links with a password have no size: they open apart from the largest.
+        int locked = shown.Count(LinkParser.IsPasswordProtected);
+        return $"The {opened - locked} largest of {links.Count - locked} MEGA links"
+            + (locked > 0 ? $", and {locked} with a password," : "") + " open in Open Links";
+    }
+
+    public MegaEngine? EngineWithId(string id)
+    {
+        if (id == Engine.Id) return Engine;
+        return Links.Sessions.Select(s => s.Engine).FirstOrDefault(e => e?.Id == id);
+    }
+
+    // MARK: Feedback
+
+    public void Notify(string text, string glyph = Glyphs.Checkmark)
+    {
+        toastTimer?.Cancel();
+        var timer = toastTimer = new CancellationTokenSource();
+        Toast = new Toast(text, glyph);
+        _ = Task.Delay(TimeSpan.FromSeconds(2.4), timer.Token).ContinueWith(t =>
+        {
+            if (!t.IsCanceled) MainThread.Post(() => { if (toastTimer == timer) Toast = null; });
+        }, TaskScheduler.Default);
+    }
+
+    public void Show(Exception error, string title = "The action failed") => Alert = new AlertItem(title, error.Message);
+
+    /// Requests, toasts and alerts show in the main window: it opens when it is closed.
+    public void ShowMainWindow() => OpenMainWindow?.Invoke();
+
+    private async Task<bool> Perform(string title, Func<Func<Task>, Task> work)
+    {
+        var generation = Session.Generation;
+        // After a logout or another login, the action stops with no message.
+        Task Validate()
+        {
+            if (generation != Session.Generation || Session.IsSigningOut || Session.Phase == SessionPhase.SignedOut)
+                throw new OperationCanceledException();
+            if (!Session.IsSignedIn) throw new AccountReloading();
+            return Task.CompletedTask;
+        }
+        try
+        {
+            await Validate();
+            await work(Validate);
+            await Validate();
+            return true;
+        }
+        catch (OperationCanceledException)
+        {
+            return false;
+        }
+        catch (Exception error)
+        {
+            Show(error, title);
+            return false;
+        }
+    }
+
+    public void Shutdown()
+    {
+        Clipboard.SetEnabled(false);
+        Bypass.Shutdown();
+        Transfers.Shutdown();
+        Syncs.Shutdown();
+        Engine.Shutdown();
+        foreach (var link in Links.Sessions.ToList()) link.Close();
+        // Preview files are cleaned at the next cold start, after all old writers exit.
+    }
+
+    // MARK: Links
+
+    public IReadOnlyList<LinkSession> OpenLinks(string text)
+    {
+        var opened = Links.Open(text, Engine, Settings.WorkerThreads);
+        if (opened.Count == 0)
+            Alert = new AlertItem("No MEGA link found", "Paste one or more file or folder links, one for each line.");
+        LinkToShow = opened.FirstOrDefault()?.Id;
+        return opened;
+    }
+
+    /// Entry point for links from outside: MEGA links open, protector links go to Bypass.
+    /// `forceBypass` sends every non-MEGA web link to Bypass (explicit requests).
+    public void HandleIncoming(string text, LinkSource source, bool forceBypass = false)
+        => HandleIncoming(LinkSorter.Sort(text, Settings.ProtectorHosts.ToHashSet(), forceBypass), source);
+
+    /// `confirmed`: you said yes to many links from a copy or from another app.
+    public void HandleIncoming(LinkSorter.Result sorted, LinkSource source, bool confirmed = false)
+    {
+        if (sorted.IsEmpty)
+        {
+            if (source != LinkSource.Clipboard)
+            {
+                Alert = new AlertItem("No MEGA link found", "There are no MEGA links or link-protector links in the text.");
+                if (source == LinkSource.Scheme) ShowMainWindow();
+            }
+            return;
+        }
+        // Links that are open already do not count: the same text again opens the next ones.
+        var open = Links.Sessions.Select(s => LinkParser.Identity(s.Link)).ToHashSet();
+        var fresh = sorted with { Mega = sorted.Mega.Where(l => !open.Contains(LinkParser.Identity(l))).ToList() };
+        if (!confirmed && source is LinkSource.Clipboard or LinkSource.Scheme && fresh.Mega.Count > LinkCenter.AskAbove)
+        {
+            PendingLinks = new PendingLinks(fresh, source);
+            ShowMainWindow();
+            return;
+        }
+        var mega = fresh.Mega.Take(LinkCenter.OpenLimit).ToList();
+        if (sorted.Mega.FirstOrDefault() is { } first)
+        {
+            if (mega.Count == 0)
+            {
+                LinkToShow = Links.Sessions.FirstOrDefault(s => LinkParser.Identity(s.Link) == LinkParser.Identity(first))?.Id;
+            }
+            else
+            {
+                var opened = Links.Open(string.Join("\n", mega), Engine, Settings.WorkerThreads);
+                LinkToShow = opened.FirstOrDefault()?.Id;
+            }
+            // With no account, the links show in guest mode, not behind the login screen.
+            if (Session.Phase == SessionPhase.SignedOut && LinkToShow is not null) Session.IsGuest = true;
+        }
+        if (mega.Count < fresh.Mega.Count && !confirmed)
+        {
+            Alert = new AlertItem($"{mega.Count} of {fresh.Mega.Count} new MEGA links open",
+                                  $"One action opens up to {LinkCenter.OpenLimit} links. To open the others, paste them in Open Links.");
+        }
+        if (sorted.Protected.Count > 0)
+        {
+            Bypass.Enqueue(sorted.Protected);
+            if (sorted.Mega.Count == 0) BypassRequested = true;
+        }
+        var parts = new List<string>();
+        if (mega.Count > 0) parts.Add(mega.Count == 1 ? "1 MEGA link" : $"{mega.Count} MEGA links");
+        else if (sorted.Mega.Count > 0) parts.Add(sorted.Mega.Count == 1 ? "The MEGA link is open already" : "The MEGA links are open already");
+        if (sorted.Protected.Count > 0) parts.Add(sorted.Protected.Count == 1 ? "1 link to bypass" : $"{sorted.Protected.Count} links to bypass");
+        Notify(string.Join(", ", parts), source == LinkSource.Clipboard ? Glyphs.Clipboard : Glyphs.Link);
+        if (source != LinkSource.Paste) ShowMainWindow();
+    }
+
+    /// Links from another app (mega:// links, the browser router). A web page sends each
+    /// mega:// link as its own launch: the links of launches less than half a second apart count
+    /// together, for the question and the limit.
+    public void ReceiveFromOtherApp(LinkSorter.Result sorted)
+    {
+        schemeLinks.Add(sorted);
+        schemeTimer?.Cancel();
+        var timer = schemeTimer = new CancellationTokenSource();
+        _ = Task.Delay(500, timer.Token).ContinueWith(t =>
+        {
+            if (t.IsCanceled) return;
+            MainThread.Post(() =>
+            {
+                if (schemeTimer != timer) return;
+                var links = schemeLinks;
+                schemeLinks = new LinkSorter.Result();
+                schemeTimer = null;
+                HandleIncoming(links, LinkSource.Scheme);
+            });
+        }, TaskScheduler.Default);
+    }
+
+    /// The command reads the clipboard itself.
+    public async Task OpenLinksFromClipboard()
+    {
+        if (await Pasteboard.ReadText() is { Length: > 0 } text) HandleIncoming(text, LinkSource.Paste);
+        else Alert = new AlertItem("No text in the clipboard", "The clipboard has no text. You can paste the links in Open Links.");
+    }
+
+    // MARK: Transfers
+
+    public async Task Download(IReadOnlyList<ulong> handles, MegaEngine source)
+    {
+        if (handles.Count == 0 || await DownloadFolder() is not { } folder) return;
+        var generation = Session.Generation;
+        bool account = source == Engine;
+        var nodes = await EngineQueue.Run(() => handles
+            .Select(h => account ? source.NodeNow(h) : source.AuthorizedNodeNow(h))
+            .OfType<NodeRef>().ToList());
+        try
+        {
+            if (account)
+            {
+                if (generation != Session.Generation || Session.IsSigningOut || Session.Phase == SessionPhase.SignedOut) return;
+                if (!Session.IsSignedIn) { Show(new AccountReloading(), "The download did not start"); return; }
+            }
+            if (nodes.Count == 0)
+            {
+                Show(MegaFailure.Missing("The items are no longer available. Refresh and try again."), "The download did not start");
+                return;
+            }
+            var names = new List<string>();
+            foreach (var node in nodes)
+            {
+                string name = node.Snapshot().Name;
+                names.Add(name);
+                Engine.StartDownload(node, folder, LocalFileSafety.Filename(name));
+            }
+            Notify(nodes.Count == 1 ? $"Downloading {names[0]}" : $"Downloading {nodes.Count} items", Glyphs.Download);
+        }
+        catch (Exception error)
+        {
+            Show(error, "The download did not start");
+        }
+        finally
+        {
+            foreach (var node in nodes) node.Dispose();
+        }
+    }
+
+    /// Downloads a public file node (from a file link).
+    public async Task Download(NodeRef node)
+    {
+        if (await DownloadFolder() is not { } folder) return;
+        try
+        {
+            string name = node.Snapshot().Name;
+            Engine.StartDownload(node, folder, LocalFileSafety.Filename(name));
+            Notify($"Downloading {name}", Glyphs.Download);
+        }
+        catch (Exception error)
+        {
+            Show(error, "The download did not start");
+        }
+    }
+
+    private async Task<string?> DownloadFolder()
+    {
+        string folder;
+        if (Settings.AskWhereToDownload)
+        {
+            if (await Pickers.PickFolder(MainWindowHandle?.Invoke() ?? 0, "Download here") is not { } selected) return null;
+            folder = selected;
+        }
+        else
+        {
+            folder = Settings.DownloadFolder;
+        }
+        try
+        {
+            await Task.Run(() => LocalFileSafety.ValidateDownloadDirectory(folder));
+            return folder;
+        }
+        catch (Exception error)
+        {
+            Show(error, "The download folder is unavailable");
+            return null;
+        }
+    }
+
+    public async Task Upload(IReadOnlyList<string> paths, ulong folder)
+    {
+        if (paths.Count == 0) return;
+        if (!paths.All(Path.IsPathFullyQualified))
+        {
+            Alert = new AlertItem("Choose local files to upload", "Only files and folders on this PC can be uploaded.");
+            return;
+        }
+        try
+        {
+            // The engine reads each file (its fingerprint) before the upload starts: slow disks
+            // and cloud placeholders (OneDrive) must not block the UI thread.
+            await EngineQueue.Run(() => { foreach (var path in paths) Engine.StartUploadNow(path, folder); });
+            Notify(paths.Count == 1 ? $"Uploading {Path.GetFileName(paths[0].TrimEnd('\\'))}" : $"Uploading {paths.Count} items",
+                   Glyphs.Upload);
+        }
+        catch (Exception error)
+        {
+            Show(error, "The upload did not start");
+        }
+    }
+
+    public async Task ChooseAndUpload(ulong folder, bool folders)
+    {
+        nint window = MainWindowHandle?.Invoke() ?? 0;
+        IReadOnlyList<string> paths = folders
+            ? (await Pickers.PickFolder(window, "Upload") is { } picked ? [picked] : [])
+            : await Pickers.PickFiles(window);
+        await Upload(paths, folder);
+    }
+
+    // MARK: Node operations
+
+    public async Task CreateFolder(string name, ulong folder, MegaEngine source)
+        => await Perform("The folder was not created", async validate =>
+        {
+            await validate();
+            await source.CreateFolder(name, folder);
+        });
+
+    public async Task Rename(ulong handle, string name, MegaEngine source)
+        => await Perform("The item was not renamed", async validate =>
+        {
+            await validate();
+            await source.Rename(handle, name);
+        });
+
+    public async Task MoveToRubbish(IReadOnlyList<ulong> handles)
+    {
+        if (await Engine.RubbishHandle() is not { } rubbish) return;
+        if (!await Move(handles, rubbish, quiet: true)) return;
+        Notify(handles.Count == 1 ? "Moved to Rubbish Bin" : $"Moved {handles.Count} items to Rubbish Bin", Glyphs.Delete);
+    }
+
+    public async Task DeletePermanently(IReadOnlyList<ulong> handles, MegaEngine source)
+        => await Perform("The item was not deleted", async validate =>
+        {
+            foreach (var handle in handles)
+            {
+                await validate();
+                await source.Remove(handle);
+            }
+        });
+
+    /// Moves items from the Rubbish Bin back to where they were.
+    public async Task Restore(IReadOnlyList<NodeItem> items)
+    {
+        bool succeeded = await Perform("The item was not restored", async validate =>
+        {
+            foreach (var item in items)
+            {
+                ulong previous = item.RestoreHandle;
+                ulong? target = await EngineQueue.Run<ulong?>(() =>
+                {
+                    using var node = Engine.NodeNow(previous);
+                    if (node is not null && !Engine.IsInRubbishNow(previous)) return previous;
+                    ulong root = Engine.RootHandleNow;
+                    return root == Native.InvalidHandle ? null : root;
+                });
+                if (target is not { } destination) throw new MegaFailure(MegaError.NoEnt, "The destination is unavailable.");
+                await validate();
+                await Engine.Move(item.Id, destination);
+            }
+        });
+        if (succeeded) Notify("Restored", Glyphs.Restore);
+    }
+
+    public async Task<bool> Move(IReadOnlyList<ulong> handles, ulong folder, bool quiet = false)
+    {
+        bool succeeded = await Perform("The item was not moved", async validate =>
+        {
+            foreach (var handle in handles.Where(h => h != folder))
+            {
+                await validate();
+                await Engine.Move(handle, folder);
+            }
+        });
+        if (succeeded && !quiet) Notify("Moved", Glyphs.Folder);
+        return succeeded;
+    }
+
+    /// Copies inside the account, or imports from an open folder link.
+    public async Task Copy(IReadOnlyList<ulong> handles, MegaEngine source, ulong folder)
+    {
+        bool account = source == Engine;
+        bool succeeded = await Perform(account ? "The item was not copied" : "The item was not imported", async validate =>
+        {
+            foreach (var handle in handles)
+            {
+                await validate();
+                using var node = account ? await source.Node(handle) : await source.AuthorizedNode(handle);
+                if (node is null)
+                {
+                    throw account ? MegaFailure.Missing()
+                                  : new MegaFailure(MegaError.Access, "This link no longer allows importing the item.");
+                }
+                await validate();
+                await Engine.Copy(node, folder);
+            }
+        });
+        if (succeeded) Notify(account ? "Copied" : "Imported to your Cloud Drive", Glyphs.Copy);
+    }
+
+    public async Task ImportPublicNode(NodeRef node, ulong folder)
+        => await Perform("The file was not imported", async validate =>
+        {
+            await validate();
+            await Engine.Copy(node, folder);
+            Notify("Imported to your Cloud Drive", Glyphs.Download);
+        });
+
+    /// Makes public links and puts them on the clipboard, one for each line.
+    public async Task CopyLinks(IReadOnlyList<ulong> handles, DateTimeOffset? expires = null)
+    {
+        var result = new List<string>();
+        bool succeeded = await Perform("The link was not created", async validate =>
+        {
+            foreach (var handle in handles)
+            {
+                await validate();
+                var request = await Engine.Export(handle, expires);
+                if (request.Link is not { } link)
+                {
+                    string name = (await Engine.Item(handle))?.Name ?? "the item";
+                    throw new MegaFailure(MegaError.NoEnt, $"MEGA did not return a link for “{name}”.");
+                }
+                result.Add(link);
+            }
+        });
+        if (!succeeded || result.Count == 0) return;
+        Pasteboard.Copy(string.Join("\r\n", result));
+        Notify(result.Count == 1 ? "Link copied" : $"{result.Count} links copied", Glyphs.Link);
+    }
+
+    public async Task<string?> ProtectLink(string link, string password)
+    {
+        try { return (await Engine.EncryptLink(link, password)).Text; }
+        catch (Exception error)
+        {
+            Show(error, "The link was not protected");
+            return null;
+        }
+    }
+
+    public async Task RemoveLinks(IReadOnlyList<ulong> handles)
+    {
+        bool succeeded = await Perform("The link was not removed", async validate =>
+        {
+            foreach (var handle in handles)
+            {
+                await validate();
+                await Engine.DisableExport(handle);
+            }
+        });
+        if (succeeded) Notify("Link removed", Glyphs.Link);
+    }
+
+    /// `access`: MegaShare::ACCESS_* (-1 removes the access).
+    public async Task Share(ulong folder, string email, int access)
+        => await Perform("The folder was not shared", async validate =>
+        {
+            await validate();
+            await Engine.Share(folder, email, access);
+            Notify(access < 0 ? "Access removed" : $"Shared with {email}", Glyphs.People);
+        });
+
+    public async Task SetLabel(IReadOnlyList<ulong> handles, NodeLabel label)
+        => await Perform("The label was not changed", async validate =>
+        {
+            foreach (var handle in handles)
+            {
+                await validate();
+                await Engine.SetLabel(handle, label);
+            }
+        });
+
+    public async Task SetFavourite(IReadOnlyList<ulong> handles, bool favourite)
+        => await Perform("The favourite was not changed", async validate =>
+        {
+            foreach (var handle in handles)
+            {
+                await validate();
+                await Engine.SetFavourite(handle, favourite);
+            }
+        });
+
+    public async Task EmptyRubbishBin()
+    {
+        await Perform("The Rubbish Bin was not emptied", async validate =>
+        {
+            await validate();
+            await Engine.CleanRubbishBin();
+            Notify("Rubbish Bin emptied", Glyphs.Delete);
+        });
+        await Session.RefreshAccount();
+    }
+}

@@ -1,0 +1,1086 @@
+// SPDX-License-Identifier: GPL-3.0-only
+using System.Collections.ObjectModel;
+using System.ComponentModel;
+using MegaGlass.Engine;
+using MegaGlass.Features.Settings;
+using MegaGlass.Model;
+using MegaGlass.UI;
+using Microsoft.UI.Input;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Data;
+using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
+using Windows.ApplicationModel.DataTransfer;
+using Windows.Storage;
+using Windows.System;
+using Windows.UI.Core;
+
+namespace MegaGlass.Features.Browser;
+
+public sealed partial class BrowserPage : UserControl
+{
+    /// The icon sizes of the grid (settings.GridSize).
+    private static readonly (string Title, double Size)[] GridSizes = [("Small icons", 104), ("Medium icons", 132), ("Large icons", 176)];
+
+    private readonly AppModel app;
+    private readonly BrowserModel model;
+    private readonly AppSettings settings;
+    private readonly ListColumns columns = new();
+    private readonly DetailsPane details;
+    private ObservableCollection<NodeItem> items = [];
+    private bool attached;
+    private bool showingGrid;
+    private bool syncingSelection;
+    /// The folder that was shown before: after Up or Back it is selected, as in File Explorer.
+    private ulong? cameFrom;
+    private ulong? shownFolder;
+    private Action? placeholderAction;
+
+    public BrowserPage(AppModel app, BrowserModel model)
+    {
+        this.app = app;
+        this.model = model;
+        settings = app.Settings;
+        InitializeComponent();
+        details = new DetailsPane(app, model);
+        DetailsHost.Child = details;
+        SearchBox.PlaceholderText = IsAccount ? "Search MEGA" : "Search in link";
+        ContentHost.AddHandler(KeyDownEvent, new KeyEventHandler(OnContentKeyDown), handledEventsToo: true);
+        ContentHost.SizeChanged += (_, e) => FitColumns(e.NewSize.Width);
+        ItemGrid.Loaded += (_, _) => ApplyGridSize();
+        AddAccelerators();
+        Loaded += (_, _) => Attach();
+        // Not when the page came back already (Unloaded can arrive after the next Loaded).
+        Unloaded += (_, _) => { if (!IsLoaded) Detach(); };
+        ItemList.ItemsSource = items;
+        shownFolder = model.CurrentFolder;
+    }
+
+    private bool IsAccount => !model.IsFolderLink;
+
+    private ListViewBase ActiveView => showingGrid ? ItemGrid : ItemList;
+
+    private ThumbnailStore Thumbnails => model.Engine.Thumbnails;
+
+    // MARK: Model and settings
+
+    /// The page listens only while it is shown: the models outlive it.
+    private void Attach()
+    {
+        if (attached) return;
+        attached = true;
+        model.PropertyChanged += OnModelChanged;
+        settings.PropertyChanged += OnSettingsChanged;
+        app.Transfers.PropertyChanged += OnTransfersChanged;
+        app.Session.PropertyChanged += OnSessionChanged;
+        RefreshAll();
+        if (model.NewFolderRequested) HandleNewFolderRequest();
+    }
+
+    private void Detach()
+    {
+        if (!attached) return;
+        attached = false;
+        model.PropertyChanged -= OnModelChanged;
+        settings.PropertyChanged -= OnSettingsChanged;
+        app.Transfers.PropertyChanged -= OnTransfersChanged;
+        app.Session.PropertyChanged -= OnSessionChanged;
+    }
+
+    private void RefreshAll()
+    {
+        UpdateViewMode(force: true);
+        UpdateItems();
+        UpdatePath();
+        UpdateNavigation();
+        UpdateSortIndicators();
+        UpdateSelectionViews();
+        UpdateState();
+        UpdateDetailsVisibility();
+        UpdateTransfers();
+        if (SearchBox.Text != model.SearchText) SearchBox.Text = model.SearchText;
+    }
+
+    private void OnModelChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        switch (e.PropertyName)
+        {
+            case nameof(BrowserModel.Items):
+                UpdateItems();
+                UpdateState();
+                UpdateSelectionViews();
+                break;
+            case nameof(BrowserModel.Selection):
+                if (!syncingSelection) ApplySelectionToView();
+                UpdateSelectionViews();
+                break;
+            case nameof(BrowserModel.Location):
+                cameFrom = shownFolder;
+                shownFolder = model.CurrentFolder;
+                UpdateNavigation();
+                break;
+            case nameof(BrowserModel.Crumbs) or nameof(BrowserModel.IsSearching):
+                UpdatePath();
+                UpdateNavigation();
+                UpdateSelectionViews();
+                UpdateState();
+                break;
+            case nameof(BrowserModel.IsLoading) or nameof(BrowserModel.ErrorMessage) or nameof(BrowserModel.IsMissing):
+                UpdateState();
+                break;
+            case nameof(BrowserModel.CanWrite) or nameof(BrowserModel.CanModify) or nameof(BrowserModel.IsRubbish)
+                or nameof(BrowserModel.CanUpload):
+                UpdateSelectionViews();
+                UpdateState();
+                break;
+            case nameof(BrowserModel.SortKey) or nameof(BrowserModel.Ascending):
+                UpdateSortIndicators();
+                break;
+            case nameof(BrowserModel.ViewMode):
+                UpdateViewMode();
+                break;
+            case nameof(BrowserModel.SearchText):
+                if (SearchBox.Text != model.SearchText) SearchBox.Text = model.SearchText;
+                break;
+            case nameof(BrowserModel.NewFolderRequested):
+                HandleNewFolderRequest();
+                break;
+            case nameof(BrowserModel.CanGoBack) or nameof(BrowserModel.CanGoForward) or nameof(BrowserModel.CanGoUp):
+                UpdateNavigation();
+                break;
+        }
+    }
+
+    private void OnSettingsChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        switch (e.PropertyName)
+        {
+            case nameof(AppSettings.ViewMode):
+                UpdateViewMode();
+                break;
+            case nameof(AppSettings.ShowInspector):
+                UpdateDetailsVisibility();
+                break;
+            case nameof(AppSettings.GridSize):
+                ApplyGridSize();
+                break;
+        }
+    }
+
+    private void OnTransfersChanged(object? sender, PropertyChangedEventArgs e) => DispatcherQueue.TryEnqueue(UpdateTransfers);
+
+    private void OnSessionChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(Features.Session.Session.Phase)) DispatcherQueue.TryEnqueue(UpdateSelectionViews);
+    }
+
+    private void HandleNewFolderRequest()
+    {
+        if (!model.NewFolderRequested) return;
+        model.NewFolderRequested = false;
+        if (model.CanUpload) NewFolder().Forget();
+    }
+
+    // MARK: Items and selection
+
+    /// Shows the model's items: a reload of the same place changes only what changed, so the
+    /// scroll position and the containers stay; another place replaces the list.
+    private void UpdateItems()
+    {
+        var source = model.Items;
+        bool replaced = false;
+        syncingSelection = true;
+        try
+        {
+            if (!ItemsDiff.Apply(items, source))
+            {
+                items = new ObservableCollection<NodeItem>(source);
+                ActiveView.ItemsSource = items;
+                replaced = true;
+            }
+        }
+        finally
+        {
+            syncingSelection = false;
+        }
+        if (replaced && items.Count > 0 && cameFrom is { } previous)
+        {
+            cameFrom = null;
+            if (model.Selection.Count == 0 && items.FirstOrDefault(i => i.Id == previous) is { } item)
+            {
+                model.Selection = new HashSet<ulong> { previous };
+                ActiveView.ScrollIntoView(item);
+            }
+        }
+        ApplySelectionToView();
+        if (replaced) KeepFocus();
+    }
+
+    /// After a new list, keyboard focus stays in the list (it was on a container that is gone).
+    private void KeepFocus()
+    {
+        if (XamlRoot is null) return;
+        var focused = FocusManager.GetFocusedElement(XamlRoot) as DependencyObject;
+        if (focused is not null && !IsInside(focused, ContentHost)) return;
+        if (items.Count > 0) ActiveView.Focus(FocusState.Programmatic);
+    }
+
+    private static bool IsInside(DependencyObject element, DependencyObject ancestor)
+    {
+        for (var current = element; current is not null; current = VisualTreeHelper.GetParent(current))
+        {
+            if (current == ancestor) return true;
+        }
+        return false;
+    }
+
+    /// The model's selection in the list or grid.
+    private void ApplySelectionToView()
+    {
+        var view = ActiveView;
+        if (view.ItemsSource is null) return;
+        var selection = model.Selection;
+        syncingSelection = true;
+        try
+        {
+            var current = view.SelectedItems.OfType<NodeItem>().Select(i => i.Id).ToHashSet();
+            if (current.SetEquals(selection)) return;
+            if (items.Count > 0) view.DeselectRange(new ItemIndexRange(0, (uint)items.Count));
+            int start = -1;
+            for (int i = 0; i <= items.Count; i++)
+            {
+                bool selected = i < items.Count && selection.Contains(items[i].Id);
+                if (selected && start < 0) start = i;
+                else if (!selected && start >= 0)
+                {
+                    view.SelectRange(new ItemIndexRange(start, (uint)(i - start)));
+                    start = -1;
+                }
+            }
+        }
+        finally
+        {
+            syncingSelection = false;
+        }
+    }
+
+    private void OnViewSelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (syncingSelection || !ReferenceEquals(sender, ActiveView)) return;
+        var ids = ActiveView.SelectedItems.OfType<NodeItem>().Select(i => i.Id).ToHashSet();
+        syncingSelection = true;
+        try { model.Selection = ids; }
+        finally { syncingSelection = false; }
+    }
+
+    private void OnListContainerChanging(ListViewBase sender, ContainerContentChangingEventArgs args)
+    {
+        if (args.ItemContainer.ContentTemplateRoot is not NodeListRow row) return;
+        args.Handled = true;
+        if (args.InRecycleQueue)
+        {
+            row.Recycle();
+            return;
+        }
+        if (args.Item is not NodeItem item) return;
+        row.Show(item, Thumbnails, columns);
+        AutomationProperties.SetName(args.ItemContainer, item.Name);
+    }
+
+    private void OnGridContainerChanging(ListViewBase sender, ContainerContentChangingEventArgs args)
+    {
+        if (args.ItemContainer.ContentTemplateRoot is not NodeGridCell cell) return;
+        args.Handled = true;
+        if (args.InRecycleQueue)
+        {
+            cell.Recycle();
+            return;
+        }
+        if (args.Item is not NodeItem item) return;
+        cell.Show(item, Thumbnails, settings.GridSize);
+        AutomationProperties.SetName(args.ItemContainer, item.Name);
+    }
+
+    /// The realized rows or cells of the active view.
+    private IEnumerable<SelectorItem> RealizedContainers()
+    {
+        var view = ActiveView;
+        (int first, int last) = view.ItemsPanelRoot switch
+        {
+            ItemsStackPanel panel => (panel.FirstCacheIndex, panel.LastCacheIndex),
+            ItemsWrapGrid panel => (panel.FirstCacheIndex, panel.LastCacheIndex),
+            _ => (0, -1),
+        };
+        for (int i = Math.Max(0, first); i <= last && i < items.Count; i++)
+        {
+            if (view.ContainerFromIndex(i) is SelectorItem container) yield return container;
+        }
+    }
+
+    private void FitColumns(double width)
+    {
+        // The header and the rows have 28 pixels of margin.
+        if (!columns.Fit(width - 28)) return;
+        columns.Apply(ListHeader);
+        if (showingGrid) return;
+        foreach (var container in RealizedContainers())
+        {
+            if (container.ContentTemplateRoot is NodeListRow row) row.ApplyColumns(columns);
+        }
+    }
+
+    private void ApplyGridSize()
+    {
+        if (ItemGrid.ItemsPanelRoot is not ItemsWrapGrid panel) return;
+        var size = NodeGridCell.CellSize(settings.GridSize);
+        if (panel.ItemWidth == size.Width + 4 && panel.ItemHeight == size.Height + 4) return;
+        // The containers have a margin of 4 on the right and at the bottom.
+        panel.ItemWidth = size.Width + 4;
+        panel.ItemHeight = size.Height + 4;
+        if (!showingGrid) return;
+        foreach (var container in RealizedContainers())
+        {
+            if (container.ContentTemplateRoot is NodeGridCell cell && ItemGrid.ItemFromContainer(container) is NodeItem item)
+                cell.Show(item, Thumbnails, settings.GridSize);
+        }
+    }
+
+    // MARK: Views
+
+    private void UpdateViewMode(bool force = false)
+    {
+        bool grid = settings.ViewModeOf(model) == BrowserViewMode.Grid;
+        if (grid == showingGrid && !force) return;
+        showingGrid = grid;
+        syncingSelection = true;
+        try
+        {
+            ItemList.ItemsSource = grid ? null : items;
+            ItemGrid.ItemsSource = grid ? items : null;
+        }
+        finally
+        {
+            syncingSelection = false;
+        }
+        if (grid) ApplyGridSize();
+        ApplySelectionToView();
+        UpdateState();
+    }
+
+    private void UpdateDetailsVisibility()
+    {
+        bool shown = settings.ShowInspector;
+        DetailsHost.Visibility = shown ? Visibility.Visible : Visibility.Collapsed;
+        DetailsCommand.IsChecked = shown;
+        if (shown) details.Update();
+    }
+
+    /// The list or the grid, with a message over it: loading, error, empty. An empty list stays,
+    /// so the keyboard keeps its place (Backspace goes up from an empty folder).
+    private void UpdateState()
+    {
+        bool placeholder = true, ring = false;
+        bool failed = model.ErrorMessage is not null;
+        if (model.ErrorMessage is { } error)
+        {
+            ShowPlaceholder(Glyphs.Warning, "Could not load items", error, "Try again", model.Reload);
+        }
+        else if (model.IsLoading && model.Items.Count == 0)
+        {
+            placeholder = false;
+            ring = true;
+        }
+        else if (model.Items.Count == 0)
+        {
+            ShowEmptyState();
+        }
+        else
+        {
+            placeholder = false;
+        }
+        Placeholder.Visibility = placeholder ? Visibility.Visible : Visibility.Collapsed;
+        LoadingRing.Visibility = ring ? Visibility.Visible : Visibility.Collapsed;
+        LoadingRing.IsActive = ring;
+        // The header stays with an empty list, as File Explorer's does.
+        ListHeader.Visibility = showingGrid || failed ? Visibility.Collapsed : Visibility.Visible;
+        ItemList.Visibility = !showingGrid && !failed ? Visibility.Visible : Visibility.Collapsed;
+        ItemGrid.Visibility = showingGrid && !failed ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void ShowEmptyState()
+    {
+        if (model.IsSearching)
+        {
+            ShowPlaceholder(Glyphs.Search, $"No results for “{model.SearchText.Trim()}”", "Check the spelling or try a new search.");
+        }
+        else if (model.IsMissing)
+        {
+            ShowPlaceholder(Glyphs.Folder, "Folder not found", "The folder was moved or deleted.");
+        }
+        else if (model.IsRubbish)
+        {
+            ShowPlaceholder(Glyphs.Delete, "Rubbish Bin is empty", null);
+        }
+        else if (model.CanUpload)
+        {
+            ShowPlaceholder(Glyphs.FolderOpen, "This folder is empty", "Drop files here to upload them.", "Upload files…",
+                            () => Upload(folders: false));
+        }
+        else
+        {
+            ShowPlaceholder(Glyphs.Folder, "No items", null);
+        }
+    }
+
+    private void ShowPlaceholder(string glyph, string title, string? message, string? action = null, Action? perform = null)
+    {
+        PlaceholderGlyph.Glyph = glyph;
+        PlaceholderTitle.Text = title;
+        PlaceholderMessage.Text = message ?? "";
+        PlaceholderMessage.Visibility = message is null ? Visibility.Collapsed : Visibility.Visible;
+        PlaceholderButton.Content = action;
+        PlaceholderButton.Visibility = action is null ? Visibility.Collapsed : Visibility.Visible;
+        placeholderAction = perform;
+    }
+
+    private void OnPlaceholderClick(object sender, RoutedEventArgs e) => placeholderAction?.Invoke();
+
+    private void UpdatePath()
+    {
+        var titles = model.Crumbs.Select(c => c.Title).ToList();
+        if (model.IsSearching) titles.Add("Search results");
+        PathBar.ItemsSource = titles;
+    }
+
+    private void UpdateNavigation()
+    {
+        BackButton.IsEnabled = model.CanGoBack;
+        ForwardButton.IsEnabled = model.CanGoForward;
+        UpButton.IsEnabled = model.CanGoUp;
+    }
+
+    private void UpdateSortIndicators()
+    {
+        foreach (var (key, arrow) in new[] { (SortKey.Name, NameArrow), (SortKey.Modified, ModifiedArrow), (SortKey.Kind, KindArrow), (SortKey.Size, SizeArrow) })
+        {
+            bool sorted = key == model.SortKey;
+            arrow.Visibility = sorted ? Visibility.Visible : Visibility.Collapsed;
+            arrow.Glyph = model.Ascending ? BrowserGlyphs.ChevronUp : BrowserGlyphs.ChevronDown;
+        }
+    }
+
+    /// The commands, the status bar and the details pane follow the selection.
+    private void UpdateSelectionViews()
+    {
+        var selected = model.SelectedItems;
+        bool account = IsAccount;
+        bool any = selected.Count > 0;
+
+        Show(NewFolderCommand, model.CanUpload);
+        Show(UploadCommand, model.CanUpload);
+        Show(EmptyRubbishCommand, account && model.IsRubbish && !model.IsSearching);
+        Show(DownloadAllCommand, !account);
+        Show(ImportAllCommand, !account && app.Session.IsSignedIn);
+        Show(DownloadCommand, any);
+        Show(CopyLinkCommand, any && account && !model.IsRubbish);
+        Show(RenameCommand, selected.Count == 1 && account && !model.IsRubbish && model.CanModify);
+        Show(RestoreCommand, any && account && model.IsRubbish);
+        Show(DeleteCommand, any && account && model.CanModify);
+        DeleteCommand.Label = model.IsRubbish ? "Delete permanently" : "Delete";
+        ToolTipService.SetToolTip(DeleteCommand, model.IsRubbish ? "Delete permanently (Delete)" : "Move to Rubbish Bin (Delete)");
+        Show(SelectionSeparator, any);
+
+        int count = model.Items.Count;
+        if (any)
+        {
+            long size = selected.Sum(i => i.Size);
+            StatusText.Text = $"{selected.Count} of {count} selected · {Format.Bytes(size)}";
+        }
+        else
+        {
+            StatusText.Text = count == 1 ? "1 item" : $"{count} items";
+        }
+        if (settings.ShowInspector) details.Update();
+    }
+
+    private static void Show(UIElement element, bool visible) => element.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+
+    private void UpdateTransfers()
+    {
+        var transfers = app.Transfers;
+        TransferButton.Visibility = transfers.ShowsActivity ? Visibility.Visible : Visibility.Collapsed;
+        if (!transfers.ShowsActivity) return;
+        TransferRing.Value = Math.Clamp(transfers.OverallProgress, 0, 1) * 100;
+        DownloadSpeed.Text = Format.Speed(transfers.DownloadSpeed);
+        DownloadSlot.Opacity = transfers.DownloadSpeed > 0 ? 1 : 0.4;
+        UploadSpeed.Text = Format.Speed(transfers.UploadSpeed);
+        UploadSlot.Opacity = transfers.UploadSpeed > 0 ? 1 : 0.4;
+        TransferCount.Text = transfers.ActiveCount.ToString();
+    }
+
+    private void OnTransfersClick(object sender, RoutedEventArgs e) => app.TransfersRequested = true;
+
+    // MARK: Navigation and search
+
+    private void OnBackClick(object sender, RoutedEventArgs e) => model.GoBack();
+    private void OnForwardClick(object sender, RoutedEventArgs e) => model.GoForward();
+    private void OnUpClick(object sender, RoutedEventArgs e) => model.GoUp();
+
+    private void OnPathClicked(BreadcrumbBar sender, BreadcrumbBarItemClickedEventArgs args)
+    {
+        var crumbs = model.Crumbs;
+        if (args.Index < 0 || args.Index >= crumbs.Count) return;
+        model.Go(crumbs[args.Index].Location);
+    }
+
+    private void OnSearchTextChanged(AutoSuggestBox sender, AutoSuggestBoxTextChangedEventArgs args)
+    {
+        if (args.Reason == AutoSuggestionBoxTextChangeReason.UserInput) model.SearchText = sender.Text;
+    }
+
+    private void OnSearchSubmitted(AutoSuggestBox sender, AutoSuggestBoxQuerySubmittedEventArgs args)
+    {
+        model.SearchText = args.QueryText;
+        if (items.Count > 0) ActiveView.Focus(FocusState.Keyboard);
+    }
+
+    private void OnSearchKeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (e.Key != VirtualKey.Escape || SearchBox.Text.Length == 0) return;
+        e.Handled = true;
+        SearchBox.Text = "";
+        model.SearchText = "";
+        ActiveView.Focus(FocusState.Keyboard);
+    }
+
+    private void AddAccelerators()
+    {
+        void Key(VirtualKey key, VirtualKeyModifiers modifiers, Action action)
+        {
+            var accelerator = new KeyboardAccelerator { Key = key, Modifiers = modifiers };
+            accelerator.Invoked += (_, args) => { args.Handled = true; action(); };
+            KeyboardAccelerators.Add(accelerator);
+        }
+        // As File Explorer: Ctrl+F and Ctrl+E go to the search box.
+        Key(VirtualKey.F, VirtualKeyModifiers.Control, FocusSearch);
+        Key(VirtualKey.E, VirtualKeyModifiers.Control, FocusSearch);
+    }
+
+    private void FocusSearch()
+    {
+        SearchBox.Focus(FocusState.Keyboard);
+    }
+
+    private static bool IsDown(VirtualKey key)
+        => InputKeyboardSource.GetKeyStateForCurrentThread(key).HasFlag(CoreVirtualKeyStates.Down);
+
+    /// The keys of File Explorer in the list and the grid.
+    private void OnContentKeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        // Not the keys of the column headers or of the message buttons.
+        if (e.OriginalSource is not DependencyObject source || !IsInside(source, ActiveView)) return;
+        bool ctrl = IsDown(VirtualKey.Control), shift = IsDown(VirtualKey.Shift), alt = IsDown(VirtualKey.Menu);
+        switch (e.Key)
+        {
+            case VirtualKey.Enter when !ctrl && !alt && !shift:
+                e.Handled = true;
+                Open(model.SelectedItems);
+                break;
+            case VirtualKey.F2 when !e.Handled:
+                e.Handled = true;
+                if (model.SelectedItems is [var item] && CanRename) Rename(item).Forget();
+                break;
+            case VirtualKey.Delete when !e.Handled && !ctrl && !alt:
+                e.Handled = true;
+                DeleteSelection(permanently: shift);
+                break;
+            case VirtualKey.Back when !e.Handled && !ctrl && !alt:
+                e.Handled = true;
+                model.GoUp();
+                break;
+        }
+    }
+
+    private bool CanRename => IsAccount && !model.IsRubbish && model.CanModify;
+
+    // MARK: Opening
+
+    private void OnItemDoubleTapped(object sender, DoubleTappedRoutedEventArgs e)
+    {
+        if (ContainerOf(e.OriginalSource as DependencyObject) is { } container && ActiveView.ItemFromContainer(container) is NodeItem item)
+        {
+            e.Handled = true;
+            Open([item]);
+        }
+    }
+
+    /// One folder opens; otherwise the first file shows in the preview.
+    private void Open(IReadOnlyList<NodeItem> chosen)
+    {
+        if (chosen is [{ IsFolder: true } folder]) model.Go(new Location.Folder(folder.Id));
+        else if (chosen.FirstOrDefault(i => !i.IsFolder) is { } file) Preview(file);
+    }
+
+    private void Preview(NodeItem item)
+    {
+        // The media files of the folder, for the previous and next of the viewer.
+        var media = model.Items.Where(i => i.Kind == FileKind.Image || i.Kind.IsStreamable()).Select(i => i.Id).ToList();
+        app.OpenPreview?.Invoke(new PreviewRequest(model.Engine.Id, item.Id) { Siblings = media.Contains(item.Id) ? media : [] });
+    }
+
+    private SelectorItem? ContainerOf(DependencyObject? element)
+    {
+        for (var current = element; current is not null && current != ContentHost; current = VisualTreeHelper.GetParent(current))
+        {
+            if (current is SelectorItem container) return container;
+        }
+        return null;
+    }
+
+    // MARK: Context menus
+
+    private void OnContextRequested(UIElement sender, ContextRequestedEventArgs args)
+    {
+        args.Handled = true;
+        var container = ContainerOf(args.OriginalSource as DependencyObject);
+        bool pointer = args.TryGetPosition(ContentHost, out var point);
+        IReadOnlyList<NodeItem> targets;
+        if (container is not null && ActiveView.ItemFromContainer(container) is NodeItem item)
+        {
+            // As File Explorer: a click on an item outside the selection selects it.
+            if (model.Selection.Contains(item.Id))
+            {
+                targets = model.SelectedItems;
+            }
+            else
+            {
+                model.Selection = new HashSet<ulong> { item.Id };
+                targets = [item];
+            }
+        }
+        else
+        {
+            if (pointer && model.Selection.Count > 0) model.Selection = new HashSet<ulong>();
+            targets = [];
+        }
+        var menu = BuildMenu(targets);
+        if (menu.Items.Count == 0) return;
+        if (pointer) menu.ShowAt(ContentHost, new FlyoutShowOptions { Position = point });
+        else if (container is not null) menu.ShowAt(container);
+        else menu.ShowAt(ContentHost);
+    }
+
+    private static MenuFlyoutItem Item(string text, string? glyph, Action action, string? keys = null)
+    {
+        var item = new MenuFlyoutItem { Text = text };
+        if (glyph is not null) item.Icon = new FontIcon { Glyph = glyph };
+        if (keys is not null) item.KeyboardAcceleratorTextOverride = keys;
+        item.Click += (_, _) => action();
+        return item;
+    }
+
+    /// The actions for `chosen`, or for the folder when nothing is chosen.
+    private MenuFlyout BuildMenu(IReadOnlyList<NodeItem> chosen)
+    {
+        var menu = new MenuFlyout();
+        var list = menu.Items;
+        var handles = chosen.Select(i => i.Id).ToList();
+        if (chosen.Count > 0)
+        {
+            var first = chosen[0];
+            bool single = chosen.Count == 1;
+            bool folder = single && first.IsFolder;
+            list.Add(Item(folder ? "Open" : "Preview", folder ? BrowserGlyphs.Open : Glyphs.Preview, () => Open(chosen), "Enter"));
+            list.Add(Item("Download", Glyphs.Download, () => app.Download(handles, model.Engine).Forget()));
+            if (!IsAccount)
+            {
+                if (app.Session.IsSignedIn) list.Add(Item("Import to Cloud Drive…", BrowserGlyphs.Import, () => Import(handles).Forget()));
+            }
+            else if (model.IsRubbish)
+            {
+                list.Add(new MenuFlyoutSeparator());
+                list.Add(Item("Restore", Glyphs.Restore, () => app.Restore(chosen).Forget()));
+                if (model.CanModify) list.Add(Item("Delete permanently…", Glyphs.Delete, () => ConfirmDelete(handles).Forget(), "Delete"));
+            }
+            else
+            {
+                bool owned = model.CanModify;
+                list.Add(new MenuFlyoutSeparator());
+                list.Add(Item("Copy link", Glyphs.Link, () => app.CopyLinks(handles).Forget()));
+                list.Add(Item("Manage link…", BrowserGlyphs.Edit, () => ShowDialog(new LinkDialog(app, chosen))));
+                if (chosen.Any(i => i.IsExported))
+                {
+                    var exported = chosen.Where(i => i.IsExported).Select(i => i.Id).ToList();
+                    list.Add(Item(exported.Count == 1 ? "Remove link…" : "Remove links…", Glyphs.Cancel, () => ConfirmRemoveLinks(exported).Forget()));
+                }
+                if (folder && model.Location is not Location.IncomingShares)
+                {
+                    list.Add(Item("Share folder…", BrowserGlyphs.Share, () => ShowDialog(new ShareDialog(app, first))));
+                }
+                list.Add(new MenuFlyoutSeparator());
+                if (single && owned) list.Add(Item("Rename…", Glyphs.Rename, () => Rename(first).Forget(), "F2"));
+                if (owned) list.Add(Item("Move to…", Glyphs.Move, () => Move(handles).Forget()));
+                list.Add(Item("Copy to…", Glyphs.Copy, () => CopyTo(handles).Forget()));
+                list.Add(LabelMenu(chosen, handles));
+                bool favourite = chosen.All(i => i.IsFavourite);
+                list.Add(Item(favourite ? "Remove from Favourites" : "Add to Favourites", favourite ? Glyphs.Heart : Glyphs.HeartFill,
+                              () => app.SetFavourite(handles, !favourite).Forget()));
+                if (single && !first.IsFolder) list.Add(Item("Versions…", BrowserGlyphs.Versions, () => ShowDialog(new VersionsDialog(app, first))));
+                list.Add(Item("Details", Glyphs.Info, () =>
+                {
+                    model.Selection = handles.ToHashSet();
+                    settings.ShowInspector = true;
+                }, "Alt+Shift+P"));
+                if (owned)
+                {
+                    list.Add(new MenuFlyoutSeparator());
+                    list.Add(Item("Move to Rubbish Bin", Glyphs.Delete, () => app.MoveToRubbish(handles).Forget(), "Delete"));
+                }
+            }
+        }
+        else
+        {
+            if (model.CanUpload)
+            {
+                list.Add(Item("New folder…", BrowserGlyphs.NewFolder, () => NewFolder().Forget(), "Ctrl+Shift+N"));
+                list.Add(Item("Upload files…", Glyphs.Upload, () => Upload(folders: false), "Ctrl+U"));
+                list.Add(Item("Upload folder…", Glyphs.Upload, () => Upload(folders: true), "Ctrl+Shift+U"));
+                list.Add(new MenuFlyoutSeparator());
+            }
+            // As the background menu of File Explorer.
+            var view = new MenuFlyoutSubItem { Text = "View", Icon = new FontIcon { Glyph = BrowserGlyphs.View } };
+            foreach (var entry in ViewEntries()) view.Items.Add(entry);
+            var sort = new MenuFlyoutSubItem { Text = "Sort by", Icon = new FontIcon { Glyph = BrowserGlyphs.Sort } };
+            foreach (var entry in SortEntries()) sort.Items.Add(entry);
+            list.Add(view);
+            list.Add(sort);
+            list.Add(Item("Refresh", Glyphs.Refresh, model.Reload, "F5"));
+        }
+        return menu;
+    }
+
+    private MenuFlyoutSubItem LabelMenu(IReadOnlyList<NodeItem> chosen, List<ulong> handles)
+    {
+        var menu = new MenuFlyoutSubItem { Text = "Label", Icon = new FontIcon { Glyph = Glyphs.Tag } };
+        int? shared = chosen.Select(i => i.Label).Distinct().Count() == 1 ? chosen[0].Label : null;
+        foreach (var label in NodeLabels.All)
+        {
+            var item = new RadioMenuFlyoutItem
+            {
+                Text = label == NodeLabel.None ? "No label" : label.Title(),
+                GroupName = "Label",
+                IsChecked = shared == (int)label,
+            };
+            if (label != NodeLabel.None)
+            {
+                item.Icon = new PathIcon
+                {
+                    Data = new EllipseGeometry { Center = new Windows.Foundation.Point(8, 8), RadiusX = 6, RadiusY = 6 },
+                    Foreground = new SolidColorBrush(label.Color()),
+                };
+            }
+            item.Click += (_, _) => app.SetLabel(handles, label).Forget();
+            menu.Items.Add(item);
+        }
+        return menu;
+    }
+
+    private IEnumerable<MenuFlyoutItemBase> ViewEntries()
+    {
+        var mode = settings.ViewModeOf(model);
+        var list = new RadioMenuFlyoutItem { Text = "List", GroupName = "ViewMode", IsChecked = mode == BrowserViewMode.List, KeyboardAcceleratorTextOverride = "Ctrl+1", Icon = new FontIcon { Glyph = Glyphs.List } };
+        list.Click += (_, _) => settings.SetViewMode(BrowserViewMode.List, model);
+        var grid = new RadioMenuFlyoutItem { Text = "Grid", GroupName = "ViewMode", IsChecked = mode == BrowserViewMode.Grid, KeyboardAcceleratorTextOverride = "Ctrl+2", Icon = new FontIcon { Glyph = Glyphs.Grid } };
+        grid.Click += (_, _) => settings.SetViewMode(BrowserViewMode.Grid, model);
+        yield return list;
+        yield return grid;
+        if (mode == BrowserViewMode.Grid)
+        {
+            yield return new MenuFlyoutSeparator();
+            double nearest = GridSizes.MinBy(s => Math.Abs(s.Size - settings.GridSize)).Size;
+            foreach (var (title, size) in GridSizes)
+            {
+                var item = new RadioMenuFlyoutItem { Text = title, GroupName = "IconSize", IsChecked = size == nearest };
+                item.Click += (_, _) => settings.GridSize = size;
+                yield return item;
+            }
+        }
+        yield return new MenuFlyoutSeparator();
+        var pane = new ToggleMenuFlyoutItem { Text = "Details pane", IsChecked = settings.ShowInspector, KeyboardAcceleratorTextOverride = "Alt+Shift+P" };
+        pane.Click += (_, _) => settings.ShowInspector = !settings.ShowInspector;
+        yield return pane;
+    }
+
+    private IEnumerable<MenuFlyoutItemBase> SortEntries()
+    {
+        foreach (var key in Enum.GetValues<SortKey>())
+        {
+            var item = new RadioMenuFlyoutItem { Text = key.Title(), GroupName = "SortKey", IsChecked = key == model.SortKey };
+            item.Click += (_, _) => model.SetSort(key, model.Ascending);
+            yield return item;
+        }
+        yield return new MenuFlyoutSeparator();
+        var ascending = new RadioMenuFlyoutItem { Text = "Ascending", GroupName = "SortOrder", IsChecked = model.Ascending };
+        ascending.Click += (_, _) => model.SetSort(model.SortKey, true);
+        var descending = new RadioMenuFlyoutItem { Text = "Descending", GroupName = "SortOrder", IsChecked = !model.Ascending };
+        descending.Click += (_, _) => model.SetSort(model.SortKey, false);
+        yield return ascending;
+        yield return descending;
+    }
+
+    private void OnSortMenuOpening(object? sender, object e)
+    {
+        SortMenu.Items.Clear();
+        foreach (var entry in SortEntries()) SortMenu.Items.Add(entry);
+    }
+
+    private void OnViewMenuOpening(object? sender, object e)
+    {
+        ViewMenu.Items.Clear();
+        foreach (var entry in ViewEntries()) ViewMenu.Items.Add(entry);
+    }
+
+    private void OnHeaderClick(object sender, RoutedEventArgs e)
+    {
+        SortKey key = ReferenceEquals(sender, ModifiedHeader) ? SortKey.Modified : ReferenceEquals(sender, KindHeader) ? SortKey.Kind
+            : ReferenceEquals(sender, SizeHeader) ? SortKey.Size : SortKey.Name;
+        // A second click on the sorted column reverses the order.
+        model.SetSort(key, key != model.SortKey || !model.Ascending);
+    }
+
+    private void OnDetailsClick(object sender, RoutedEventArgs e) => settings.ShowInspector = DetailsCommand.IsChecked == true;
+
+    // MARK: Actions
+
+    private void ShowDialog(ContentDialog dialog)
+    {
+        if (XamlRoot is { } root) Dialogs.Show(dialog, root).Forget();
+    }
+
+    private async Task NewFolder()
+    {
+        if (!model.CanUpload || XamlRoot is not { } root) return;
+        var engine = model.Engine;
+        if (await NameDialog.Ask(root, "New folder", "Create", "New folder") is not { } name) return;
+        // The folder that is shown when you confirm.
+        if (model.CurrentFolder is not { } folder || !model.CanUpload) return;
+        await app.CreateFolder(name, folder, engine);
+    }
+
+    private async Task Rename(NodeItem item)
+    {
+        if (XamlRoot is not { } root) return;
+        var engine = model.Engine;
+        if (await NameDialog.Ask(root, "Rename", "Rename", item.Name, selectStem: !item.IsFolder) is not { } name || name == item.Name) return;
+        await app.Rename(item.Id, name, engine);
+    }
+
+    private async Task Move(List<ulong> handles)
+    {
+        if (XamlRoot is not { } root) return;
+        string title = handles.Count == 1 ? "Move item" : $"Move {handles.Count} items";
+        if (await FolderPickerDialog.Pick(app, root, title, "Move", handles) is not { } folder) return;
+        await app.Move(handles, folder);
+    }
+
+    private async Task CopyTo(List<ulong> handles)
+    {
+        if (XamlRoot is not { } root) return;
+        var engine = model.Engine;
+        string title = handles.Count == 1 ? "Copy item" : $"Copy {handles.Count} items";
+        if (await FolderPickerDialog.Pick(app, root, title, "Copy") is not { } folder) return;
+        await app.Copy(handles, engine, folder);
+    }
+
+    /// From an open folder link to the account.
+    private async Task Import(IReadOnlyList<ulong> handles)
+    {
+        if (XamlRoot is not { } root) return;
+        var engine = model.Engine;
+        if (await FolderPickerDialog.Pick(app, root, "Import to Cloud Drive", "Import") is not { } folder) return;
+        await app.Copy(handles, engine, folder);
+    }
+
+    private void DeleteSelection(bool permanently)
+    {
+        var handles = model.SelectedItems.Select(i => i.Id).ToList();
+        if (handles.Count == 0 || !IsAccount || !model.CanModify) return;
+        if (permanently || model.IsRubbish) ConfirmDelete(handles).Forget();
+        else app.MoveToRubbish(handles).Forget();
+    }
+
+    private async Task ConfirmDelete(IReadOnlyList<ulong> handles)
+    {
+        if (App.MainWindow is not { } window) return;
+        var engine = model.Engine;
+        string title = handles.Count == 1 ? "Delete permanently?" : $"Delete {handles.Count} items permanently?";
+        if (!await window.Confirm(title, "You cannot undo this.", "Delete", "Cancel", destructive: true)) return;
+        await app.DeletePermanently(handles, engine);
+    }
+
+    private async Task ConfirmRemoveLinks(IReadOnlyList<ulong> handles)
+    {
+        if (App.MainWindow is not { } window) return;
+        bool one = handles.Count == 1;
+        string message = one
+            ? "People who have the link can no longer open the item. A new link has a different address."
+            : "People who have the links can no longer open the items. New links have different addresses.";
+        if (!await window.Confirm(one ? "Remove the link?" : $"Remove {handles.Count} links?", message,
+                                  one ? "Remove link" : "Remove links", "Cancel", destructive: true)) return;
+        await app.RemoveLinks(handles);
+    }
+
+    private void Upload(bool folders)
+    {
+        if (!model.CanUpload || model.CurrentFolder is not { } folder) return;
+        app.ChooseAndUpload(folder, folders).Forget();
+    }
+
+    private async Task RootOfLink(Func<ulong, Task> action)
+    {
+        var engine = model.Engine;
+        if (await engine.RootHandle() is not { } root) return;
+        await action(root);
+    }
+
+    private void OnNewFolderClick(object sender, RoutedEventArgs e) => NewFolder().Forget();
+    private void OnUploadFilesClick(object sender, RoutedEventArgs e) => Upload(folders: false);
+    private void OnUploadFolderClick(object sender, RoutedEventArgs e) => Upload(folders: true);
+
+    private async void OnEmptyRubbishClick(object sender, RoutedEventArgs e)
+    {
+        if (App.MainWindow is not { } window) return;
+        if (!await window.Confirm("Empty the Rubbish Bin?", "All items in the Rubbish Bin will be deleted permanently.",
+                                  "Empty Rubbish Bin", "Cancel", destructive: true)) return;
+        await app.EmptyRubbishBin();
+    }
+
+    private void OnDownloadAllClick(object sender, RoutedEventArgs e)
+        => RootOfLink(root => app.Download([root], model.Engine)).Forget();
+
+    private void OnImportAllClick(object sender, RoutedEventArgs e) => RootOfLink(root => Import([root])).Forget();
+
+    private void OnDownloadClick(object sender, RoutedEventArgs e)
+    {
+        var handles = model.SelectedItems.Select(i => i.Id).ToList();
+        if (handles.Count > 0) app.Download(handles, model.Engine).Forget();
+    }
+
+    private void OnCopyLinkClick(object sender, RoutedEventArgs e)
+    {
+        var handles = model.SelectedItems.Select(i => i.Id).ToList();
+        if (handles.Count > 0) app.CopyLinks(handles).Forget();
+    }
+
+    private void OnRenameClick(object sender, RoutedEventArgs e)
+    {
+        if (model.SelectedItems is [var item] && CanRename) Rename(item).Forget();
+    }
+
+    private void OnRestoreClick(object sender, RoutedEventArgs e)
+    {
+        var chosen = model.SelectedItems;
+        if (chosen.Count > 0) app.Restore(chosen).Forget();
+    }
+
+    private void OnDeleteClick(object sender, RoutedEventArgs e) => DeleteSelection(permanently: false);
+
+    // MARK: Drag and drop
+
+    private void SetDropTarget(bool targeted)
+    {
+        DropOverlay.Visibility = targeted ? Visibility.Visible : Visibility.Collapsed;
+        if (targeted) DropTitle.Text = $"Upload to {model.Title}";
+    }
+
+    private void OnDragOver(object sender, DragEventArgs e)
+    {
+        // Other drags (links) go on to the sidebar, which opens them.
+        if (!e.DataView.Contains(StandardDataFormats.StorageItems) || !model.CanUpload)
+        {
+            SetDropTarget(false);
+            return;
+        }
+        e.Handled = true;
+        e.AcceptedOperation = DataPackageOperation.Copy;
+        e.DragUIOverride.Caption = $"Upload to {model.Title}";
+        SetDropTarget(true);
+    }
+
+    private void OnDragLeave(object sender, DragEventArgs e) => SetDropTarget(false);
+
+    private async void OnDrop(object sender, DragEventArgs e)
+    {
+        SetDropTarget(false);
+        if (!e.DataView.Contains(StandardDataFormats.StorageItems) || !model.CanUpload || model.CurrentFolder is not { } folder) return;
+        e.Handled = true;
+        var deferral = e.GetDeferral();
+        IReadOnlyList<IStorageItem> dropped;
+        try
+        {
+            dropped = await e.DataView.GetStorageItemsAsync();
+        }
+        catch (Exception error)
+        {
+            System.Diagnostics.Debug.WriteLine($"Drop: {error.Message}");
+            return;
+        }
+        finally
+        {
+            deferral.Complete();
+        }
+        var paths = dropped.Select(i => i.Path).Where(p => !string.IsNullOrEmpty(p)).ToList();
+        try
+        {
+            await app.Upload(paths, folder);
+        }
+        catch (Exception error)
+        {
+            app.Show(error, "The upload did not start");
+        }
+    }
+}
+
+/// Applies a new listing to the shown collection with few changes.
+internal static class ItemsDiff
+{
+    /// False when the changes are many or reorder items: the caller replaces the collection,
+    /// which is faster than many moves.
+    public static bool Apply(ObservableCollection<NodeItem> target, IReadOnlyList<NodeItem> source)
+    {
+        if (target.Count == 0 || source.Count == 0) return target.Count == 0 && source.Count == 0;
+        var positions = new Dictionary<ulong, int>(source.Count);
+        for (int i = 0; i < source.Count; i++) positions.TryAdd(source[i].Id, i);
+        if (positions.Count != source.Count) return false;
+        // The items that stay must keep their order.
+        int last = -1, kept = 0;
+        foreach (var item in target)
+        {
+            if (!positions.TryGetValue(item.Id, out int position)) continue;
+            if (position < last) return false;
+            last = position;
+            kept++;
+        }
+        int changes = (target.Count - kept) + (source.Count - kept);
+        if (changes > Math.Max(64, source.Count / 4)) return false;
+        for (int i = target.Count - 1; i >= 0; i--)
+        {
+            if (!positions.ContainsKey(target[i].Id)) target.RemoveAt(i);
+        }
+        for (int i = 0; i < source.Count; i++)
+        {
+            if (i < target.Count && target[i].Id == source[i].Id)
+            {
+                if (!Equals(target[i], source[i])) target[i] = source[i];
+            }
+            else
+            {
+                target.Insert(i, source[i]);
+            }
+        }
+        return true;
+    }
+}

@@ -1,0 +1,254 @@
+<?xml version="1.0" encoding="utf-8"?>
+<UserControl
+    x:Class="MegaGlass.Features.Transfers.TransfersPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:MegaGlass.Features.Transfers">
+
+    <UserControl.Resources>
+        <!-- A small icon button in a row, as the row buttons of File Explorer and Settings. -->
+        <Style x:Key="RowButtonStyle" TargetType="Button" BasedOn="{StaticResource DefaultButtonStyle}">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderBrush" Value="Transparent" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="Width" Value="34" />
+            <Setter Property="Height" Value="32" />
+        </Style>
+
+        <DataTemplate x:Key="SectionTemplate" x:DataType="local:TransferSection">
+            <StackPanel Margin="0,14,0,2" Orientation="Horizontal" Spacing="8">
+                <TextBlock
+                    AutomationProperties.HeadingLevel="Level2"
+                    Style="{StaticResource BodyStrongTextBlockStyle}"
+                    Text="{x:Bind Title}" />
+                <TextBlock
+                    VerticalAlignment="Center"
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                    Style="{StaticResource CaptionTextBlockStyle}"
+                    Text="{x:Bind CountText, Mode=OneWay}" />
+            </StackPanel>
+        </DataTemplate>
+
+        <DataTemplate x:Key="ItemTemplate" x:DataType="local:TransferItem">
+            <Grid Padding="0,8" ColumnSpacing="12">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <!-- The kind of item, with the direction as a badge. -->
+                <Grid Width="36" Height="36" VerticalAlignment="Center">
+                    <FontIcon
+                        FontSize="26"
+                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                        Glyph="{x:Bind local:TransferGlyphs.Kind(Kind), Mode=OneWay}" />
+                    <Border
+                        Width="17"
+                        Height="17"
+                        HorizontalAlignment="Right"
+                        VerticalAlignment="Bottom"
+                        Background="{x:Bind local:TransferGlyphs.DirectionBrush(IsDownload)}"
+                        BorderBrush="{ThemeResource SolidBackgroundFillColorBaseBrush}"
+                        BorderThickness="1"
+                        CornerRadius="9">
+                        <FontIcon
+                            FontSize="9"
+                            FontWeight="Bold"
+                            Foreground="White"
+                            Glyph="{x:Bind local:TransferGlyphs.Direction(IsDownload)}" />
+                    </Border>
+                </Grid>
+
+                <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="4">
+                    <TextBlock
+                        MaxLines="1"
+                        Text="{x:Bind Name, Mode=OneWay}"
+                        TextTrimming="CharacterEllipsis"
+                        ToolTipService.ToolTip="{x:Bind Name, Mode=OneWay}" />
+                    <ProgressBar
+                        Maximum="1"
+                        ShowPaused="{x:Bind IsPaused, Mode=OneWay}"
+                        Value="{x:Bind Progress, Mode=OneWay}"
+                        Visibility="{x:Bind ShowsProgress, Mode=OneWay}" />
+                    <Grid ColumnSpacing="12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <FontIcon
+                            Margin="0,0,-6,0"
+                            FontSize="12"
+                            Foreground="{ThemeResource SystemFillColorCriticalBrush}"
+                            Glyph="&#xE783;"
+                            Visibility="{x:Bind IsFailed, Mode=OneWay}" />
+                        <TextBlock
+                            Grid.Column="1"
+                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                            MaxLines="1"
+                            Style="{StaticResource CaptionTextBlockStyle}"
+                            Text="{x:Bind StatusText, Mode=OneWay}"
+                            TextTrimming="CharacterEllipsis"
+                            ToolTipService.ToolTip="{x:Bind StatusText, Mode=OneWay}" />
+                        <TextBlock
+                            Grid.Column="2"
+                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                            Style="{StaticResource CaptionTextBlockStyle}"
+                            Text="{x:Bind SizeText, Mode=OneWay}" />
+                    </Grid>
+                </StackPanel>
+
+                <StackPanel
+                    Grid.Column="2"
+                    VerticalAlignment="Center"
+                    Orientation="Horizontal"
+                    Spacing="2">
+                    <Button
+                        AutomationProperties.Name="{x:Bind local:TransferGlyphs.PauseLabel(IsPaused), Mode=OneWay}"
+                        Click="OnPauseClick"
+                        Style="{StaticResource RowButtonStyle}"
+                        ToolTipService.ToolTip="{x:Bind local:TransferGlyphs.PauseLabel(IsPaused), Mode=OneWay}"
+                        Visibility="{x:Bind CanPause, Mode=OneWay}">
+                        <FontIcon FontSize="14" Glyph="{x:Bind local:TransferGlyphs.Pause(IsPaused), Mode=OneWay}" />
+                    </Button>
+                    <Button
+                        AutomationProperties.Name="Cancel"
+                        Click="OnCancelClick"
+                        Style="{StaticResource RowButtonStyle}"
+                        ToolTipService.ToolTip="Cancel"
+                        Visibility="{x:Bind CanCancel, Mode=OneWay}">
+                        <FontIcon FontSize="14" Glyph="&#xE711;" />
+                    </Button>
+                    <Button
+                        AutomationProperties.Name="Retry"
+                        Click="OnRetryClick"
+                        Style="{StaticResource RowButtonStyle}"
+                        ToolTipService.ToolTip="Retry"
+                        Visibility="{x:Bind CanRetry, Mode=OneWay}">
+                        <FontIcon FontSize="14" Glyph="&#xE72C;" />
+                    </Button>
+                    <Button
+                        AutomationProperties.Name="Show in folder"
+                        Click="OnRevealClick"
+                        Style="{StaticResource RowButtonStyle}"
+                        ToolTipService.ToolTip="Show in folder"
+                        Visibility="{x:Bind CanReveal, Mode=OneWay}">
+                        <FontIcon FontSize="14" Glyph="&#xE838;" />
+                    </Button>
+                </StackPanel>
+            </Grid>
+        </DataTemplate>
+
+        <local:TransferRowSelector
+            x:Key="RowSelector"
+            Item="{StaticResource ItemTemplate}"
+            Section="{StaticResource SectionTemplate}" />
+    </UserControl.Resources>
+
+    <Grid Padding="{StaticResource PagePadding}" RowSpacing="4">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <Grid ColumnSpacing="12">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <StackPanel VerticalAlignment="Center">
+                <TextBlock
+                    Margin="0"
+                    AutomationProperties.HeadingLevel="Level1"
+                    Style="{StaticResource PageTitleStyle}"
+                    Text="Transfers" />
+                <TextBlock x:Name="Subtitle" Style="{StaticResource SecondaryTextStyle}" />
+            </StackPanel>
+            <CommandBar
+                Grid.Column="1"
+                VerticalAlignment="Center"
+                Background="Transparent"
+                DefaultLabelPosition="Right"
+                OverflowButtonVisibility="Auto">
+                <AppBarButton x:Name="PauseAllButton" Click="OnPauseAllClick">
+                    <AppBarButton.Icon>
+                        <FontIcon x:Name="PauseAllIcon" Glyph="&#xE769;" />
+                    </AppBarButton.Icon>
+                </AppBarButton>
+                <AppBarButton
+                    x:Name="ClearButton"
+                    Click="OnClearClick"
+                    Label="Clear finished"
+                    ToolTipService.ToolTip="Remove finished transfers from the list">
+                    <AppBarButton.Icon>
+                        <FontIcon Glyph="&#xE894;" />
+                    </AppBarButton.Icon>
+                </AppBarButton>
+                <AppBarButton
+                    x:Name="CancelAllButton"
+                    Click="OnCancelAllClick"
+                    Label="Cancel all"
+                    ToolTipService.ToolTip="Cancel all transfers">
+                    <AppBarButton.Icon>
+                        <FontIcon Glyph="&#xE711;" />
+                    </AppBarButton.Icon>
+                </AppBarButton>
+            </CommandBar>
+        </Grid>
+
+        <SelectorBar
+            x:Name="FilterBar"
+            Grid.Row="1"
+            Margin="-12,4,0,0"
+            SelectionChanged="OnFilterChanged">
+            <SelectorBarItem IsSelected="True" Tag="all" Text="All" />
+            <SelectorBarItem Tag="downloads" Text="Downloads" />
+            <SelectorBarItem Tag="uploads" Text="Uploads" />
+        </SelectorBar>
+
+        <ListView
+            x:Name="List"
+            Grid.Row="2"
+            Margin="-16,0,-16,0"
+            AutomationProperties.Name="Transfers"
+            ContainerContentChanging="OnContainerContentChanging"
+            ContextRequested="OnListContextRequested"
+            IsItemClickEnabled="False"
+            ItemTemplateSelector="{StaticResource RowSelector}"
+            SelectionMode="None">
+            <ListView.ItemContainerStyle>
+                <Style TargetType="ListViewItem" BasedOn="{StaticResource DefaultListViewItemStyle}">
+                    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                    <Setter Property="MinHeight" Value="0" />
+                </Style>
+            </ListView.ItemContainerStyle>
+        </ListView>
+
+        <StackPanel
+            x:Name="EmptyState"
+            Grid.Row="2"
+            MaxWidth="420"
+            HorizontalAlignment="Center"
+            VerticalAlignment="Center"
+            Spacing="8"
+            Visibility="Collapsed">
+            <FontIcon
+                FontSize="40"
+                Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                Glyph="&#xE8AB;" />
+            <TextBlock
+                x:Name="EmptyTitle"
+                HorizontalAlignment="Center"
+                Style="{StaticResource SubtitleTextBlockStyle}"
+                Text="No transfers" />
+            <TextBlock
+                HorizontalAlignment="Center"
+                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                Text="Downloads and uploads show here."
+                TextAlignment="Center"
+                TextWrapping="Wrap" />
+        </StackPanel>
+    </Grid>
+</UserControl>
