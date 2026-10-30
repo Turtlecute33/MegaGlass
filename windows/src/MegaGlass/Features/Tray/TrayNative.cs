@@ -7,14 +7,14 @@ namespace MegaGlass.Features.Tray;
 /// menu, the icon bitmaps and the monitor geometry. All structs are blittable.
 internal static unsafe partial class TrayNative
 {
-    public const uint WM_NULL = 0x0000, WM_NCCREATE = 0x0081, WM_NCDESTROY = 0x0082, WM_DISPLAYCHANGE = 0x007E,
+    public const uint WM_NULL = 0x0000, WM_NCCREATE = 0x0081, WM_DISPLAYCHANGE = 0x007E,
         WM_SETTINGCHANGE = 0x001A, WM_CONTEXTMENU = 0x007B, WM_LBUTTONDBLCLK = 0x0203, WM_DPICHANGED = 0x02E0,
         WM_USER = 0x0400, WM_APP = 0x8000;
     public const uint NIN_SELECT = WM_USER, NIN_KEYSELECT = WM_USER + 1;
     public const uint NIM_ADD = 0, NIM_MODIFY = 1, NIM_DELETE = 2, NIM_SETVERSION = 4;
     public const uint NIF_MESSAGE = 0x01, NIF_ICON = 0x02, NIF_TIP = 0x04, NIF_SHOWTIP = 0x80;
     public const uint NOTIFYICON_VERSION_4 = 4;
-    public const uint WS_POPUP = 0x80000000, WS_EX_TOOLWINDOW = 0x00000080, WS_EX_NOACTIVATE = 0x08000000;
+    public const uint WS_POPUP = 0x80000000, WS_EX_TOOLWINDOW = 0x00000080;
     public const int GWLP_USERDATA = -21;
     public const uint MF_STRING = 0x0000, MF_GRAYED = 0x0001, MF_SEPARATOR = 0x0800;
     public const uint TPM_LEFTALIGN = 0x0000, TPM_RIGHTALIGN = 0x0008, TPM_BOTTOMALIGN = 0x0020, TPM_RIGHTBUTTON = 0x0002,
@@ -151,10 +151,6 @@ internal static unsafe partial class TrayNative
 
     [LibraryImport("user32.dll", SetLastError = true)]
     public static partial ushort RegisterClassExW(WindowClass* windowClass);
-
-    [LibraryImport("user32.dll", StringMarshalling = StringMarshalling.Utf16)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    public static partial bool UnregisterClassW(string className, nint instance);
 
     [LibraryImport("user32.dll", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
     public static partial nint CreateWindowExW(uint exStyle, string className, string windowName, uint style, int x, int y,

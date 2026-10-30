@@ -11,7 +11,6 @@ public sealed partial class TransferItem : ObservableObject
     public int Id { get; }
     public bool IsDownload { get; }
     public bool IsFolder { get; }
-    public DateTimeOffset StartedAt { get; } = DateTimeOffset.Now;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(Kind))]

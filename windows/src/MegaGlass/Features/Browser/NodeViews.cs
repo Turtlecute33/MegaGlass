@@ -245,7 +245,6 @@ public sealed partial class DurationBadge : Grid
 /// less important columns, as File Explorer does.
 public sealed class ListColumns
 {
-    public const double NameMinimum = 200;
     public double Modified { get; private set; } = 160;
     public double Type { get; private set; } = 150;
     public double Size { get; private set; } = 90;

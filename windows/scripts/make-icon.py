@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 #
 # Draws the MegaGlass icon (docs/logo.svg: a white cloud on a red rounded square) into
-# src/MegaGlass/Assets: MegaGlass.ico (16-256 px) and the PNGs of the window and the tray.
+# src/MegaGlass/Assets: MegaGlass.ico (16-256 px) and the PNG of the window.
 # Requires Pillow: python -m pip install pillow
 import math
 import os
@@ -82,7 +82,6 @@ def main():
     images[256].save(os.path.join(ASSETS, "MegaGlass.ico"), sizes=[(s, s) for s in sizes],
                      append_images=[images[s] for s in sizes[:-1]])
     images[64].save(os.path.join(ASSETS, "AppIcon.png"))
-    draw(256).save(os.path.join(ASSETS, "AppIcon-256.png"))
     print("Icons written to", ASSETS)
 
 

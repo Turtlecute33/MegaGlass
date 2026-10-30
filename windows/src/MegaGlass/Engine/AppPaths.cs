@@ -7,8 +7,6 @@ namespace MegaGlass.Engine;
 
 public static class AppPaths
 {
-    public const string AppId = "app.megaglass.MegaGlass";
-
     /// Tests keep all engine data in their own folder (MEGAGLASS_TEST_DATA).
     private static readonly string? testRoot = Environment.GetEnvironmentVariable("MEGAGLASS_TEST_DATA");
 
@@ -24,7 +22,6 @@ public static class AppPaths
     public static string LinkEngine(string id) => Ensure(Path.Combine(Caches, "links", id));
     public static string Thumbnails(string scope) => Ensure(Path.Combine(Caches, "thumbnails", scope));
     public static string Previews => Ensure(Path.Combine(Caches, "previews"));
-    public static string Avatars => Ensure(Path.Combine(Caches, "avatars"));
     public static string WebViewData => Ensure(Path.Combine(Caches, "webview"));
     public static string SettingsFile => Path.Combine(Ensure(Support), "settings.json");
 

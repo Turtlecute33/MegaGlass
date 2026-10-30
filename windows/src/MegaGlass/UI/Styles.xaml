@@ -14,7 +14,6 @@
             <Color x:Key="SystemAccentColorDark1">#B81B20</Color>
             <Color x:Key="SystemAccentColorDark2">#9E171B</Color>
             <Color x:Key="SystemAccentColorDark3">#841316</Color>
-            <Color x:Key="MegaRed">#D21F24</Color>
             <SolidColorBrush x:Key="MegaRedBrush" Color="#D21F24" />
             <SolidColorBrush x:Key="MegaRedSubtleBrush" Color="#1FD21F24" />
         </ResourceDictionary>
@@ -26,7 +25,6 @@
             <Color x:Key="SystemAccentColorDark1">#C92A2F</Color>
             <Color x:Key="SystemAccentColorDark2">#AD2328</Color>
             <Color x:Key="SystemAccentColorDark3">#911D21</Color>
-            <Color x:Key="MegaRed">#E5383D</Color>
             <SolidColorBrush x:Key="MegaRedBrush" Color="#E5383D" />
             <SolidColorBrush x:Key="MegaRedSubtleBrush" Color="#33E5383D" />
         </ResourceDictionary>

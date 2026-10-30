@@ -242,35 +242,6 @@ public static class MainThread
         if (queue is null) { action(); return; }
         queue.TryEnqueue(DispatcherQueuePriority.Normal, () => action());
     }
-
-    /// Runs `action` on the UI thread and waits for it.
-    public static Task RunAsync(Action action)
-    {
-        if (HasThreadAccess || queue is null) { action(); return Task.CompletedTask; }
-        var source = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        queue.TryEnqueue(() =>
-        {
-            try { action(); source.SetResult(); }
-            catch (Exception error) { source.SetException(error); }
-        });
-        return source.Task;
-    }
-}
-
-/// Keeps a value with a key; the newest entry wins and old entries go first beyond `limit`.
-internal sealed class BoundedSet<T>(int limit) where T : notnull
-{
-    private readonly HashSet<T> items = [];
-    private readonly Queue<T> order = new();
-
-    public bool Contains(T item) => items.Contains(item);
-
-    public void Add(T item)
-    {
-        if (!items.Add(item)) return;
-        order.Enqueue(item);
-        while (order.Count > limit) items.Remove(order.Dequeue());
-    }
 }
 
 internal static class TaskExtensions

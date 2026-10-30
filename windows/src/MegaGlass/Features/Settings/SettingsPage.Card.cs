@@ -76,17 +76,7 @@ public sealed partial class SettingCard : UserControl
 /// does not have.
 public static class SettingGlyphs
 {
-    public const string Power = "";
-    public const string Notification = "";
-    public const string Speed = "";
-    public const string Processing = "";
     public const string Key = "";
     public const string History = "";
-    public const string AddFriend = "";
     public const string Send = "";
-    public const string More = "";
-    public const string Code = "";
-    public const string Library = "";
-    public const string Accept = "";
-    public const string Mail = "";
 }

@@ -423,7 +423,6 @@ public sealed unsafe partial class MegaEngine : ObservableObject
 
     public ulong RootHandleNow => engine == 0 ? Native.InvalidHandle : Native.mg_root_handle(engine, Native.TypeRoot);
     public ulong VaultHandleNow => engine == 0 ? Native.InvalidHandle : Native.mg_root_handle(engine, Native.TypeVault);
-    public ulong RubbishHandleNow => engine == 0 ? Native.InvalidHandle : Native.mg_root_handle(engine, Native.TypeRubbish);
 
     public Task<ulong?> RootHandle() => SpecialHandle(Native.TypeRoot);
     public Task<ulong?> VaultHandle() => SpecialHandle(Native.TypeVault);
@@ -794,7 +793,6 @@ public sealed unsafe partial class MegaEngine : ObservableObject
     public Task<RequestResult> SetSyncRunning(ulong backupId, bool running)
         => Request((e, cb, ctx) => Native.mg_set_sync_running(e, backupId, running ? 1 : 0, cb, ctx), preferEngineText: true);
     public void RescanSync(ulong backupId) { if (engine != 0) Native.mg_rescan_sync(engine, backupId); }
-    public static string SyncErrorText(int error) => Native.Owned(Native.mg_sync_error_text(error)) ?? $"Sync error {error}";
 
     public Task<List<SyncStall>> FetchStalls()
     {

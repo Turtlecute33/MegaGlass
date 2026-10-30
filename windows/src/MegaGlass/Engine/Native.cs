@@ -364,7 +364,6 @@ internal static unsafe partial class Native
     [LibraryImport(Lib)] public static partial int mg_remove_sync(nint engine, ulong backupId, nint callback, nint context);
     [LibraryImport(Lib)] public static partial int mg_set_sync_running(nint engine, ulong backupId, int running, nint callback, nint context);
     [LibraryImport(Lib)] public static partial void mg_rescan_sync(nint engine, ulong backupId);
-    [LibraryImport(Lib)] public static partial nint mg_sync_error_text(int error);
     [LibraryImport(Lib)] public static partial int mg_fetch_stalls(nint engine, nint callback, nint context);
     [LibraryImport(Lib)] public static partial int mg_stalls_count(nint stalls);
     [LibraryImport(Lib)] public static partial void mg_stall_at(nint stalls, int index, MgStallInfo* info);
