@@ -9,6 +9,7 @@ using MegaGlass.UI;
 using Microsoft.UI;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 
@@ -116,6 +117,10 @@ public sealed partial class MainWindow : Window
         ToastText.Text = toast.Text;
         ToastHost.Visibility = Visibility.Visible;
         ToastHost.Opacity = 1;
+        // Narrator does not read a changed TextBlock, so send the text as a notification.
+        var peer = FrameworkElementAutomationPeer.FromElement(ToastText) ?? FrameworkElementAutomationPeer.CreatePeerForElement(ToastText);
+        peer?.RaiseNotificationEvent(AutomationNotificationKind.ActionCompleted,
+            AutomationNotificationProcessing.ImportantMostRecent, toast.Text, "MegaGlass.Toast");
     }
 
     private async Task ShowAlert(AlertItem alert)
