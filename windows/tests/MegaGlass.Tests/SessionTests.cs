@@ -338,25 +338,6 @@ public class AuthenticationTests
         Assert.Null(credentials.Token);
     }
 
-    [Fact]
-    public async Task LogoutDuringReloadRejectsStaleCompletion()
-    {
-        await using var fixture = new EngineFixture();
-        var auth = new MockAuthentication();
-        var credentials = new MemoryCredentials();
-        var session = new Session(fixture.Engine, credentials, auth);
-        await session.Start();
-        await session.SignIn(TesterEmail, "fixture", null);
-        auth.FetchGate = new TaskCompletionSource();
-        fixture.Engine.OnReloadNeeded?.Invoke();
-        Assert.True(await Wait.Until(() => session.Phase == SessionPhase.LoadingAccount));
-        await session.SignOut();
-        auth.FetchGate.SetResult();
-        await Task.Delay(50);
-        Assert.Equal(SessionPhase.SignedOut, session.Phase);
-        Assert.Null(session.Email);
-    }
-
     /// Preview windows watch the generation to close when the account changes.
     [Fact]
     public async Task SessionGenerationNotifiesObservers()

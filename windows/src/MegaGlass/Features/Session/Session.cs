@@ -136,18 +136,6 @@ public sealed partial class Session : ObservableObject
             if (IsSigningOut || authenticating || Phase is SessionPhase.SignedOut or SessionPhase.Starting) return;
             SignOutTransaction(reason ?? "Your session has expired. Log in again.").Forget();
         };
-        engine.OnReloadNeeded = async () =>
-        {
-            if (!IsSignedIn || IsSigningOut || fetchingNodes) return;
-            var generation = Generation;
-            try { await FetchNodesAsync(); }
-            catch (Exception error)
-            {
-                if (generation != Generation || IsSigningOut) return;
-                Phase = SessionPhase.Ready;
-                OnError?.Invoke(error);
-            }
-        };
     }
 
     public bool IsSignedIn => Phase == SessionPhase.Ready;

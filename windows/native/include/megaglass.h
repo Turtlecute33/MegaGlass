@@ -63,7 +63,6 @@ enum mg_event_kind {
     MG_EVENT_USERS = 2,
     MG_EVENT_CONTACT_REQUESTS = 3,
     MG_EVENT_ACCOUNT = 4,
-    MG_EVENT_RELOAD_NEEDED = 5,
     MG_EVENT_SDK_EVENT = 6,        // code: MegaEvent type, number, text
     MG_EVENT_REQUEST_FINISH = 7,   // code: request type, number: param type, error: error code
     MG_EVENT_TRANSFER_START = 8,   // transfer
@@ -76,7 +75,7 @@ enum mg_event_kind {
 };
 
 // MegaEvent types the app handles.
-enum { MG_SDK_EVENT_ACCOUNT_BLOCKED = 4, MG_SDK_EVENT_RELOADING = 16, MG_SDK_EVENT_FATAL_ERROR = 17 };
+enum { MG_SDK_EVENT_ACCOUNT_BLOCKED = 4, MG_SDK_EVENT_FATAL_ERROR = 17 };
 
 typedef struct mg_transfer_info {
     int32_t tag;

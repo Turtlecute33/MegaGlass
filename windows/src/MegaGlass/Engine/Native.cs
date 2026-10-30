@@ -163,12 +163,12 @@ internal static unsafe partial class Native
     public const ulong InvalidHandle = ulong.MaxValue;
 
     // Event kinds (mg_event_kind).
-    public const int EventNodes = 1, EventUsers = 2, EventContactRequests = 3, EventAccount = 4, EventReloadNeeded = 5,
+    public const int EventNodes = 1, EventUsers = 2, EventContactRequests = 3, EventAccount = 4,
         EventSdk = 6, EventRequestFinish = 7, EventTransferStart = 8, EventTransferUpdate = 9, EventTransferError = 10,
         EventTransferFinish = 11, EventSyncsChanged = 12, EventSyncStats = 13, EventSyncGlobal = 14;
 
     // MegaEvent types.
-    public const int SdkEventAccountBlocked = 4, SdkEventReloading = 16, SdkEventFatalError = 17;
+    public const int SdkEventAccountBlocked = 4, SdkEventFatalError = 17;
     // MegaRequest::TYPE_LOGOUT.
     public const int RequestTypeLogout = 13;
 

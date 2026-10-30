@@ -165,7 +165,6 @@ public sealed unsafe partial class MegaEngine : ObservableObject
     /// UI thread callbacks.
     public Action<string?>? OnSessionExpired { get; set; }
     public Action<string?>? OnAccountNotice { get; set; }
-    public Action? OnReloadNeeded { get; set; }
     public Action<long>? OnFatalError { get; set; }
 
     /// Engine thread events: the transfers (all of them) and the syncs. Handlers must copy and return quickly.
@@ -218,7 +217,6 @@ public sealed unsafe partial class MegaEngine : ObservableObject
         stopped = true;
         Interlocked.Increment(ref eventGeneration);
         if (engine != 0) Native.mg_engine_detach(engine);
-        OnReloadNeeded = null;
         OnSessionExpired = null;
         OnAccountNotice = null;
         OnFatalError = null;
@@ -283,9 +281,6 @@ public sealed unsafe partial class MegaEngine : ObservableObject
                 break;
             case Native.EventAccount:
                 Deliver(generation, () => AccountRevision++);
-                break;
-            case Native.EventReloadNeeded:
-                Deliver(generation, () => OnReloadNeeded?.Invoke());
                 break;
             case Native.EventSdk:
                 if (e->Code == Native.SdkEventAccountBlocked)
