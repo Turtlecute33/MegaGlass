@@ -3,6 +3,7 @@ using System.Collections.ObjectModel;
 using System.ComponentModel;
 using MegaGlass.Engine;
 using MegaGlass.Model;
+using Microsoft.UI.Input;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
@@ -36,6 +37,7 @@ public sealed partial class FolderPickerDialog : ContentDialog
         Title = title;
         FolderList.ItemsSource = folders;
         FolderList.AddHandler(KeyDownEvent, new KeyEventHandler(OnListKeyDown), handledEventsToo: true);
+        AddHandler(PointerPressedEvent, new PointerEventHandler(OnPointerPressed), handledEventsToo: true);
         UpdatePath();
         UpdateButton();
         PrimaryButtonClick += OnPrimaryClick;
@@ -164,11 +166,24 @@ public sealed partial class FolderPickerDialog : ContentDialog
                 break;
             case VirtualKey.Back or VirtualKey.Left when path.Count > 0:
                 e.Handled = true;
-                path.RemoveAt(path.Count - 1);
-                UpdatePath();
-                Load().Forget();
+                GoUp();
                 break;
         }
+    }
+
+    /// The back button of the mouse goes up, as Backspace does.
+    private void OnPointerPressed(object sender, PointerRoutedEventArgs e)
+    {
+        if (path.Count == 0 || e.GetCurrentPoint(this).Properties.PointerUpdateKind != PointerUpdateKind.XButton1Pressed) return;
+        e.Handled = true;
+        GoUp();
+    }
+
+    private void GoUp()
+    {
+        path.RemoveAt(path.Count - 1);
+        UpdatePath();
+        Load().Forget();
     }
 
     // MARK: New folder

@@ -11,6 +11,7 @@ using MegaGlass.Features.Settings;
 using MegaGlass.Features.Sync;
 using MegaGlass.Features.Transfers;
 using MegaGlass.Model;
+using Microsoft.UI.Input;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
@@ -69,6 +70,8 @@ public sealed partial class MainShell : UserControl
         this.app = app;
         InitializeComponent();
         AddAccelerators();
+        // Also when a list or a button below has the press.
+        AddHandler(PointerPressedEvent, new PointerEventHandler(OnPointerPressed), handledEventsToo: true);
         app.Session.PropertyChanged += OnSessionChanged;
         app.PropertyChanged += OnAppChanged;
         app.Links.Sessions.CollectionChanged += OnSessionsChanged;
@@ -514,6 +517,9 @@ public sealed partial class MainShell : UserControl
         Key(VirtualKey.Left, alt, () => ActiveBrowser?.GoBack());
         Key(VirtualKey.Right, alt, () => ActiveBrowser?.GoForward());
         Key(VirtualKey.Up, alt, () => ActiveBrowser?.GoUp());
+        // The Back and Forward keys of some keyboards.
+        Key(VirtualKey.GoBack, VirtualKeyModifiers.None, () => ActiveBrowser?.GoBack());
+        Key(VirtualKey.GoForward, VirtualKeyModifiers.None, () => ActiveBrowser?.GoForward());
         Key(VirtualKey.F5, VirtualKeyModifiers.None, () => ActiveBrowser?.Reload());
         Key(VirtualKey.Number1, ctrl, () => app.Settings.SetViewMode(BrowserViewMode.List, ActiveBrowser));
         Key(VirtualKey.Number2, ctrl, () => app.Settings.SetViewMode(BrowserViewMode.Grid, ActiveBrowser));
@@ -525,6 +531,16 @@ public sealed partial class MainShell : UserControl
     {
         if (ActiveBrowser is not { CanUpload: true, CurrentFolder: { } folder }) return;
         app.ChooseAndUpload(folder, folders).Forget();
+    }
+
+    /// The back and forward buttons of the mouse, as in File Explorer.
+    private void OnPointerPressed(object sender, PointerRoutedEventArgs e)
+    {
+        var kind = e.GetCurrentPoint(this).Properties.PointerUpdateKind;
+        if (kind == PointerUpdateKind.XButton1Pressed) ActiveBrowser?.GoBack();
+        else if (kind == PointerUpdateKind.XButton2Pressed) ActiveBrowser?.GoForward();
+        else return;
+        e.Handled = true;
     }
 }
 

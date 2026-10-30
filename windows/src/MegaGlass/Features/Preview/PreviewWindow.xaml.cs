@@ -32,7 +32,8 @@ namespace MegaGlass.Features.Preview;
 /// private cache folder and show here; other files open in their app from that folder.
 /// Keys: pictures ← → go to the previous or next media file; video and audio ← → and J L skip
 /// 10 s and show the bar for a moment; Ctrl or Alt + ← → go to the previous or next media file
-/// everywhere. Space plays and pauses, F11 is full screen, Esc closes, Ctrl+S downloads.
+/// everywhere, as do the back and forward buttons of the mouse. Space plays and pauses, F11 is
+/// full screen, Esc closes, Ctrl+S downloads.
 public sealed partial class PreviewWindow : Window
 {
     private static readonly List<PreviewWindow> windows = [];
@@ -124,6 +125,7 @@ public sealed partial class PreviewWindow : Window
         }
         Activated += OnActivated;
         Closed += OnClosed;
+        Root.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler(OnRootPointerPressed), handledEventsToo: true);
 
         app.PropertyChanged += OnAppChanged;
         app.Session.PropertyChanged += OnSessionChanged;
@@ -845,6 +847,15 @@ public sealed partial class PreviewWindow : Window
                 return;
         }
         e.Handled = true;
+    }
+
+    /// The back and forward buttons of the mouse go to the previous or next media file.
+    private void OnRootPointerPressed(object sender, PointerRoutedEventArgs e)
+    {
+        var kind = e.GetCurrentPoint(Root).Properties.PointerUpdateKind;
+        if (kind is not (PointerUpdateKind.XButton1Pressed or PointerUpdateKind.XButton2Pressed)) return;
+        e.Handled = true;
+        Navigate(kind == PointerUpdateKind.XButton1Pressed ? -1 : 1);
     }
 
     private void Zoom(double factor)
