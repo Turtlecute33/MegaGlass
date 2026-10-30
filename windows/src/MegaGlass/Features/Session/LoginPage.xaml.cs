@@ -103,6 +103,7 @@ public sealed partial class LoginPage : UserControl
         {
             busy = false;
             UpdateState();
+            if (error is not null) (needsCode ? (Control)CodeBox : PasswordField).Focus(FocusState.Programmatic);
         }
     }
 
