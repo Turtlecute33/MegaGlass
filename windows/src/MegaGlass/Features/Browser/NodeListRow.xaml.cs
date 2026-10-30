@@ -10,6 +10,8 @@ public sealed partial class NodeListRow : UserControl
     {
         InitializeComponent();
         Icon.IconSize = 20;
+        // The full name of a name that does not fit.
+        NameText.IsTextTrimmedChanged += (_, _) => ToolTipService.SetToolTip(NameText, NameText.IsTextTrimmed ? NameText.Text : null);
     }
 
     public void Show(NodeItem item, ThumbnailStore? store, ListColumns columns)
@@ -17,6 +19,7 @@ public sealed partial class NodeListRow : UserControl
         columns.Apply(Columns);
         Icon.Show(item, store);
         NameText.Text = item.Name;
+        if (ToolTipService.GetToolTip(NameText) is not null) ToolTipService.SetToolTip(NameText, item.Name);
         Badges.Show(item);
         ModifiedText.Text = Format.Date(item.Modified);
         KindText.Text = item.KindTitle;
