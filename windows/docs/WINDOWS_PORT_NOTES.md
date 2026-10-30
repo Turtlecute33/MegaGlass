@@ -43,6 +43,11 @@ fixes) do not apply to the Windows code of the SDK.
   `StrCmpLogicalW` as Explorer does. Enter opens a folder or previews a file (Space selects in
   Windows lists); Shift+Delete deletes permanently after a question; Alt+Shift+P shows the
   details pane (as in Explorer).
+- The mouse and typing also follow Explorer: the back and forward buttons of the mouse go back
+  and forward (in a preview, to the previous and next file); a drag in the list or the grid
+  selects with a rectangle (Ctrl or Shift keeps the selection) and a click on empty space
+  clears it; Ctrl + wheel goes from the list to small, medium and large icons; typing selects
+  the next name that starts with the letters; files dropped on a folder upload into it.
 - Dialogs cannot open other dialogs in WinUI: the folder picker's "New folder" and some
   confirmations use flyouts; the add-sync dialog closes while the MEGA folder picker is open.
 - Link expiry ends at the end of the chosen day (macOS: the current time of that day, so choosing
@@ -99,5 +104,8 @@ fixes) do not apply to the Windows code of the SDK.
   taskbar positions.
 - Bypass with the live services.
 - MegaGlass as default browser on Windows 11 24H2 (`UserChoiceLatest`), and the Default apps page.
-- Drag and drop from File Explorer; keyboard focus after navigation; very large folders.
+- Drag and drop from File Explorer (also onto a folder); keyboard focus after navigation; very
+  large folders.
+- The mouse back and forward buttons; drag selection (from empty space and from an item, with
+  scrolling past the edges); Ctrl + wheel; typing to find a name.
 - Media edge cases: the "loading keeps up" nudge, HEVC without the extension, external players.
