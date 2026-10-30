@@ -154,7 +154,33 @@ public sealed partial class TransfersPage : UserControl
 
     private void OnClearClick(object sender, RoutedEventArgs e) => center.ClearFinished();
 
-    private void OnCancelAllClick(object sender, RoutedEventArgs e) => center.CancelAll();
+    private async void OnCancelAllClick(object sender, RoutedEventArgs e)
+    {
+        int count = center.ActiveCount;
+        // The filter hides the transfers of the other direction, but they also stop.
+        int hidden = filter switch
+        {
+            Filter.Downloads => center.ActiveUploadCount,
+            Filter.Uploads => center.ActiveDownloadCount,
+            _ => 0,
+        };
+        // Ask for a bulk cancel or for hidden transfers. One visible transfer stops at once.
+        if (count > 1 || hidden > 0)
+        {
+            if (App.MainWindow is not { } window) return;
+            bool one = count == 1;
+            string message = "You cannot resume a cancelled transfer.";
+            if (hidden > 0)
+            {
+                string kind = filter == Filter.Uploads ? "download" : "upload";
+                message = $"This includes {hidden} {kind}{(hidden == 1 ? "" : "s")} that the filter hides. {message}";
+            }
+            if (!await window.Confirm(one ? "Cancel 1 transfer?" : $"Cancel {count} transfers?", message,
+                                      one ? "Cancel transfer" : "Cancel transfers", one ? "Keep transfer" : "Keep transfers",
+                                      destructive: true)) return;
+        }
+        center.CancelAll();
+    }
 
     private static TransferItem? ItemOf(object sender) => (sender as FrameworkElement)?.DataContext as TransferItem;
 
