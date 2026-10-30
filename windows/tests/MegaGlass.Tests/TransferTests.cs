@@ -17,7 +17,6 @@ public class TransferTests
             Tag = tag,
             IsDownload = isDownload,
             Name = name,
-            NodeHandle = ulong.MaxValue,
             ParentHandle = ulong.MaxValue,
             TotalBytes = totalBytes,
             TransferredBytes = transferredBytes,

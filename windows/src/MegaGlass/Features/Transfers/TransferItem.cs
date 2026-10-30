@@ -17,8 +17,6 @@ public sealed partial class TransferItem : ObservableObject
     public partial string Name { get; private set; }
 
     [ObservableProperty] public partial string? Path { get; private set; }
-    [ObservableProperty] public partial string? ParentPath { get; private set; }
-    [ObservableProperty] public partial ulong NodeHandle { get; private set; }
     [ObservableProperty] public partial ulong ParentHandle { get; private set; }
 
     [ObservableProperty]
@@ -60,7 +58,6 @@ public sealed partial class TransferItem : ObservableObject
         IsDownload = snapshot.IsDownload;
         IsFolder = snapshot.IsFolder;
         Name = snapshot.Name ?? "Item";
-        NodeHandle = snapshot.NodeHandle;
         ParentHandle = snapshot.ParentHandle;
         Update(snapshot);
     }
@@ -71,8 +68,6 @@ public sealed partial class TransferItem : ObservableObject
         if (FinishedAt is not null) return;
         if (snapshot.Name is { } name) Name = name;
         Path = snapshot.Path;
-        ParentPath = snapshot.ParentPath;
-        if (snapshot.NodeHandle != Native.InvalidHandle) NodeHandle = snapshot.NodeHandle;
         TotalBytes = snapshot.TotalBytes;
         TransferredBytes = snapshot.TransferredBytes;
         Speed = snapshot.Speed;

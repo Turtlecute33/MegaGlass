@@ -23,8 +23,6 @@ public readonly record struct TransferSnapshot
     public bool IsDownload { get; init; }
     public string Name { get; init; }
     public string? Path { get; init; }
-    public string? ParentPath { get; init; }
-    public ulong NodeHandle { get; init; }
     public ulong ParentHandle { get; init; }
     public long TotalBytes { get; init; }
     public long TransferredBytes { get; init; }
@@ -53,8 +51,6 @@ public readonly record struct TransferSnapshot
             IsDownload = info.Type == 0,
             Name = string.IsNullOrEmpty(name) ? "Item" : name,
             Path = path,
-            ParentPath = Native.Utf8(info.ParentPath),
-            NodeHandle = info.NodeHandle,
             ParentHandle = info.ParentHandle,
             TotalBytes = info.TotalBytes,
             TransferredBytes = info.TransferredBytes,
