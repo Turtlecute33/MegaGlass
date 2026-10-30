@@ -516,6 +516,10 @@ public sealed partial class BypassCenter : ObservableObject
         if (panelQueue.Count == 0)
         {
             panelBusy = false;
+            // No job needs the panel: close its web view. This frees its memory and the locker cookies.
+            Browser?.Close();
+            Browser = null;
+            panelBrowser = null;
         }
         else
         {
@@ -1342,17 +1346,19 @@ public sealed partial class BypassCenter : ObservableObject
         var steps = first.Concat(assist.Where(p => !first.Contains(p))).Concat(direct is null ? [] : [direct]).ToList();
         var resultPages = job.ResultPages.Take(2).ToList();
         if (!usesWebViews || (steps.Count == 0 && resultPages.Count == 0)) return [];
-        if (Browser is null)
+        while (Browser is null)
         {
-            panelBrowser ??= MakeBrowser();
-            Browser = await panelBrowser;
-            if (Browser is null)
+            var making = panelBrowser ??= MakeBrowser();
+            var made = await making;
+            if (made is null)
             {
                 // The next job tries again.
                 panelBrowser = null;
                 job.Attempts.Add(NoWebView);
                 return [];
             }
+            // GivePanelOn can close this web view before this job gets it: then make a new one.
+            if (panelBrowser == making) Browser = made;
         }
         return await WithPanel(job, "Waits for you: another link is in the panel", async () =>
         {
