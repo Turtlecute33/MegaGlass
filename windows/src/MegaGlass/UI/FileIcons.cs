@@ -13,6 +13,8 @@ namespace MegaGlass.UI;
 public static unsafe partial class FileIcons
 {
     private static readonly Dictionary<(string Key, bool Large), ImageSource?> cache = [];
+    /// Many extensions have the same system icon (.001, .002 and so on): they share one bitmap.
+    private static readonly Dictionary<(int Index, bool Large), ImageSource?> byIndex = [];
 
     /// `large`: for the grid and the details pane (up to 256 pixels); otherwise 32 pixels, for
     /// lists. Null when Windows has no icon (the views then draw a glyph).
@@ -45,6 +47,8 @@ public static unsafe partial class FileIcons
         ShFileInfo info = default;
         uint attributes = isFolder ? FileAttributeDirectory : FileAttributeNormal;
         if (SHGetFileInfoW(path, attributes, &info, (uint)sizeof(ShFileInfo), ShgfiSysIconIndex | ShgfiUseFileAttributes) == 0) return null;
+        var key = (info.IconIndex, large);
+        if (byIndex.TryGetValue(key, out var shared)) return shared;
         Pixels? pixels = null;
         if (large)
         {
@@ -54,11 +58,11 @@ public static unsafe partial class FileIcons
             if (pixels is { } jumbo && jumbo.ContentWidth <= 48 && jumbo.ContentHeight <= 48) pixels = Read(info.IconIndex, ShilExtraLarge);
         }
         pixels ??= Read(info.IconIndex, ShilLarge);
-        if (pixels is not { } image) return null;
+        if (pixels is not { } image) return byIndex[key] = null;
         var bitmap = new WriteableBitmap(image.Width, image.Height);
         image.Data.CopyTo(bitmap.PixelBuffer);
         bitmap.Invalidate();
-        return bitmap;
+        return byIndex[key] = bitmap;
     }
 
     /// Premultiplied BGRA pixels, and the size of the part that is not transparent.
