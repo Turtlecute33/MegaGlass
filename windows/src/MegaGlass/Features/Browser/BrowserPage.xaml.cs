@@ -803,7 +803,7 @@ public sealed partial class BrowserPage : UserControl
         if (mode == BrowserViewMode.Grid)
         {
             yield return new MenuFlyoutSeparator();
-            double nearest = GridSizes.MinBy(s => Math.Abs(s.Size - settings.GridSize)).Size;
+            double nearest = GridSizes[NearestGridSize()].Size;
             foreach (var (title, size) in GridSizes)
             {
                 var item = new RadioMenuFlyoutItem { Text = title, GroupName = "IconSize", IsChecked = size == nearest };
@@ -816,6 +816,9 @@ public sealed partial class BrowserPage : UserControl
         pane.Click += (_, _) => settings.ShowInspector = !settings.ShowInspector;
         yield return pane;
     }
+
+    /// The index in GridSizes of the size closest to settings.GridSize.
+    private int NearestGridSize() => Array.IndexOf(GridSizes, GridSizes.MinBy(s => Math.Abs(s.Size - settings.GridSize)));
 
     private IEnumerable<MenuFlyoutItemBase> SortEntries()
     {

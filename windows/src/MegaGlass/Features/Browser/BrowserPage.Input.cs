@@ -11,7 +11,8 @@ using VirtualKeyModifiers = Windows.System.VirtualKeyModifiers;
 
 namespace MegaGlass.Features.Browser;
 
-/// The mouse in the list and the grid, as in File Explorer: drag selection.
+/// The mouse in the list and the grid, as in File Explorer: drag selection, and Ctrl + wheel
+/// for the size of the view.
 public sealed partial class BrowserPage
 {
     /// A drag selection, from the press of the left button to its release.
@@ -35,6 +36,7 @@ public sealed partial class BrowserPage
 
     private Marquee? marquee;
     private DispatcherQueueTimer? marqueeScroll;
+    private int wheelDelta;
 
     private void AddInputHandlers()
     {
@@ -47,6 +49,7 @@ public sealed partial class BrowserPage
             view.AddHandler(PointerCanceledEvent, new PointerEventHandler(OnViewPointerReleased), handledEventsToo: true);
             view.AddHandler(PointerCaptureLostEvent, new PointerEventHandler(OnViewPointerCaptureLost), handledEventsToo: true);
         }
+        ContentHost.AddHandler(PointerWheelChangedEvent, new PointerEventHandler(OnContentWheelChanged), handledEventsToo: true);
         // The rectangle stays inside the list.
         MarqueeLayer.SizeChanged += (_, e) => MarqueeLayer.Clip = new RectangleGeometry { Rect = new Rect(0, 0, e.NewSize.Width, e.NewSize.Height) };
     }
@@ -220,6 +223,26 @@ public sealed partial class BrowserPage
             ? next.TransformToVisual(panel).TransformPoint(default).Y - at.Y
             : height;
         return new ItemsLayout(at.X, at.Y - first * step, width, height, width, step, 1);
+    }
+
+    // MARK: Ctrl + wheel
+
+    /// As File Explorer: the list, then the grid from small to large icons.
+    private void OnContentWheelChanged(object sender, PointerRoutedEventArgs e)
+    {
+        var properties = e.GetCurrentPoint(ContentHost).Properties;
+        if ((e.KeyModifiers & VirtualKeyModifiers.Control) == 0 || properties.IsHorizontalMouseWheel) return;
+        e.Handled = true;
+        // A notch of the wheel is 120; touchpads send smaller steps.
+        wheelDelta += properties.MouseWheelDelta;
+        if (Math.Abs(wheelDelta) < 120) return;
+        int direction = Math.Sign(wheelDelta);
+        wheelDelta = 0;
+        int size = settings.ViewModeOf(model) == BrowserViewMode.Grid ? NearestGridSize() + 1 : 0;
+        int next = Math.Clamp(size + direction, 0, GridSizes.Length);
+        if (next == size) return;
+        if (next > 0) settings.GridSize = GridSizes[next - 1].Size;
+        settings.SetViewMode(next > 0 ? BrowserViewMode.Grid : BrowserViewMode.List, model);
     }
 }
 
