@@ -91,7 +91,7 @@ fixes) do not apply to the Windows code of the SDK.
 - Native engine: SDK login-free paths, folder links, a 100 MB public download with MAC check,
   thumbnails of photos and PDFs, engine shutdown (`tools/MegaGlass.Bench`, `EngineTests`,
   `GfxTests`).
-- 266 automated tests (`dotnet test tests\MegaGlass.Tests`), including real WebView2 pages.
+- 267 automated tests (`dotnet test tests\MegaGlass.Tests`), including real WebView2 pages.
 - The app (Debug and Native AOT builds): guest mode with a folder link from the command line,
   browsing with thumbnails, video streaming in the preview window, a download with the Mark of
   the Web, the Transfers, Settings, Bypass and Open links pages, the login screen.
