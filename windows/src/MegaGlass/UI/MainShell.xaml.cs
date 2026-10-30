@@ -57,6 +57,8 @@ public sealed partial class MainShell : UserControl
     private ulong? pendingReveal;
     private bool updatingSelection;
     private readonly Dictionary<SidebarItem, NavigationViewItem> items = [];
+    /// Removes the link handlers of the last menu. Without this, each open link keeps its old sidebar items.
+    private readonly List<Action> unsubscribe = [];
     /// The page of each open link: a folder link keeps its place and selection when you come back.
     private readonly Dictionary<Guid, LinkDetailPage> linkPages = [];
     private InfoBadge? bypassBadge, transfersBadge;
@@ -94,6 +96,8 @@ public sealed partial class MainShell : UserControl
     private void BuildMenu()
     {
         updatingSelection = true;
+        foreach (var remove in unsubscribe) remove();
+        unsubscribe.Clear();
         Nav.MenuItems.Clear();
         items.Clear();
         bool signedIn = app.Session.IsSignedIn;
@@ -167,7 +171,9 @@ public sealed partial class MainShell : UserControl
             };
         }
         Update();
-        session.PropertyChanged += (_, _) => DispatcherQueue.TryEnqueue(Update);
+        PropertyChangedEventHandler changed = (_, _) => DispatcherQueue.TryEnqueue(Update);
+        session.PropertyChanged += changed;
+        unsubscribe.Add(() => session.PropertyChanged -= changed);
 
         var menu = new MenuFlyout();
         var copy = new MenuFlyoutItem { Text = "Copy link", Icon = new FontIcon { Glyph = Glyphs.Copy } };
