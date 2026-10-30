@@ -1,0 +1,249 @@
+// SPDX-License-Identifier: GPL-3.0-only
+using Microsoft.UI.Dispatching;
+using Microsoft.UI.Input;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
+using Windows.Foundation;
+using VirtualKeyModifiers = Windows.System.VirtualKeyModifiers;
+
+namespace MegaGlass.Features.Browser;
+
+/// The mouse in the list and the grid, as in File Explorer: drag selection.
+public sealed partial class BrowserPage
+{
+    /// A drag selection, from the press of the left button to its release.
+    private sealed class Marquee(ListViewBase view, Point origin, HashSet<ulong> kept)
+    {
+        public ListViewBase View { get; } = view;
+        /// Where the press was, in the items panel: it moves with the items when they scroll.
+        public Point Origin { get; } = origin;
+        /// With Ctrl or Shift, the items that were selected before stay selected.
+        public HashSet<ulong> Kept { get; } = kept;
+        /// The pointer, in the view.
+        public Point Last { get; set; }
+        public Pointer? Captured { get; set; }
+        public ScrollViewer? Scroller { get; set; }
+        /// The indices of the items in the rectangle.
+        public List<int>? Hits { get; set; }
+    }
+
+    /// How far the pointer moves before a press becomes a drag selection (SM_CXDRAG).
+    private const double DragDistance = 4;
+
+    private Marquee? marquee;
+    private DispatcherQueueTimer? marqueeScroll;
+
+    private void AddInputHandlers()
+    {
+        foreach (var view in new ListViewBase[] { ItemList, ItemGrid })
+        {
+            // The rows and cells handle the presses of their items.
+            view.AddHandler(PointerPressedEvent, new PointerEventHandler(OnViewPointerPressed), handledEventsToo: true);
+            view.AddHandler(PointerMovedEvent, new PointerEventHandler(OnViewPointerMoved), handledEventsToo: true);
+            view.AddHandler(PointerReleasedEvent, new PointerEventHandler(OnViewPointerReleased), handledEventsToo: true);
+            view.AddHandler(PointerCanceledEvent, new PointerEventHandler(OnViewPointerReleased), handledEventsToo: true);
+            view.AddHandler(PointerCaptureLostEvent, new PointerEventHandler(OnViewPointerCaptureLost), handledEventsToo: true);
+        }
+        // The rectangle stays inside the list.
+        MarqueeLayer.SizeChanged += (_, e) => MarqueeLayer.Clip = new RectangleGeometry { Rect = new Rect(0, 0, e.NewSize.Width, e.NewSize.Height) };
+    }
+
+    // MARK: Drag selection
+
+    private void OnViewPointerPressed(object sender, PointerRoutedEventArgs e)
+    {
+        var view = ActiveView;
+        if (!ReferenceEquals(sender, view) || e.Pointer.PointerDeviceType != PointerDeviceType.Mouse) return;
+        var point = e.GetCurrentPoint(view);
+        if (point.Properties.PointerUpdateKind != PointerUpdateKind.LeftButtonPressed || view.ItemsPanelRoot is not { } panel
+            || e.OriginalSource is not DependencyObject source || IsOnScrollBar(source, view)) return;
+        EndMarquee();
+        bool adds = (e.KeyModifiers & (VirtualKeyModifiers.Control | VirtualKeyModifiers.Shift)) != 0;
+        // As File Explorer: a click on empty space clears the selection.
+        if (!adds && ContainerOf(source) is null && model.Selection.Count > 0) model.Selection = new HashSet<ulong>();
+        var origin = view.TransformToVisual(panel).TransformPoint(point.Position);
+        marquee = new Marquee(view, origin, adds ? model.Selection.ToHashSet() : []) { Last = point.Position };
+    }
+
+    private void OnViewPointerMoved(object sender, PointerRoutedEventArgs e)
+    {
+        if (marquee is not { } m || !ReferenceEquals(sender, m.View)) return;
+        var point = e.GetCurrentPoint(m.View);
+        if (!point.Properties.IsLeftButtonPressed)
+        {
+            // The release went elsewhere.
+            EndMarquee();
+            return;
+        }
+        m.Last = point.Position;
+        if (m.Captured is null)
+        {
+            if (m.View.ItemsPanelRoot is not { } panel) return;
+            var at = m.View.TransformToVisual(panel).TransformPoint(m.Last);
+            if (Math.Abs(at.X - m.Origin.X) < DragDistance && Math.Abs(at.Y - m.Origin.Y) < DragDistance) return;
+            // From the item under the press too: the drag selects, the item does not.
+            if (!m.View.CapturePointer(e.Pointer))
+            {
+                marquee = null;
+                return;
+            }
+            m.Captured = e.Pointer;
+            m.Scroller = ScrollerOf(m.View);
+            if (m.Scroller is not null) m.Scroller.ViewChanged += OnMarqueeViewChanged;
+            if (marqueeScroll is null)
+            {
+                marqueeScroll = DispatcherQueue.CreateTimer();
+                marqueeScroll.Interval = TimeSpan.FromMilliseconds(30);
+                marqueeScroll.Tick += (_, _) => ScrollMarquee();
+            }
+            marqueeScroll.Start();
+        }
+        e.Handled = true;
+        UpdateMarquee();
+    }
+
+    private void OnViewPointerReleased(object sender, PointerRoutedEventArgs e)
+    {
+        if (marquee is { } m && ReferenceEquals(sender, m.View)) EndMarquee();
+    }
+
+    private void OnViewPointerCaptureLost(object sender, PointerRoutedEventArgs e)
+    {
+        // Only the view's own capture: the item under the press loses its capture when the drag starts.
+        if (marquee is { Captured: not null } m && ReferenceEquals(e.OriginalSource, m.View)) EndMarquee();
+    }
+
+    private void OnMarqueeViewChanged(object? sender, ScrollViewerViewChangedEventArgs e) => UpdateMarquee();
+
+    /// Draws the rectangle and selects the items that it touches, and the items kept.
+    private void UpdateMarquee()
+    {
+        if (marquee is not { Captured: not null } m) return;
+        if (!ReferenceEquals(m.View, ActiveView) || m.View.ItemsPanelRoot is not { } panel)
+        {
+            EndMarquee();
+            return;
+        }
+        var current = m.View.TransformToVisual(panel).TransformPoint(m.Last);
+        var toLayer = panel.TransformToVisual(MarqueeLayer);
+        var box = new Rect(toLayer.TransformPoint(m.Origin), toLayer.TransformPoint(current));
+        Canvas.SetLeft(MarqueeBox, box.X);
+        Canvas.SetTop(MarqueeBox, box.Y);
+        MarqueeBox.Width = box.Width;
+        MarqueeBox.Height = box.Height;
+        MarqueeBox.Visibility = Visibility.Visible;
+
+        var hits = MeasureItems(m.View, panel) is { } layout ? layout.Hits(new Rect(m.Origin, current), items.Count).ToList() : [];
+        if (m.Hits is not null && hits.SequenceEqual(m.Hits)) return;
+        m.Hits = hits;
+        var selection = new HashSet<ulong>(m.Kept);
+        foreach (int index in hits) selection.Add(items[index].Id);
+        if (!selection.SetEquals(model.Selection)) model.Selection = selection;
+    }
+
+    /// Beyond the top or bottom edge of the view, the view scrolls: faster when the pointer is further away.
+    private void ScrollMarquee()
+    {
+        if (marquee is not { Captured: not null, Scroller: { } scroller } m)
+        {
+            marqueeScroll?.Stop();
+            return;
+        }
+        double y = m.Last.Y, height = m.View.ActualHeight;
+        double distance = y < 0 ? y : y > height ? y - height : 0;
+        if (distance != 0) scroller.ChangeView(null, scroller.VerticalOffset + Math.Clamp(distance / 2, -60, 60), null, disableAnimation: true);
+    }
+
+    private void EndMarquee()
+    {
+        if (marquee is not { } m) return;
+        marquee = null;
+        if (m.Captured is not { } pointer) return;
+        marqueeScroll?.Stop();
+        if (m.Scroller is not null) m.Scroller.ViewChanged -= OnMarqueeViewChanged;
+        MarqueeBox.Visibility = Visibility.Collapsed;
+        m.View.ReleasePointerCapture(pointer);
+        // The keys act on the new selection: focus goes to the selected item next to the pointer.
+        if (m.Hits is [_, ..] hits && XamlRoot is { } root
+            && !(FocusManager.GetFocusedElement(root) is DependencyObject focused && IsInside(focused, m.View)))
+        {
+            bool down = m.View.ItemsPanelRoot is { } panel && m.View.TransformToVisual(panel).TransformPoint(m.Last).Y >= m.Origin.Y;
+            (m.View.ContainerFromIndex(down ? hits[^1] : hits[0]) as Control)?.Focus(FocusState.Pointer);
+        }
+    }
+
+    private static bool IsOnScrollBar(DependencyObject element, DependencyObject view)
+    {
+        for (var current = element; current is not null && current != view; current = VisualTreeHelper.GetParent(current))
+        {
+            if (current is ScrollBar) return true;
+        }
+        return false;
+    }
+
+    private static ScrollViewer? ScrollerOf(DependencyObject element)
+    {
+        for (int i = 0; i < VisualTreeHelper.GetChildrenCount(element); i++)
+        {
+            var child = VisualTreeHelper.GetChild(element, i);
+            if (child is ScrollViewer scroller) return scroller;
+            if (ScrollerOf(child) is { } inner) return inner;
+        }
+        return null;
+    }
+
+    /// Where the items are in the panel, from one realized container: all rows, and all cells,
+    /// have the same size.
+    private static ItemsLayout? MeasureItems(ListViewBase view, Panel panel)
+    {
+        int first = panel switch
+        {
+            ItemsStackPanel stack => stack.FirstCacheIndex,
+            ItemsWrapGrid wrap => wrap.FirstCacheIndex,
+            _ => -1,
+        };
+        if (first < 0 || view.ContainerFromIndex(first) is not FrameworkElement container) return null;
+        var at = container.TransformToVisual(panel).TransformPoint(default);
+        double width = container.ActualWidth, height = container.ActualHeight;
+        if (panel is ItemsWrapGrid grid)
+        {
+            double stepX = double.IsNaN(grid.ItemWidth) ? width : grid.ItemWidth;
+            double stepY = double.IsNaN(grid.ItemHeight) ? height : grid.ItemHeight;
+            if (stepX <= 0) return null;
+            int columns = Math.Max(1, (int)((grid.ActualWidth + 0.5) / stepX));
+            return new ItemsLayout(at.X - first % columns * stepX, at.Y - first / columns * stepY, width, height, stepX, stepY, columns);
+        }
+        double step = view.ContainerFromIndex(first + 1) is FrameworkElement next
+            ? next.TransformToVisual(panel).TransformPoint(default).Y - at.Y
+            : height;
+        return new ItemsLayout(at.X, at.Y - first * step, width, height, width, step, 1);
+    }
+}
+
+/// Where the items of a list or a grid are in the items panel: all the same size, in rows of
+/// `Columns`, `StepX` and `StepY` apart. (X, Y) is the corner of the first item.
+internal readonly record struct ItemsLayout(double X, double Y, double Width, double Height, double StepX, double StepY, int Columns)
+{
+    /// The indices of the items, of `count`, that `area` touches, in order.
+    public IEnumerable<int> Hits(Rect area, int count)
+    {
+        if (count <= 0 || Columns <= 0 || StepX <= 0 || StepY <= 0) yield break;
+        int rows = (count + Columns - 1) / Columns;
+        int top = Math.Max(0, (int)Math.Floor((area.Top - Y - Height) / StepY) + 1);
+        int bottom = Math.Min(rows - 1, (int)Math.Ceiling((area.Bottom - Y) / StepY) - 1);
+        int left = Math.Max(0, (int)Math.Floor((area.Left - X - Width) / StepX) + 1);
+        int right = Math.Min(Columns - 1, (int)Math.Ceiling((area.Right - X) / StepX) - 1);
+        for (int row = top; row <= bottom; row++)
+        {
+            for (int column = left; column <= right; column++)
+            {
+                int index = row * Columns + column;
+                if (index < count) yield return index;
+            }
+        }
+    }
+}
+

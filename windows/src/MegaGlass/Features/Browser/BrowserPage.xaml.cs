@@ -52,6 +52,7 @@ public sealed partial class BrowserPage : UserControl
         ContentHost.SizeChanged += (_, e) => FitColumns(e.NewSize.Width);
         ItemGrid.Loaded += (_, _) => ApplyGridSize();
         AddAccelerators();
+        AddInputHandlers();
         Loaded += (_, _) => Attach();
         // Not when the page came back already (Unloaded can arrive after the next Loaded).
         Unloaded += (_, _) => { if (!IsLoaded) Detach(); };
@@ -84,6 +85,7 @@ public sealed partial class BrowserPage : UserControl
     {
         if (!attached) return;
         attached = false;
+        EndMarquee();
         model.PropertyChanged -= OnModelChanged;
         settings.PropertyChanged -= OnSettingsChanged;
         app.Transfers.PropertyChanged -= OnTransfersChanged;
@@ -354,6 +356,7 @@ public sealed partial class BrowserPage : UserControl
     {
         bool grid = settings.ViewModeOf(model) == BrowserViewMode.Grid;
         if (grid == showingGrid && !force) return;
+        EndMarquee();
         showingGrid = grid;
         syncingSelection = true;
         try

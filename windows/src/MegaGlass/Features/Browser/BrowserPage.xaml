@@ -331,6 +331,19 @@
                     </GridView.ItemsPanel>
                 </GridView>
 
+                <!-- The rectangle of a drag selection. -->
+                <Canvas
+                    x:Name="MarqueeLayer"
+                    Grid.Row="1"
+                    IsHitTestVisible="False">
+                    <Rectangle
+                        x:Name="MarqueeBox"
+                        Fill="{ThemeResource MegaRedSubtleBrush}"
+                        Stroke="{ThemeResource MegaRedBrush}"
+                        StrokeThickness="1"
+                        Visibility="Collapsed" />
+                </Canvas>
+
                 <ProgressRing
                     x:Name="LoadingRing"
                     Grid.Row="1"

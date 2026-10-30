@@ -5,6 +5,7 @@ using MegaGlass.Engine;
 using MegaGlass.Features.Browser;
 using MegaGlass.Features.Links;
 using MegaGlass.Features.Settings;
+using Windows.Foundation;
 using Xunit;
 
 namespace MegaGlass.Tests;
@@ -328,6 +329,28 @@ public class BrowserTests
         Assert.False(ItemsDiff.Apply(shown, [NodeItem.Make(4, "d"), NodeItem.Make(1, "a")]));
         // Another place replaces it too.
         Assert.False(ItemsDiff.Apply(shown, []));
+    }
+
+    // MARK: Drag selection
+
+    [Fact]
+    public void DragSelectionTouchesRowsAndCells()
+    {
+        // The list: rows of 32 with 4 between them.
+        var rows = new ItemsLayout(0, 0, 500, 32, 500, 36, 1);
+        Assert.Equal([1, 2], rows.Hits(new Rect(new Point(10, 40), new Point(20, 100)), 10));
+        // From below the last row, upwards.
+        Assert.Equal([8, 9], rows.Hits(new Rect(new Point(10, 400), new Point(20, 300)), 10));
+        // Between two rows: none.
+        Assert.Empty(rows.Hits(new Rect(new Point(10, 33), new Point(20, 35)), 10));
+
+        // The grid: cells of 100 × 150, 104 × 154 apart, 4 in a row, 10 items.
+        var cells = new ItemsLayout(0, 0, 100, 150, 104, 154, 4);
+        Assert.Equal([0, 1, 2, 4, 5, 6], cells.Hits(new Rect(new Point(50, 50), new Point(260, 200)), 10));
+        Assert.Empty(cells.Hits(new Rect(new Point(101, 0), new Point(103, 10)), 10));
+        // The last row has 2 items.
+        Assert.Equal([8, 9], cells.Hits(new Rect(new Point(0, 310), new Point(400, 320)), 10));
+        Assert.Empty(cells.Hits(new Rect(new Point(0, 0), new Point(400, 400)), 0));
     }
 
     // MARK: Link dialog
