@@ -120,7 +120,6 @@ public sealed partial class MainShell : UserControl
         bypass.InfoBadge = bypassBadge = new InfoBadge { Visibility = Visibility.Collapsed };
         var open = Add(SidebarItem.OpenLinksAction, "Open links…", Glyphs.Add);
         open.SelectsOnInvoked = false;
-        open.Tapped += (_, _) => app.ShowOpenLinks = true;
         Nav.MenuItems.Add(new NavigationViewItemHeader { Content = "Activity" });
         var transfers = Add(SidebarItem.Transfers, "Transfers", Glyphs.Transfers);
         transfers.InfoBadge = transfersBadge = new InfoBadge { Visibility = Visibility.Collapsed };
@@ -331,6 +330,12 @@ public sealed partial class MainShell : UserControl
         selection = item;
         Route(item);
         ShowDetail();
+    }
+
+    /// The pointer, Enter, Space and Narrator all invoke an item. Tapped comes only from the pointer.
+    private void OnItemInvoked(NavigationView sender, NavigationViewItemInvokedEventArgs args)
+    {
+        if (args.InvokedItemContainer?.Tag is SidebarItem item && item == SidebarItem.OpenLinksAction) app.ShowOpenLinks = true;
     }
 
     private void OnAccountClick(object sender, RoutedEventArgs e) => Select(SidebarItem.Account);

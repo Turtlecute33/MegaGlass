@@ -13,6 +13,7 @@
         IsPaneToggleButtonVisible="False"
         IsSettingsVisible="True"
         IsTitleBarAutoPaddingEnabled="False"
+        ItemInvoked="OnItemInvoked"
         OpenPaneLength="268"
         PaneDisplayMode="Left"
         SelectionChanged="OnSelectionChanged">
