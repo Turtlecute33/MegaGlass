@@ -331,7 +331,7 @@ public class BrowserTests
         Assert.False(ItemsDiff.Apply(shown, []));
     }
 
-    // MARK: Drag selection
+    // MARK: Drag selection and typing
 
     [Fact]
     public void DragSelectionTouchesRowsAndCells()
@@ -351,6 +351,24 @@ public class BrowserTests
         // The last row has 2 items.
         Assert.Equal([8, 9], cells.Hits(new Rect(new Point(0, 310), new Point(400, 320)), 10));
         Assert.Empty(cells.Hits(new Rect(new Point(0, 0), new Point(400, 400)), 0));
+    }
+
+    [Fact]
+    public void TypingFindsTheNextName()
+    {
+        NodeItem[] items = [NodeItem.Make(1, "Alpha"), NodeItem.Make(2, "beta"), NodeItem.Make(3, "Bravo"), NodeItem.Make(4, "charlie"), NodeItem.Make(5, "Beta 2")];
+        Assert.Equal(1, TypeAhead.Find(items, "b", -1));
+        // The same letter again goes to the next name with it, and wraps.
+        Assert.Equal(2, TypeAhead.Find(items, "b", 1));
+        Assert.Equal(4, TypeAhead.Find(items, "bb", 2));
+        Assert.Equal(1, TypeAhead.Find(items, "b", 4));
+        // More letters search from the focused item.
+        Assert.Equal(1, TypeAhead.Find(items, "bet", 1));
+        Assert.Equal(4, TypeAhead.Find(items, "bet", 2));
+        Assert.Equal(0, TypeAhead.Find(items, "ALP", 3));
+        Assert.Null(TypeAhead.Find(items, "x", 0));
+        Assert.Null(TypeAhead.Find(items, "bx", 0));
+        Assert.Null(TypeAhead.Find([], "a", -1));
     }
 
     // MARK: Link dialog

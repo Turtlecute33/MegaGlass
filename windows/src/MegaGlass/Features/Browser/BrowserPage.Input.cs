@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+using MegaGlass.Engine;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Input;
 using Microsoft.UI.Xaml;
@@ -11,8 +12,8 @@ using VirtualKeyModifiers = Windows.System.VirtualKeyModifiers;
 
 namespace MegaGlass.Features.Browser;
 
-/// The mouse in the list and the grid, as in File Explorer: drag selection, and Ctrl + wheel
-/// for the size of the view.
+/// The mouse and typing in the list and the grid, as in File Explorer: drag selection, Ctrl +
+/// wheel for the size of the view, and typing to find a name.
 public sealed partial class BrowserPage
 {
     /// A drag selection, from the press of the left button to its release.
@@ -37,6 +38,8 @@ public sealed partial class BrowserPage
     private Marquee? marquee;
     private DispatcherQueueTimer? marqueeScroll;
     private int wheelDelta;
+    private string typed = "";
+    private long typedAt;
 
     private void AddInputHandlers()
     {
@@ -50,6 +53,7 @@ public sealed partial class BrowserPage
             view.AddHandler(PointerCaptureLostEvent, new PointerEventHandler(OnViewPointerCaptureLost), handledEventsToo: true);
         }
         ContentHost.AddHandler(PointerWheelChangedEvent, new PointerEventHandler(OnContentWheelChanged), handledEventsToo: true);
+        ContentHost.CharacterReceived += OnContentCharacterReceived;
         // The rectangle stays inside the list.
         MarqueeLayer.SizeChanged += (_, e) => MarqueeLayer.Clip = new RectangleGeometry { Rect = new Rect(0, 0, e.NewSize.Width, e.NewSize.Height) };
     }
@@ -244,6 +248,32 @@ public sealed partial class BrowserPage
         if (next > 0) settings.GridSize = GridSizes[next - 1].Size;
         settings.SetViewMode(next > 0 ? BrowserViewMode.Grid : BrowserViewMode.List, model);
     }
+
+    // MARK: Typing
+
+    /// Typing selects the next item whose name starts with the letters typed.
+    private void OnContentCharacterReceived(UIElement sender, CharacterReceivedRoutedEventArgs e)
+    {
+        var view = ActiveView;
+        char character = e.Character;
+        if (e.Handled || char.IsControl(character) || char.IsSurrogate(character) || XamlRoot is not { } root
+            || e.OriginalSource is not DependencyObject source || !IsInside(source, view)) return;
+        long now = Environment.TickCount64;
+        if (now - typedAt > 1000) typed = "";
+        typedAt = now;
+        // Space alone selects the focused item, as in all lists.
+        if (typed.Length == 0 && character == ' ') return;
+        typed += character;
+        var focused = ContainerOf(FocusManager.GetFocusedElement(root) as DependencyObject);
+        int current = focused is null ? -1 : view.IndexFromContainer(focused);
+        if (TypeAhead.Find(items, typed, current) is not { } index) return;
+        e.Handled = true;
+        var item = items[index];
+        model.Selection = new HashSet<ulong> { item.Id };
+        view.ScrollIntoView(item);
+        view.UpdateLayout();
+        (view.ContainerFromIndex(index) as Control)?.Focus(FocusState.Keyboard);
+    }
 }
 
 /// Where the items of a list or a grid are in the items panel: all the same size, in rows of
@@ -270,3 +300,26 @@ internal readonly record struct ItemsLayout(double X, double Y, double Width, do
     }
 }
 
+/// Type to find, as in File Explorer.
+internal static class TypeAhead
+{
+    /// The index of the item to select for the letters typed, or null. `current`: the index of
+    /// the focused item, -1 for none. The same letter again goes to the next name with that letter.
+    public static int? Find(IReadOnlyList<NodeItem> items, string typed, int current)
+    {
+        if (items.Count == 0 || typed.Length == 0) return null;
+        if (typed.Length > 1 && Search(typed, Math.Max(current, 0)) is { } match) return match;
+        bool sameLetter = typed.All(c => char.ToUpperInvariant(c) == char.ToUpperInvariant(typed[0]));
+        return sameLetter ? Search(typed[..1], current + 1) : null;
+
+        int? Search(string prefix, int start)
+        {
+            for (int n = 0; n < items.Count; n++)
+            {
+                int index = (start + n) % items.Count;
+                if (items[index].Name.StartsWith(prefix, StringComparison.CurrentCultureIgnoreCase)) return index;
+            }
+            return null;
+        }
+    }
+}
