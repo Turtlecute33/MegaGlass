@@ -331,7 +331,7 @@
                     </GridView.ItemsPanel>
                 </GridView>
 
-                <!-- The rectangle of a drag selection. -->
+                <!-- The rectangle of a drag selection, and the folder that a drop goes into. -->
                 <Canvas
                     x:Name="MarqueeLayer"
                     Grid.Row="1"
@@ -341,6 +341,14 @@
                         Fill="{ThemeResource MegaRedSubtleBrush}"
                         Stroke="{ThemeResource MegaRedBrush}"
                         StrokeThickness="1"
+                        Visibility="Collapsed" />
+                    <Rectangle
+                        x:Name="DropFolderBox"
+                        Fill="{ThemeResource MegaRedSubtleBrush}"
+                        RadiusX="4"
+                        RadiusY="4"
+                        Stroke="{ThemeResource MegaRedBrush}"
+                        StrokeThickness="2"
                         Visibility="Collapsed" />
                 </Canvas>
 

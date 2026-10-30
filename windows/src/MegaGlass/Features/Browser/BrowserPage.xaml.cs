@@ -996,11 +996,25 @@ public sealed partial class BrowserPage : UserControl
 
     // MARK: Drag and drop
 
-    private void SetDropTarget(bool targeted)
+    /// `folder`: the row or cell of the folder under the pointer, which the drop goes into; null
+    /// for the shown folder.
+    private void SetDropTarget(bool targeted, SelectorItem? folder = null)
     {
-        DropOverlay.Visibility = targeted ? Visibility.Visible : Visibility.Collapsed;
-        if (targeted) DropTitle.Text = $"Upload to {model.Title}";
+        DropOverlay.Visibility = targeted && folder is null ? Visibility.Visible : Visibility.Collapsed;
+        if (targeted && folder is null) DropTitle.Text = $"Upload to {model.Title}";
+        DropFolderBox.Visibility = folder is null ? Visibility.Collapsed : Visibility.Visible;
+        if (folder is null) return;
+        var at = folder.TransformToVisual(MarqueeLayer).TransformPoint(default);
+        Canvas.SetLeft(DropFolderBox, at.X);
+        Canvas.SetTop(DropFolderBox, at.Y);
+        DropFolderBox.Width = folder.ActualWidth;
+        DropFolderBox.Height = folder.ActualHeight;
     }
+
+    /// The row or cell of the folder at `element`, as in File Explorer a drop on a folder goes into it.
+    private (SelectorItem Container, NodeItem Item)? FolderAt(DependencyObject? element)
+        => ContainerOf(element) is { } container && ActiveView.ItemFromContainer(container) is NodeItem { IsFolder: true } item
+            ? (container, item) : null;
 
     private void OnDragOver(object sender, DragEventArgs e)
     {
@@ -1012,8 +1026,9 @@ public sealed partial class BrowserPage : UserControl
         }
         e.Handled = true;
         e.AcceptedOperation = DataPackageOperation.Copy;
-        e.DragUIOverride.Caption = $"Upload to {model.Title}";
-        SetDropTarget(true);
+        var folder = FolderAt(e.OriginalSource as DependencyObject);
+        e.DragUIOverride.Caption = $"Upload to {folder?.Item.Name ?? model.Title}";
+        SetDropTarget(true, folder?.Container);
     }
 
     private void OnDragLeave(object sender, DragEventArgs e) => SetDropTarget(false);
@@ -1021,7 +1036,8 @@ public sealed partial class BrowserPage : UserControl
     private async void OnDrop(object sender, DragEventArgs e)
     {
         SetDropTarget(false);
-        if (!e.DataView.Contains(StandardDataFormats.StorageItems) || !model.CanUpload || model.CurrentFolder is not { } folder) return;
+        if (!e.DataView.Contains(StandardDataFormats.StorageItems) || !model.CanUpload
+            || (FolderAt(e.OriginalSource as DependencyObject)?.Item.Id ?? model.CurrentFolder) is not { } folder) return;
         e.Handled = true;
         var deferral = e.GetDeferral();
         IReadOnlyList<IStorageItem> dropped;

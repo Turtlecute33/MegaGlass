@@ -54,7 +54,7 @@ public sealed partial class BrowserPage
         }
         ContentHost.AddHandler(PointerWheelChangedEvent, new PointerEventHandler(OnContentWheelChanged), handledEventsToo: true);
         ContentHost.CharacterReceived += OnContentCharacterReceived;
-        // The rectangle stays inside the list.
+        // The rectangles stay inside the list.
         MarqueeLayer.SizeChanged += (_, e) => MarqueeLayer.Clip = new RectangleGeometry { Rect = new Rect(0, 0, e.NewSize.Width, e.NewSize.Height) };
     }
 
