@@ -134,21 +134,7 @@ public sealed partial class BypassPage : UserControl
     private async void OnDrop(object sender, DragEventArgs e)
     {
         e.Handled = true;
-        var deferral = e.GetDeferral();
-        string? text = null;
-        try
-        {
-            if (e.DataView.Contains(StandardDataFormats.WebLink)) text = (await e.DataView.GetWebLinkAsync())?.ToString();
-            else if (e.DataView.Contains(StandardDataFormats.Text)) text = await e.DataView.GetTextAsync();
-        }
-        catch (Exception)
-        {
-            // The source app took the data back.
-        }
-        finally
-        {
-            deferral.Complete();
-        }
+        var text = await MainShell.DroppedText(e);
         if (!string.IsNullOrWhiteSpace(text)) app.HandleIncoming(text, LinkSource.Drop, forceBypass: true);
     }
 

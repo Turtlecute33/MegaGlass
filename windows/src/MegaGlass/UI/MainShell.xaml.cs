@@ -458,10 +458,29 @@ public sealed partial class MainShell : UserControl
 
     private async void OnDrop(object sender, DragEventArgs e)
     {
-        string? text = null;
-        if (e.DataView.Contains(StandardDataFormats.WebLink)) text = (await e.DataView.GetWebLinkAsync())?.ToString();
-        else if (e.DataView.Contains(StandardDataFormats.Text)) text = await e.DataView.GetTextAsync();
+        var text = await DroppedText(e);
         if (!string.IsNullOrWhiteSpace(text)) app.HandleIncoming(text, LinkSource.Drop);
+    }
+
+    /// The link or text of a drop, or null if the source app does not give it.
+    internal static async Task<string?> DroppedText(DragEventArgs e)
+    {
+        var deferral = e.GetDeferral();
+        string? text = null;
+        try
+        {
+            if (e.DataView.Contains(StandardDataFormats.WebLink)) text = (await e.DataView.GetWebLinkAsync())?.ToString();
+            else if (e.DataView.Contains(StandardDataFormats.Text)) text = await e.DataView.GetTextAsync();
+        }
+        catch (Exception)
+        {
+            // The source app took the data back.
+        }
+        finally
+        {
+            deferral.Complete();
+        }
+        return text;
     }
 
     // MARK: Keyboard (the menu commands of the macOS app)
