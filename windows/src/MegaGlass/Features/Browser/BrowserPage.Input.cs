@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 using MegaGlass.Engine;
+using MegaGlass.UI;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Input;
 using Microsoft.UI.Xaml;
@@ -27,9 +28,15 @@ public sealed partial class BrowserPage
         /// The pointer, in the view.
         public Point Last { get; set; }
         public Pointer? Captured { get; set; }
+        /// What holds the capture: the row or cell under the pointer when the drag starts, or the view.
+        public UIElement? Holder { get; set; }
         public ScrollViewer? Scroller { get; set; }
+        /// Where the items are in the items panel.
+        public ItemsLayout? Layout { get; set; }
         /// The indices of the items in the rectangle.
         public List<int>? Hits { get; set; }
+        /// The selection that the drag made.
+        public HashSet<ulong>? Selection { get; set; }
     }
 
     /// How far the pointer moves before a press becomes a drag selection (SM_CXDRAG).
@@ -92,7 +99,10 @@ public sealed partial class BrowserPage
             var at = m.View.TransformToVisual(panel).TransformPoint(m.Last);
             if (Math.Abs(at.X - m.Origin.X) < DragDistance && Math.Abs(at.Y - m.Origin.Y) < DragDistance) return;
             // From the item under the press too: the drag selects, the item does not.
-            if (!m.View.CapturePointer(e.Pointer))
+            // The row or cell under the pointer holds the capture, and gets the release: with the
+            // capture on the view, it keeps the look of the pointer over it after the drag.
+            m.Holder = ContainerOf(e.OriginalSource as DependencyObject) ?? (UIElement)m.View;
+            if (!m.Holder.CapturePointer(e.Pointer))
             {
                 marquee = null;
                 return;
@@ -114,13 +124,29 @@ public sealed partial class BrowserPage
 
     private void OnViewPointerReleased(object sender, PointerRoutedEventArgs e)
     {
-        if (marquee is { } m && ReferenceEquals(sender, m.View)) EndMarquee();
+        if (marquee is not { } m || !ReferenceEquals(sender, m.View)) return;
+        EndMarquee();
+        if (m.Selection is not { } selection || m.Hits is not [_, ..] hits) return;
+        // A release on the row that holds the capture is a click for the list: the drag decides.
+        if (!selection.SetEquals(model.Selection)) model.Selection = selection;
+        // Shift + click and Shift + arrows go on from the item where the drag started, and the keys
+        // from the item next to the pointer, which has the focus.
+        bool down = m.View.ItemsPanelRoot is { } panel && m.View.TransformToVisual(panel).TransformPoint(m.Last).Y >= m.Origin.Y;
+        ApplySelectionToView(anchor: down ? hits[0] : hits[^1]);
+        (m.View.ContainerFromIndex(down ? hits[^1] : hits[0]) as Control)?.Focus(FocusState.Pointer);
     }
 
     private void OnViewPointerCaptureLost(object sender, PointerRoutedEventArgs e)
     {
-        // Only the view's own capture: the item under the press loses its capture when the drag starts.
-        if (marquee is { Captured: not null } m && ReferenceEquals(e.OriginalSource, m.View)) EndMarquee();
+        if (marquee is not { Captured: { } pointer } m || !ReferenceEquals(e.OriginalSource, m.Holder)) return;
+        // When the row that holds it loses it while the button is down (the view can recycle the
+        // row as it scrolls), the view takes it.
+        if (!ReferenceEquals(m.Holder, m.View))
+        {
+            m.Holder = m.View;
+            if (m.View.CapturePointer(pointer)) return;
+        }
+        EndMarquee();
     }
 
     private void OnMarqueeViewChanged(object? sender, ScrollViewerViewChangedEventArgs e) => UpdateMarquee();
@@ -143,11 +169,13 @@ public sealed partial class BrowserPage
         MarqueeBox.Height = box.Height;
         MarqueeBox.Visibility = Visibility.Visible;
 
-        var hits = MeasureItems(m.View, panel) is { } layout ? layout.Hits(new Rect(m.Origin, current), items.Count).ToList() : [];
+        // Measured once: while the view scrolls, the rows of the new place are not realized yet.
+        var hits = (m.Layout ??= MeasureItems(m.View, panel)) is { } layout ? layout.Hits(new Rect(m.Origin, current), items.Count).ToList() : [];
         if (m.Hits is not null && hits.SequenceEqual(m.Hits)) return;
         m.Hits = hits;
         var selection = new HashSet<ulong>(m.Kept);
         foreach (int index in hits) selection.Add(items[index].Id);
+        m.Selection = selection;
         if (!selection.SetEquals(model.Selection)) model.Selection = selection;
     }
 
@@ -172,14 +200,7 @@ public sealed partial class BrowserPage
         marqueeScroll?.Stop();
         if (m.Scroller is not null) m.Scroller.ViewChanged -= OnMarqueeViewChanged;
         MarqueeBox.Visibility = Visibility.Collapsed;
-        m.View.ReleasePointerCapture(pointer);
-        // The keys act on the new selection: focus goes to the selected item next to the pointer.
-        if (m.Hits is [_, ..] hits && XamlRoot is { } root
-            && !(FocusManager.GetFocusedElement(root) is DependencyObject focused && IsInside(focused, m.View)))
-        {
-            bool down = m.View.ItemsPanelRoot is { } panel && m.View.TransformToVisual(panel).TransformPoint(m.Last).Y >= m.Origin.Y;
-            (m.View.ContainerFromIndex(down ? hits[^1] : hits[0]) as Control)?.Focus(FocusState.Pointer);
-        }
+        m.Holder?.ReleasePointerCapture(pointer);
     }
 
     private static bool IsOnScrollBar(DependencyObject element, DependencyObject view)
@@ -206,16 +227,13 @@ public sealed partial class BrowserPage
     /// have the same size.
     private static ItemsLayout? MeasureItems(ListViewBase view, Panel panel)
     {
-        int first = panel switch
-        {
-            ItemsStackPanel stack => stack.FirstCacheIndex,
-            ItemsWrapGrid wrap => wrap.FirstCacheIndex,
-            _ => -1,
-        };
+        // The grid has an ItemsWrapGrid (BrowserPage.xaml), the list the ItemsStackPanel of ListView.
+        var grid = view is GridView ? WinUI.As<ItemsWrapGrid>(panel) : null;
+        int first = grid?.FirstCacheIndex ?? WinUI.As<ItemsStackPanel>(panel)?.FirstCacheIndex ?? -1;
         if (first < 0 || view.ContainerFromIndex(first) is not FrameworkElement container) return null;
         var at = container.TransformToVisual(panel).TransformPoint(default);
         double width = container.ActualWidth, height = container.ActualHeight;
-        if (panel is ItemsWrapGrid grid)
+        if (grid is not null)
         {
             double stepX = double.IsNaN(grid.ItemWidth) ? width : grid.ItemWidth;
             double stepY = double.IsNaN(grid.ItemHeight) ? height : grid.ItemHeight;

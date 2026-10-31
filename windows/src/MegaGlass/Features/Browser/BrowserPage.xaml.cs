@@ -8,6 +8,8 @@ using MegaGlass.UI;
 using Microsoft.UI.Input;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Automation.Peers;
+using Microsoft.UI.Xaml.Automation.Provider;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Data;
@@ -239,8 +241,9 @@ public sealed partial class BrowserPage : UserControl
         return false;
     }
 
-    /// The model's selection in the list or grid.
-    private void ApplySelectionToView()
+    /// The model's selection in the list or grid. `anchor`: a selected index for Shift + click and
+    /// Shift + arrows to go on from.
+    private void ApplySelectionToView(int anchor = -1)
     {
         var view = ActiveView;
         if (view.ItemsSource is null) return;
@@ -249,24 +252,51 @@ public sealed partial class BrowserPage : UserControl
         try
         {
             var current = view.SelectedItems.OfType<NodeItem>().Select(i => i.Id).ToHashSet();
-            if (current.SetEquals(selection)) return;
-            if (items.Count > 0) view.DeselectRange(new ItemIndexRange(0, (uint)items.Count));
-            int start = -1;
-            for (int i = 0; i <= items.Count; i++)
+            if (current.SetEquals(selection) && anchor < 0) return;
+            // The list sets its anchor only on a selection by the user: the Select of UI Automation
+            // is one. It selects that item alone.
+            if (anchor >= 0 && anchor < items.Count && SelectionItemPeer(view, items[anchor]) is { } item)
             {
-                bool selected = i < items.Count && selection.Contains(items[i].Id);
-                if (selected && start < 0) start = i;
-                else if (!selected && start >= 0)
-                {
-                    view.SelectRange(new ItemIndexRange(start, (uint)(i - start)));
-                    start = -1;
-                }
+                item.Select();
+                current = [items[anchor].Id];
             }
+            // Only the changes: when its selection goes from empty to not empty, the list focuses
+            // the first selected item and scrolls to it, also while a drag selection scrolls away.
+            ApplyRuns(i => current.Contains(items[i].Id) && !selection.Contains(items[i].Id), view.DeselectRange);
+            ApplyRuns(i => !current.Contains(items[i].Id) && selection.Contains(items[i].Id), view.SelectRange);
         }
         finally
         {
             syncingSelection = false;
         }
+
+        void ApplyRuns(Func<int, bool> inRun, Action<ItemIndexRange> apply)
+        {
+            int start = -1;
+            for (int i = 0; i <= items.Count; i++)
+            {
+                bool inside = i < items.Count && inRun(i);
+                if (inside && start < 0) start = i;
+                else if (!inside && start >= 0)
+                {
+                    apply(new ItemIndexRange(start, (uint)(i - start)));
+                    start = -1;
+                }
+            }
+        }
+    }
+
+    /// The UI Automation peer of a shown item, which selects it as a click does.
+    private static ISelectionItemProvider? SelectionItemPeer(ListViewBase view, NodeItem item)
+    {
+        foreach (var child in FrameworkElementAutomationPeer.CreatePeerForElement(view)?.GetChildren() ?? [])
+        {
+            if (WinUI.As<ItemAutomationPeer>(child) is { Item: NodeItem shown } && shown.Id == item.Id)
+            {
+                return WinUI.As<ISelectionItemProvider>(child.GetPattern(PatternInterface.SelectionItem));
+            }
+        }
+        return null;
     }
 
     private void OnViewSelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -310,12 +340,9 @@ public sealed partial class BrowserPage : UserControl
     private IEnumerable<SelectorItem> RealizedContainers()
     {
         var view = ActiveView;
-        (int first, int last) = view.ItemsPanelRoot switch
-        {
-            ItemsStackPanel panel => (panel.FirstCacheIndex, panel.LastCacheIndex),
-            ItemsWrapGrid panel => (panel.FirstCacheIndex, panel.LastCacheIndex),
-            _ => (0, -1),
-        };
+        (int first, int last) = showingGrid
+            ? WinUI.As<ItemsWrapGrid>(view.ItemsPanelRoot) is { } grid ? (grid.FirstCacheIndex, grid.LastCacheIndex) : (0, -1)
+            : WinUI.As<ItemsStackPanel>(view.ItemsPanelRoot) is { } stack ? (stack.FirstCacheIndex, stack.LastCacheIndex) : (0, -1);
         for (int i = Math.Max(0, first); i <= last && i < items.Count; i++)
         {
             if (view.ContainerFromIndex(i) is SelectorItem container) yield return container;
@@ -336,7 +363,7 @@ public sealed partial class BrowserPage : UserControl
 
     private void ApplyGridSize()
     {
-        if (ItemGrid.ItemsPanelRoot is not ItemsWrapGrid panel) return;
+        if (WinUI.As<ItemsWrapGrid>(ItemGrid.ItemsPanelRoot) is not { } panel) return;
         var size = NodeGridCell.CellSize(settings.GridSize);
         if (panel.ItemWidth == size.Width + 4 && panel.ItemHeight == size.Height + 4) return;
         // The containers have a margin of 4 on the right and at the bottom.

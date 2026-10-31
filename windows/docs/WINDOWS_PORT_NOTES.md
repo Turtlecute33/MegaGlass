@@ -45,8 +45,8 @@ fixes) do not apply to the Windows code of the SDK.
   details pane (as in Explorer).
 - The mouse and typing also follow Explorer: the back and forward buttons of the mouse go back
   and forward (in a preview, to the previous and next file); a drag in the list or the grid
-  selects with a rectangle (Ctrl or Shift keeps the selection) and a click on empty space
-  clears it; Ctrl + wheel goes from the list to small, medium and large icons; typing selects
+  selects with a rectangle (Ctrl or Shift keeps the selection; Shift + click and Shift + arrows
+  go on from where the drag started) and a click on empty space clears it; Ctrl + wheel goes from the list to small, medium and large icons; typing selects
   the next name that starts with the letters; files dropped on a folder upload into it.
 - Dialogs cannot open other dialogs in WinUI: the folder picker's "New folder" and some
   confirmations use flyouts; the add-sync dialog closes while the MEGA folder picker is open.
@@ -95,6 +95,9 @@ fixes) do not apply to the Windows code of the SDK.
 - The app (Debug and Native AOT builds): guest mode with a folder link from the command line,
   browsing with thumbnails, video streaming in the preview window, a download with the Mark of
   the Web, the Transfers, Settings, Bypass and Open links pages, the login screen.
+- Drag selection with an account (Debug and Native AOT, mouse input sent with `SendInput`): from
+  empty space and from a row or cell, with Ctrl, Shift + click and Shift + Down after it, in the
+  grid, scrolling past the bottom edge of a list of 500; Ctrl + wheel to the grid and back.
 
 ## Not checked yet (needs an account or manual use)
 
@@ -106,6 +109,6 @@ fixes) do not apply to the Windows code of the SDK.
 - MegaGlass as default browser on Windows 11 24H2 (`UserChoiceLatest`), and the Default apps page.
 - Drag and drop from File Explorer (also onto a folder); keyboard focus after navigation; very
   large folders.
-- The mouse back and forward buttons; drag selection (from empty space and from an item, with
-  scrolling past the edges); Ctrl + wheel; typing to find a name.
+- The mouse back and forward buttons; drag selection with a real mouse and past the top edge;
+  typing to find a name.
 - Media edge cases: the "loading keeps up" nudge, HEVC without the extension, external players.

@@ -12,6 +12,21 @@ public static class AppInfo
         ?? "0.1.0";
 }
 
+/// Casts of WinUI objects that also hold with Native AOT.
+public static class WinUI
+{
+    /// `value` as the WinUI class or interface `T`, or null. With Native AOT an object that WinUI
+    /// returns can come as a base type (ItemsPanelRoot as Panel, not ItemsStackPanel), and `is`
+    /// fails: As asks the object itself, as the generated XAML code does.
+    public static T? As<T>(object? value) where T : class
+    {
+        if (value is T typed) return typed;
+        if (value is null) return null;
+        try { return WinRT.CastExtensions.As<T>(value); }
+        catch (InvalidCastException) { return null; }
+    }
+}
+
 /// Segoe Fluent Icons glyphs that the app uses (the Windows counterpart of SF Symbols).
 public static class Glyphs
 {
