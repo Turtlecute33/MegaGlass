@@ -27,6 +27,41 @@ public static class WinUI
     }
 }
 
+/// The first size of a window.
+public static partial class WindowPlacement
+{
+    /// Gives `window` a size in effective pixels, not larger than the work area of its display,
+    /// and moves it so that all of it is inside that area. A size in pixels alone can be larger
+    /// than a small or scaled display: the bottom of the window is then under the taskbar.
+    public static void Fit(Microsoft.UI.Windowing.AppWindow window, nint hwnd, int width, int height)
+    {
+        double scale = GetDpiForWindow(hwnd) / 96.0;
+        var area = Microsoft.UI.Windowing.DisplayArea.GetFromWindowId(window.Id, Microsoft.UI.Windowing.DisplayAreaFallback.Nearest).WorkArea;
+        int w = Math.Min((int)Math.Round(width * scale), area.Width);
+        int h = Math.Min((int)Math.Round(height * scale), area.Height);
+        var at = window.Position;
+        int x = Math.Clamp(at.X, area.X, area.X + area.Width - w);
+        int y = Math.Clamp(at.Y, area.Y, area.Y + area.Height - h);
+        window.MoveAndResize(new Windows.Graphics.RectInt32(x, y, w, h));
+    }
+
+    [LibraryImport("user32.dll")]
+    private static partial uint GetDpiForWindow(nint window);
+}
+
+/// The rows of an ItemsRepeater.
+public static class RepeaterRows
+{
+    /// Gives each row its item as DataContext. The repeater sets it only for templates with no
+    /// x:Bind; with x:Bind the row has none, and a button or a menu of the row cannot find its
+    /// item (its handler returns and the click does nothing).
+    public static void KeepDataContext(Microsoft.UI.Xaml.Controls.ItemsRepeater repeater)
+        => repeater.ElementPrepared += (sender, args) =>
+        {
+            if (WinUI.As<Microsoft.UI.Xaml.FrameworkElement>(args.Element) is { } row) row.DataContext = sender.ItemsSourceView.GetAt(args.Index);
+        };
+}
+
 /// Segoe Fluent Icons glyphs that the app uses (the Windows counterpart of SF Symbols).
 public static class Glyphs
 {

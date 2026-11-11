@@ -27,6 +27,9 @@ public sealed partial class SyncPage : UserControl
         this.app = app;
         center = app.Syncs;
         InitializeComponent();
+        // The buttons and the menu of a card find their sync through DataContext.
+        RepeaterRows.KeepDataContext(SyncsList);
+        RepeaterRows.KeepDataContext(BackupsList);
         Loaded += OnLoaded;
         Unloaded += OnUnloaded;
     }

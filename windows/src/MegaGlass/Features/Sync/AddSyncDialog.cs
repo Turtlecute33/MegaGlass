@@ -130,7 +130,19 @@ public sealed partial class AddSyncDialog : ContentDialog
     private async void ChooseLocal()
     {
         if (busy) return;
-        string? folder = await Pickers.PickFolder(app.MainWindowHandle?.Invoke() ?? 0, "Choose");
+        string? folder;
+        try
+        {
+            folder = await Pickers.PickFolder(app.MainWindowHandle?.Invoke() ?? 0, "Choose");
+        }
+        catch (Exception error)
+        {
+            // An async void method: an exception from the picker would end the app.
+            errorBar.Title = "The folder picker did not open";
+            errorBar.Message = error.Message;
+            errorBar.IsOpen = true;
+            return;
+        }
         if (folder is null) return;
         choice.Local = folder;
         errorBar.IsOpen = false;

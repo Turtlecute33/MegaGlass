@@ -35,6 +35,10 @@ public sealed partial class ContactsPage : UserControl
     {
         this.app = app;
         InitializeComponent();
+        // The buttons and menus of the rows find their contact or request through DataContext.
+        RepeaterRows.KeepDataContext(ContactList);
+        RepeaterRows.KeepDataContext(IncomingList);
+        RepeaterRows.KeepDataContext(OutgoingList);
         ContactList.ItemsSource = contacts;
         IncomingList.ItemsSource = incoming;
         OutgoingList.ItemsSource = outgoing;

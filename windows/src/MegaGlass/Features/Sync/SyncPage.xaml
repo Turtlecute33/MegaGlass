@@ -42,20 +42,27 @@
                     </Grid>
 
                     <StackPanel Grid.Column="1" Spacing="3">
-                        <StackPanel Orientation="Horizontal" Spacing="8">
+                        <!-- A grid: in a horizontal StackPanel a long name is not trimmed, and the chip goes out of view. -->
+                        <Grid HorizontalAlignment="Left" ColumnSpacing="8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
                             <TextBlock
                                 MaxLines="1"
                                 Style="{StaticResource BodyStrongTextBlockStyle}"
                                 Text="{x:Bind Title, Mode=OneWay}"
-                                TextTrimming="CharacterEllipsis" />
+                                TextTrimming="CharacterEllipsis"
+                                TextWrapping="NoWrap" />
                             <Border
+                                Grid.Column="1"
                                 Padding="7,1,7,2"
                                 VerticalAlignment="Center"
                                 Background="{ThemeResource SubtleFillColorSecondaryBrush}"
                                 CornerRadius="8">
                                 <TextBlock FontSize="11" Text="{x:Bind TypeText}" />
                             </Border>
-                        </StackPanel>
+                        </Grid>
                         <Grid ColumnSpacing="8" ToolTipService.ToolTip="{x:Bind LocalPath, Mode=OneWay}">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="Auto" />
