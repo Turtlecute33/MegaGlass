@@ -40,6 +40,11 @@ public sealed partial class BrowserPage : UserControl
     private ulong? cameFrom;
     private ulong? shownFolder;
     private Action? placeholderAction;
+    /// The list takes the keyboard focus when it has items (RequestFocus).
+    private bool focusRequested;
+    /// All commands of the bar, in order, and those that the bar holds now (the ones that apply).
+    private readonly ICommandBarElement[] commands;
+    private readonly List<ICommandBarElement> shownCommands = [];
 
     public BrowserPage(AppModel app, BrowserModel model)
     {
@@ -47,12 +52,22 @@ public sealed partial class BrowserPage : UserControl
         this.model = model;
         settings = app.Settings;
         InitializeComponent();
+        commands =
+        [
+            NewFolderCommand, UploadCommand, EmptyRubbishCommand, DownloadAllCommand, ImportAllCommand,
+            SelectionSeparator, DownloadCommand, CopyLinkCommand, RenameCommand, RestoreCommand, DeleteCommand,
+            ViewSeparator, SortCommand, ViewCommand, DetailsCommand,
+        ];
+        Commands.PrimaryCommands.Clear();
         details = new DetailsPane(app, model);
         DetailsHost.Child = details;
         SearchBox.PlaceholderText = IsAccount ? "Search MEGA" : "Search in link";
         ContentHost.AddHandler(KeyDownEvent, new KeyEventHandler(OnContentKeyDown), handledEventsToo: true);
         ContentHost.SizeChanged += (_, e) => FitColumns(e.NewSize.Width);
+        // The grid makes its items panel at its first layout, when it shows for the first time:
+        // later than Loaded, and later than the change to the grid view.
         ItemGrid.Loaded += (_, _) => ApplyGridSize();
+        ItemGrid.SizeChanged += (_, _) => ApplyGridSize();
         AddAccelerators();
         AddInputHandlers();
         Loaded += (_, _) => Attach();
@@ -196,6 +211,8 @@ public sealed partial class BrowserPage : UserControl
     {
         var source = model.Items;
         bool replaced = false;
+        // Before the list changes: the focused row goes away with the old list.
+        bool focused = focusRequested || HasFocus();
         syncingSelection = true;
         try
         {
@@ -220,16 +237,59 @@ public sealed partial class BrowserPage : UserControl
             }
         }
         ApplySelectionToView();
-        if (replaced) KeepFocus();
+        if (replaced && focused) FocusItems();
     }
 
-    /// After a new list, keyboard focus stays in the list (it was on a container that is gone).
-    private void KeepFocus()
+    /// The keyboard goes to the list when its items are shown, if nothing else needs it (the
+    /// first page of the window: the arrows and Enter work with no click).
+    public void RequestFocus()
     {
-        if (XamlRoot is null) return;
-        var focused = FocusManager.GetFocusedElement(XamlRoot) as DependencyObject;
-        if (focused is not null && !IsInside(focused, ContentHost)) return;
-        if (items.Count > 0) ActiveView.Focus(FocusState.Programmatic);
+        focusRequested = true;
+        if (IsLoaded && items.Count > 0) FocusItems();
+    }
+
+    /// Keyboard focus is in the list or the grid, or on the messages over them.
+    private bool HasFocus()
+        => XamlRoot is { } root && WinUI.As<DependencyObject>(FocusManager.GetFocusedElement(root)) is { } element && IsInside(element, ContentHost);
+
+    /// Keyboard focus goes to the selected item, or to the first one; to the empty list itself
+    /// while a folder loads or has no items. Without this, the focus leaves the list each time
+    /// its items change (the focused row is gone), and the arrows, Enter and Backspace stop.
+    private void FocusItems()
+    {
+        var view = ActiveView;
+        if (XamlRoot is not { } root || view.Visibility != Visibility.Visible) return;
+        if (focusRequested)
+        {
+            // Not from a dialog or a menu, or a field that you type in.
+            object? holder = FocusManager.GetFocusedElement(root);
+            if (VisualTreeHelper.GetOpenPopupsForXamlRoot(root).Count > 0
+                || WinUI.As<TextBox>(holder) is not null || WinUI.As<PasswordBox>(holder) is not null) return;
+            if (items.Count > 0) focusRequested = false;
+        }
+        // An empty list takes the focus itself: Backspace still goes up from an empty folder.
+        view.IsTabStop = items.Count == 0;
+        if (items.Count == 0)
+        {
+            view.Focus(FocusState.Programmatic);
+            return;
+        }
+        var selection = model.Selection;
+        int index = 0;
+        if (selection.Count > 0)
+        {
+            for (int i = 0; i < items.Count; i++)
+            {
+                if (!selection.Contains(items[i].Id)) continue;
+                index = i;
+                break;
+            }
+        }
+        // The rows of a new list exist after its layout.
+        if (index > 0) view.ScrollIntoView(items[index]);
+        view.UpdateLayout();
+        if (WinUI.As<Control>(view.ContainerFromIndex(index)) is { } container) container.Focus(FocusState.Programmatic);
+        else view.Focus(FocusState.Programmatic);
     }
 
     private static bool IsInside(DependencyObject element, DependencyObject ancestor)
@@ -509,19 +569,19 @@ public sealed partial class BrowserPage : UserControl
         bool account = IsAccount;
         bool any = selected.Count > 0;
 
-        Show(NewFolderCommand, model.CanUpload);
-        Show(UploadCommand, model.CanUpload);
-        Show(EmptyRubbishCommand, account && model.IsRubbish && !model.IsSearching);
-        Show(DownloadAllCommand, !account);
-        Show(ImportAllCommand, !account && app.Session.IsSignedIn);
-        Show(DownloadCommand, any);
-        Show(CopyLinkCommand, any && account && !model.IsRubbish);
-        Show(RenameCommand, selected.Count == 1 && account && !model.IsRubbish && model.CanModify);
-        Show(RestoreCommand, any && account && model.IsRubbish);
-        Show(DeleteCommand, any && account && model.CanModify);
         DeleteCommand.Label = model.IsRubbish ? "Delete permanently" : "Delete";
         ToolTipService.SetToolTip(DeleteCommand, model.IsRubbish ? "Delete permanently (Delete)" : "Move to Rubbish Bin (Delete)");
-        Show(SelectionSeparator, any);
+        ShowCommands(command =>
+            ReferenceEquals(command, NewFolderCommand) || ReferenceEquals(command, UploadCommand) ? model.CanUpload
+            : ReferenceEquals(command, EmptyRubbishCommand) ? account && model.IsRubbish && !model.IsSearching
+            : ReferenceEquals(command, DownloadAllCommand) ? !account
+            : ReferenceEquals(command, ImportAllCommand) ? !account && app.Session.IsSignedIn
+            : ReferenceEquals(command, DownloadCommand) ? any
+            : ReferenceEquals(command, CopyLinkCommand) ? any && account && !model.IsRubbish
+            : ReferenceEquals(command, RenameCommand) ? selected.Count == 1 && CanRename
+            : ReferenceEquals(command, RestoreCommand) ? any && account && model.IsRubbish
+            : ReferenceEquals(command, DeleteCommand) ? any && account && model.CanModify
+            : true);
 
         int count = model.Items.Count;
         if (any)
@@ -536,7 +596,45 @@ public sealed partial class BrowserPage : UserControl
         if (settings.ShowInspector) details.Update();
     }
 
-    private static void Show(UIElement element, bool visible) => element.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+    /// The bar holds the commands that apply, in order, with a separator between its groups.
+    /// Commands that do not apply leave the bar: the bar moves commands to and from its "…" menu
+    /// only when its commands or its width change, not when a command hides. With hidden commands,
+    /// Sort, View and Details stayed in the menu after the selection went, with room in the bar.
+    private void ShowCommands(Func<ICommandBarElement, bool> applies)
+    {
+        var wanted = new List<ICommandBarElement>(commands.Length);
+        AppBarSeparator? separator = null;
+        foreach (var command in commands)
+        {
+            if (command is AppBarSeparator next)
+            {
+                // Not before the first command, and one for groups with no commands between them.
+                if (wanted.Count > 0) separator = next;
+                continue;
+            }
+            if (!applies(command)) continue;
+            if (separator is not null) wanted.Add(separator);
+            separator = null;
+            wanted.Add(command);
+        }
+        // Both lists are in the order of `commands`: remove, then insert what is missing. The
+        // page's own list says what the bar holds, index for index.
+        var shown = shownCommands;
+        if (shown.SequenceEqual(wanted)) return;
+        var bar = Commands.PrimaryCommands;
+        for (int i = shown.Count - 1; i >= 0; i--)
+        {
+            if (wanted.Contains(shown[i])) continue;
+            shown.RemoveAt(i);
+            bar.RemoveAt(i);
+        }
+        for (int i = 0; i < wanted.Count; i++)
+        {
+            if (i < shown.Count && ReferenceEquals(shown[i], wanted[i])) continue;
+            shown.Insert(i, wanted[i]);
+            bar.Insert(i, wanted[i]);
+        }
+    }
 
     private void UpdateTransfers()
     {
@@ -574,16 +672,18 @@ public sealed partial class BrowserPage : UserControl
     private void OnSearchSubmitted(AutoSuggestBox sender, AutoSuggestBoxQuerySubmittedEventArgs args)
     {
         model.SearchText = args.QueryText;
-        if (items.Count > 0) ActiveView.Focus(FocusState.Keyboard);
+        if (items.Count > 0) FocusItems();
     }
 
+    /// Escape ends the search. Before the box sees the key (PreviewKeyDown): the box handles
+    /// Escape itself, and then KeyDown does not come.
     private void OnSearchKeyDown(object sender, KeyRoutedEventArgs e)
     {
         if (e.Key != VirtualKey.Escape || SearchBox.Text.Length == 0) return;
         e.Handled = true;
         SearchBox.Text = "";
         model.SearchText = "";
-        ActiveView.Focus(FocusState.Keyboard);
+        FocusItems();
     }
 
     private void AddAccelerators()

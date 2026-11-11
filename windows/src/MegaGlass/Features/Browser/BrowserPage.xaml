@@ -109,7 +109,7 @@
                 Width="260"
                 VerticalAlignment="Center"
                 AutomationProperties.Name="Search"
-                KeyDown="OnSearchKeyDown"
+                PreviewKeyDown="OnSearchKeyDown"
                 QueryIcon="Find"
                 QuerySubmitted="OnSearchSubmitted"
                 TextChanged="OnSearchTextChanged" />
@@ -197,7 +197,7 @@
                     <FontIcon Glyph="&#xE74D;" />
                 </AppBarButton.Icon>
             </AppBarButton>
-            <AppBarSeparator />
+            <AppBarSeparator x:Name="ViewSeparator" />
             <AppBarButton x:Name="SortCommand" Label="Sort">
                 <AppBarButton.Icon>
                     <FontIcon Glyph="&#xE8CB;" />
@@ -249,7 +249,7 @@
                         <ColumnDefinition Width="90" />
                         <ColumnDefinition Width="64" />
                     </Grid.ColumnDefinitions>
-                    <Button x:Name="NameHeader" Click="OnHeaderClick" Style="{StaticResource HeaderButtonStyle}">
+                    <Button x:Name="NameHeader" AutomationProperties.Name="Name" Click="OnHeaderClick" Style="{StaticResource HeaderButtonStyle}">
                         <StackPanel Orientation="Horizontal" Spacing="6">
                             <TextBlock Text="Name" />
                             <FontIcon x:Name="NameArrow" Style="{StaticResource SortArrowStyle}" />
@@ -258,6 +258,7 @@
                     <Button
                         x:Name="ModifiedHeader"
                         Grid.Column="1"
+                        AutomationProperties.Name="Date modified"
                         Click="OnHeaderClick"
                         Style="{StaticResource HeaderButtonStyle}">
                         <StackPanel Orientation="Horizontal" Spacing="6">
@@ -268,6 +269,7 @@
                     <Button
                         x:Name="KindHeader"
                         Grid.Column="2"
+                        AutomationProperties.Name="Type"
                         Click="OnHeaderClick"
                         Style="{StaticResource HeaderButtonStyle}">
                         <StackPanel Orientation="Horizontal" Spacing="6">
@@ -278,6 +280,7 @@
                     <Button
                         x:Name="SizeHeader"
                         Grid.Column="3"
+                        AutomationProperties.Name="Size"
                         HorizontalContentAlignment="Right"
                         Click="OnHeaderClick"
                         Padding="8,4,12,4"
