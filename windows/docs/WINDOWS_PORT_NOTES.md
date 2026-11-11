@@ -58,6 +58,14 @@ fixes) do not apply to the Windows code of the SDK.
   Program Files, ProgramData, AppData, `$Recycle.Bin`, the app's folders and overlapping syncs are
   refused; junctions and links are resolved. The sync engine's own refusal texts are shown.
 
+**Window**
+- The first size of the main window is 1180 × 880 (macOS: 1180 × 760), and never larger than the
+  work area of the display: the rows of the sidebar are higher on Windows, and at 760 the
+  Activity places were below its edge. The preview window stays inside the work area too.
+- The Bypass page gives its two columns a share of the width (macOS: 340 fixed): with the wider
+  sidebar of Windows, a fixed column left the panel too narrow in the smallest window. In a
+  narrow panel its three buttons show as icons with tooltips.
+
 **Links, clipboard and Bypass**
 - The clipboard watch gets Windows clipboard events (no polling). Windows cannot detect web
   addresses without reading, so it reads plain text up to 100 000 characters off the UI thread,
@@ -91,13 +99,22 @@ fixes) do not apply to the Windows code of the SDK.
 - Native engine: SDK login-free paths, folder links, a 100 MB public download with MAC check,
   thumbnails of photos and PDFs, engine shutdown (`tools/MegaGlass.Bench`, `EngineTests`,
   `GfxTests`).
-- 267 automated tests (`dotnet test tests\MegaGlass.Tests`), including real WebView2 pages.
+- 270 automated tests (`dotnet test tests\MegaGlass.Tests`), including real WebView2 pages.
 - The app (Debug and Native AOT builds): guest mode with a folder link from the command line,
   browsing with thumbnails, video streaming in the preview window, a download with the Mark of
   the Web, the Transfers, Settings, Bypass and Open links pages, the login screen.
 - Drag selection with an account (Debug and Native AOT, mouse input sent with `SendInput`): from
   empty space and from a row or cell, with Ctrl, Shift + click and Shift + Down after it, in the
   grid, scrolling past the bottom edge of a list of 500; Ctrl + wheel to the grid and back.
+
+- With an account (Debug and Native AOT; the window off the screen, driven with UI Automation
+  and key messages): the command bar after a selection change in a narrow window; the keyboard
+  in the list after Enter, Back and Backspace, and at the start with no click; the grid at its
+  first show; Escape in the search box; the open links in the sidebar after a restart; the page
+  of Settings when a link closes; the keys of the folder picker; the menu of a row on Contacts
+  (with test rows, not real contacts).
+- Without an account, in a profile of its own (`MEGAGLASS_TEST_DATA`): the login page, guest
+  mode, a link from another launch while the login page shows, and quit with no tray icon.
 
 ## Not checked yet (needs an account or manual use)
 
@@ -107,8 +124,13 @@ fixes) do not apply to the Windows code of the SDK.
   taskbar positions.
 - Bypass with the live services.
 - MegaGlass as default browser on Windows 11 24H2 (`UserChoiceLatest`), and the Default apps page.
-- Drag and drop from File Explorer (also onto a folder); keyboard focus after navigation; very
-  large folders.
+- Drag and drop from File Explorer (also onto a folder); very large folders.
+- The buttons and the menu of a sync or backup card with a real sync (they use the same fix as
+  the rows of Contacts), and the rows of Contacts with real contacts and requests.
+- The preview window after the last changes: the zoom of the next picture, a file that is gone,
+  quit with previews open. Errors that show inside the Share, link and versions dialogs.
+- A Windows N edition without the Media Feature Pack (the app must start; videos get no
+  thumbnail).
 - The mouse back and forward buttons; drag selection with a real mouse and past the top edge;
   typing to find a name.
 - Media edge cases: the "loading keeps up" nudge, HEVC without the extension, external players.
