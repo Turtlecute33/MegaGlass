@@ -59,7 +59,10 @@ public sealed partial class LoginPage : UserControl
         BackButton.Visibility = needsCode ? Visibility.Visible : Visibility.Collapsed;
         SubmitText.Text = needsCode ? "Verify" : "Log in";
         SubmitButton.IsEnabled = !busy && CanSubmit;
-        EmailBox.IsEnabled = PasswordField.IsEnabled = CodeBox.IsEnabled = !busy;
+        // The fields stay enabled while the request runs (Submit does nothing then): a disabled
+        // field gives its focus to the next button, and a second Enter would press Back or
+        // "Open MEGA links without logging in" in the middle of the login.
+        GuestButton.IsEnabled = BackButton.IsEnabled = RegisterLink.IsEnabled = !busy;
         BusyRing.IsActive = busy;
         BusyRing.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
 
@@ -131,6 +134,7 @@ public sealed partial class LoginPage : UserControl
 
     private void OnBackClick(object sender, RoutedEventArgs e)
     {
+        if (busy) return;
         needsCode = false;
         CodeBox.Text = "";
         error = null;
@@ -140,6 +144,7 @@ public sealed partial class LoginPage : UserControl
 
     private void OnGuestClick(object sender, RoutedEventArgs e)
     {
+        if (busy) return;
         app.Session.IsGuest = true;
         app.ShowOpenLinks = true;
     }

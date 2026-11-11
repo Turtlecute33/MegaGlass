@@ -36,7 +36,8 @@ public sealed partial class MainWindow : Window
         SetTitleBar(AppTitleBar);
         SystemBackdrop = new MicaBackdrop();
         AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "MegaGlass.ico"));
-        AppWindow.Resize(new Windows.Graphics.SizeInt32(Scale(1180), Scale(760)));
+        // High enough for all the places of the sidebar, where the display has the room.
+        WindowPlacement.Fit(AppWindow, Handle, 1180, 880);
         if (AppWindow.Presenter is OverlappedPresenter presenter)
         {
             presenter.PreferredMinimumWidth = Scale(860);

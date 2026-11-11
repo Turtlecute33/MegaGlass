@@ -16,8 +16,10 @@
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
         <Grid.ColumnDefinitions>
-            <ColumnDefinition Width="360" />
-            <ColumnDefinition Width="*" />
+            <!-- 360 in a wide window, less in a narrow one: with a fixed 360 the panel had 144
+                 of the 860 of the smallest window, and its text wrapped at each letter. -->
+            <ColumnDefinition Width="2*" MinWidth="230" MaxWidth="360" />
+            <ColumnDefinition Width="3*" />
         </Grid.ColumnDefinitions>
 
         <!-- Title, the state of the queue, and the commands. -->
@@ -225,19 +227,25 @@
             Grid.Column="1"
             Padding="0"
             Style="{StaticResource CardStyle}">
-            <Grid>
+            <Grid x:Name="Panel" SizeChanged="OnPanelSizeChanged">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="*" />
                 </Grid.RowDefinitions>
 
-                <Grid Padding="14,10" ColumnSpacing="10">
+                <!-- The buttons of a page that needs you have their own row: next to the title
+                     they left it no width in a narrow panel. -->
+                <Grid Padding="14,10" ColumnSpacing="10" RowSpacing="8">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
                     <FontIcon
                         x:Name="PanelGlyph"
                         VerticalAlignment="Top"
@@ -253,35 +261,42 @@
                             x:Name="PanelStatus"
                             MaxLines="2"
                             Style="{StaticResource SecondaryTextStyle}"
-                            Text="Services run by themselves. This panel needs you only if they all fail." />
+                            Text="Services run by themselves. This panel needs you only if they all fail."
+                            TextTrimming="CharacterEllipsis" />
                     </StackPanel>
-                    <StackPanel
+                    <ToggleButton
+                        x:Name="AdToggle"
                         Grid.Column="2"
-                        VerticalAlignment="Center"
+                        Width="36"
+                        Height="32"
+                        Padding="0"
+                        VerticalAlignment="Top"
+                        AutomationProperties.Name="Block ads"
+                        Click="OnAdToggle">
+                        <FontIcon x:Name="AdGlyph" FontSize="14" Glyph="&#xEA18;" />
+                    </ToggleButton>
+                    <StackPanel
+                        x:Name="PanelButtons"
+                        Grid.Row="1"
+                        Grid.ColumnSpan="3"
+                        HorizontalAlignment="Right"
                         Orientation="Horizontal"
-                        Spacing="6">
-                        <ToggleButton
-                            x:Name="AdToggle"
-                            Width="36"
-                            Height="32"
-                            Padding="0"
-                            Click="OnAdToggle">
-                            <FontIcon x:Name="AdGlyph" FontSize="14" Glyph="&#xEA18;" />
-                        </ToggleButton>
+                        Spacing="6"
+                        Visibility="Collapsed">
                         <Button
                             x:Name="CollectButton"
+                            AutomationProperties.Name="Collect now"
                             Click="OnCollectNow"
-                            Content="Collect now"
                             ToolTipService.ToolTip="Take the MEGA links that the page shows now" />
                         <Button
                             x:Name="NextButton"
+                            AutomationProperties.Name="Next service"
                             Click="OnNextService"
-                            Content="Next service"
                             ToolTipService.ToolTip="Leave this service and go on to the next one" />
                         <Button
                             x:Name="StopButton"
+                            AutomationProperties.Name="Stop"
                             Click="OnStop"
-                            Content="Stop"
                             ToolTipService.ToolTip="Stop this link" />
                     </StackPanel>
                 </Grid>

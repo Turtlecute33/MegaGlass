@@ -83,13 +83,16 @@ public sealed partial class PreviewWindow : Window
     private bool isText;
     private CardAction[] cardActions = [];
     private int pictureWidth, pictureHeight;
+    /// A new picture shows at zoom 1 when its view gets its size.
+    private bool zoomResetPending;
     /// The zoom factor that shows one pixel of the picture on one pixel of the screen.
     private double actualSizeZoom = 1;
 
     /// Opens a window for the request, or brings its window to the front.
     public static void Open(AppModel app, PreviewRequest request)
     {
-        if (windows.FirstOrDefault(w => w.request.EngineId == request.EngineId && w.request.Handle == request.Handle) is { } open)
+        // The window that shows the file now (it can have gone on to the next file of its folder).
+        if (windows.FirstOrDefault(w => w.request.EngineId == request.EngineId && w.Shown == request.Handle) is { } open)
         {
             if (!open.invalidated)
             {
@@ -104,6 +107,13 @@ public sealed partial class PreviewWindow : Window
         window.Activate();
     }
 
+    /// At quit: the windows close before the engines stop, so each one stops its player and
+    /// removes its decrypted files, and none stays on screen with a dead stream.
+    public static void CloseAll()
+    {
+        foreach (var window in windows.ToList()) window.Close();
+    }
+
     private PreviewWindow(AppModel app, PreviewRequest request)
     {
         this.app = app;
@@ -116,7 +126,7 @@ public sealed partial class PreviewWindow : Window
         SetTitleBar(WindowTitleBar);
         SystemBackdrop = new MicaBackdrop();
         AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "MegaGlass.ico"));
-        AppWindow.Resize(new Windows.Graphics.SizeInt32(Scale(960), Scale(680)));
+        WindowPlacement.Fit(AppWindow, hwnd, 960, 680);
         if (AppWindow.Presenter is OverlappedPresenter presenter)
         {
             overlapped = presenter;
@@ -199,6 +209,9 @@ public sealed partial class PreviewWindow : Window
         ShowLoading(null);
         if (Source() is not { } source)
         {
+            this.item = null;
+            shownSource = null;
+            UpdateChrome();
             ShowFailed("The file is not available.");
             return;
         }
@@ -230,6 +243,10 @@ public sealed partial class PreviewWindow : Window
         if (Stale(token)) return;
         if (node is null || item is null)
         {
+            // Not the name and the Download of the file shown before.
+            this.item = null;
+            shownSource = null;
+            UpdateChrome();
             ShowFailed("The file is not available.");
             return;
         }
@@ -241,8 +258,9 @@ public sealed partial class PreviewWindow : Window
         var routes = item.Kind.IsStreamable() ? await StreamRoutes(node, handle, source, scope) : [];
         if (Stale(token)) return;
         // A TypeScript file with a video extension shows as text.
-        isText = await IsTypeScript(item, routes, token);
+        bool typeScript = await IsTypeScript(item, routes, token);
         if (Stale(token)) return;
+        isText = typeScript;
         if (item.Kind.IsStreamable() && !isText)
         {
             await LoadMedia(item, source, routes, token);
@@ -708,6 +726,8 @@ public sealed partial class PreviewWindow : Window
         bool first = phase != Phase.Picture;
         SetPicture(picture);
         SetPhase(Phase.Picture);
+        // The view has no size until its layout, when it was hidden: the reset waits for it.
+        if (first) zoomResetPending = true;
         FitPicture(resetZoom: first);
         if (first && isActive) PictureScroller.Focus(FocusState.Programmatic);
     }
@@ -725,7 +745,8 @@ public sealed partial class PreviewWindow : Window
         actualSizeZoom = 1 / (scale * rasterization);
         PictureScroller.MinZoomFactor = (float)Math.Clamp(Math.Min(1, actualSizeZoom), 0.1, 1);
         PictureScroller.MaxZoomFactor = (float)Math.Max(8, actualSizeZoom * 4);
-        if (resetZoom) PictureScroller.ChangeView(0, 0, 1, disableAnimation: true);
+        if (resetZoom || zoomResetPending) PictureScroller.ChangeView(0, 0, 1, disableAnimation: true);
+        zoomResetPending = false;
     }
 
     private void OnPictureViewportChanged(object sender, SizeChangedEventArgs e) => FitPicture(resetZoom: false);

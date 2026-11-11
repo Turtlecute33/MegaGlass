@@ -51,6 +51,17 @@
                         <TextBlock x:Name="StorageText" Style="{StaticResource SecondaryTextStyle}" Visibility="Collapsed" />
                     </StackPanel>
                 </Button>
+                <!-- The mark of the selected item, as on the items of the menu: the Account page is shown. -->
+                <Border
+                    x:Name="AccountSelected"
+                    Width="3"
+                    Height="16"
+                    HorizontalAlignment="Left"
+                    VerticalAlignment="Center"
+                    Background="{ThemeResource NavigationViewSelectionIndicatorForeground}"
+                    CornerRadius="1.5"
+                    IsHitTestVisible="False"
+                    Visibility="Collapsed" />
                 <Button
                     x:Name="LoginButton"
                     HorizontalAlignment="Stretch"

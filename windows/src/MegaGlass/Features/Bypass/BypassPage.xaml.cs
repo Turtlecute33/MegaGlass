@@ -274,8 +274,28 @@ public sealed partial class BypassPage : UserControl
         string? host = active ? browser?.Host : null;
         SiteWarning.IsOpen = host is not null;
         SiteWarning.Title = host is null ? "" : $"Web page of {host}";
-        CollectButton.Visibility = NextButton.Visibility = StopButton.Visibility = active ? Visibility.Visible : Visibility.Collapsed;
+        PanelButtons.Visibility = active ? Visibility.Visible : Visibility.Collapsed;
         UpdateAdToggle();
+    }
+
+    /// The buttons of the panel with their text, or as icons with a tooltip in a narrow panel
+    /// (a small window with the sidebar open), where the three texts do not fit.
+    private void OnPanelSizeChanged(object sender, SizeChangedEventArgs e) => ShowPanelButtons(compact: e.NewSize.Width < 330);
+
+    private bool? compactButtons;
+
+    private void ShowPanelButtons(bool compact)
+    {
+        if (compactButtons == compact) return;
+        compactButtons = compact;
+        void Set(Button button, string text, string glyph)
+        {
+            button.Content = compact ? new FontIcon { Glyph = glyph, FontSize = 14 } : text;
+            button.Padding = compact ? new Thickness(10, 6, 10, 6) : new Thickness(11, 5, 11, 6);
+        }
+        Set(CollectButton, "Collect now", Glyphs.Download);
+        Set(NextButton, "Next service", "\uE893");
+        Set(StopButton, "Stop", "\uE71A");
     }
 
     /// Ads on or off in the web pages; the page of the panel loads again.

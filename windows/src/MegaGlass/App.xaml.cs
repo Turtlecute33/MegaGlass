@@ -27,6 +27,9 @@ public partial class App : Application
     public App()
     {
         InitializeComponent();
+        // The app ends in Quit, after the engines had their time to write their state: not when
+        // its last window closes (Quit closes the window first, and the tray icon needs no window).
+        DispatcherShutdownMode = DispatcherShutdownMode.OnExplicitShutdown;
         UnhandledException += (_, e) => CrashLog.Write("UI", e.Message, e.Exception);
         AppDomain.CurrentDomain.UnhandledException += (_, e) => CrashLog.Write("AppDomain", null, e.ExceptionObject as Exception);
         TaskScheduler.UnobservedTaskException += (_, e) => CrashLog.Write("Task", null, e.Exception);
@@ -177,14 +180,26 @@ public partial class App : Application
             if (!quit) return;
         }
         quitting = true;
-        tray?.Dispose();
-        // The open folder links keep their caches for the next start (a Close would delete them).
-        var links = Model.Links.Shutdown();
-        Model.Shutdown();
-        MainWindow.CloseForQuit();
-        // The engines write their state and stop their threads; they get a few seconds.
-        await Task.WhenAny(Task.WhenAll(Model.Engine.Destroy(), links), Task.Delay(TimeSpan.FromSeconds(5)));
-        Exit();
+        try
+        {
+            tray?.Dispose();
+            PreviewWindow.CloseAll();
+            // The open folder links keep their caches for the next start (a Close would delete them).
+            var links = Model.Links.Shutdown();
+            Model.Shutdown();
+            MainWindow.CloseForQuit();
+            // The engines write their state and stop their threads; they get a few seconds.
+            await Task.WhenAny(Task.WhenAll(Model.Engine.Destroy(), links), Task.Delay(TimeSpan.FromSeconds(5)));
+        }
+        catch (Exception error)
+        {
+            CrashLog.Write("Quit", null, error);
+        }
+        finally
+        {
+            // Always: with no window and no tray icon, nothing else can end the process.
+            Exit();
+        }
     }
 
     public static new App Current => (App)Application.Current;

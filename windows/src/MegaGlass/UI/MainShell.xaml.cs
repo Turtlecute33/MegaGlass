@@ -13,6 +13,7 @@ using MegaGlass.Features.Transfers;
 using MegaGlass.Model;
 using Microsoft.UI.Input;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Windows.ApplicationModel.DataTransfer;
@@ -58,8 +59,9 @@ public sealed partial class MainShell : UserControl
     private ulong? pendingReveal;
     private bool updatingSelection;
     private readonly Dictionary<SidebarItem, NavigationViewItem> items = [];
-    /// Removes the link handlers of the last menu. Without this, each open link keeps its old sidebar items.
-    private readonly List<Action> unsubscribe = [];
+    /// The sidebar item of each open link, and what removes its handler from the link.
+    private readonly Dictionary<LinkSession, (NavigationViewItem Item, Action Unsubscribe)> linkItems = [];
+    private NavigationViewItemHeader? linksHeader;
     /// The page of each open link: a folder link keeps its place and selection when you come back.
     private readonly Dictionary<Guid, LinkDetailPage> linkPages = [];
     private InfoBadge? bypassBadge, transfersBadge;
@@ -99,8 +101,8 @@ public sealed partial class MainShell : UserControl
     private void BuildMenu()
     {
         updatingSelection = true;
-        foreach (var remove in unsubscribe) remove();
-        unsubscribe.Clear();
+        foreach (var entry in linkItems.Values) entry.Unsubscribe();
+        linkItems.Clear();
         Nav.MenuItems.Clear();
         items.Clear();
         bool signedIn = app.Session.IsSignedIn;
@@ -117,8 +119,7 @@ public sealed partial class MainShell : UserControl
             Add(SidebarItem.Outgoing, "Outgoing shares", Glyphs.SharedOut);
             Add(SidebarItem.Links, "Links", Glyphs.Link);
         }
-        Nav.MenuItems.Add(new NavigationViewItemHeader { Content = "Open links" });
-        foreach (var session in app.Links.Sessions) Nav.MenuItems.Add(LinkItem(session));
+        Nav.MenuItems.Add(linksHeader = new NavigationViewItemHeader { Content = "Open links" });
         var bypass = Add(SidebarItem.Bypass, "Bypass", Glyphs.Wand);
         bypass.InfoBadge = bypassBadge = new InfoBadge { Visibility = Visibility.Collapsed };
         var open = Add(SidebarItem.OpenLinksAction, "Open links…", Glyphs.Add);
@@ -131,11 +132,44 @@ public sealed partial class MainShell : UserControl
         {
             syncItem = Add(SidebarItem.Sync, "Sync and backup", Glyphs.Sync);
             Add(SidebarItem.Contacts, "Contacts", Glyphs.Contact);
+            // The Account page has the card below the menu, not an item. With no selected item
+            // the menu keeps the mark on the item selected before: a hidden item takes it.
+            Add(SidebarItem.Account, "Account", Glyphs.Contact).Visibility = Visibility.Collapsed;
         }
+        SyncLinkItems();
         UpdateBadges();
         UpdateSyncIcon();
         ApplySelection();
         updatingSelection = false;
+    }
+
+    /// The items of the open links, after their header: only the items of links that opened or
+    /// closed change. A new menu for each change would scroll the sidebar back to its top.
+    private void SyncLinkItems()
+    {
+        if (linksHeader is null) return;
+        var sessions = app.Links.Sessions;
+        foreach (var closed in linkItems.Keys.Where(s => !sessions.Contains(s)).ToList())
+        {
+            var (item, remove) = linkItems[closed];
+            remove();
+            Nav.MenuItems.Remove(item);
+            items.Remove(SidebarItem.OpenLink(closed.Id));
+            linkItems.Remove(closed);
+        }
+        int at = Nav.MenuItems.IndexOf(linksHeader) + 1;
+        foreach (var session in sessions)
+        {
+            if (!linkItems.TryGetValue(session, out var entry)) linkItems[session] = entry = LinkItem(session);
+            int now = Nav.MenuItems.IndexOf(entry.Item);
+            if (now != at)
+            {
+                // A new link, or a link at another place in the list.
+                if (now >= 0) Nav.MenuItems.RemoveAt(now);
+                Nav.MenuItems.Insert(at, entry.Item);
+            }
+            at++;
+        }
     }
 
     private NavigationViewItem Add(SidebarItem tag, string title, string glyph)
@@ -146,7 +180,7 @@ public sealed partial class MainShell : UserControl
         return item;
     }
 
-    private NavigationViewItem LinkItem(LinkSession session)
+    private (NavigationViewItem Item, Action Unsubscribe) LinkItem(LinkSession session)
     {
         var tag = SidebarItem.OpenLink(session.Id);
         var title = new TextBlock { TextTrimming = TextTrimming.CharacterEllipsis };
@@ -162,6 +196,8 @@ public sealed partial class MainShell : UserControl
         void Update()
         {
             title.Text = session.Title;
+            // The content is a grid: without a name, Narrator reads "NavigationViewItem".
+            AutomationProperties.SetName(item, session.Title);
             ToolTipService.SetToolTip(item, session.Link.Length > 80 ? session.Title : session.Link);
             size.Text = session.TotalSize is { } bytes ? Format.Bytes(bytes) : "";
             icon.Glyph = session.State switch
@@ -175,7 +211,6 @@ public sealed partial class MainShell : UserControl
         Update();
         PropertyChangedEventHandler changed = (_, _) => DispatcherQueue.TryEnqueue(Update);
         session.PropertyChanged += changed;
-        unsubscribe.Add(() => session.PropertyChanged -= changed);
 
         var menu = new MenuFlyout();
         var copy = new MenuFlyoutItem { Text = "Copy link", Icon = new FontIcon { Glyph = Glyphs.Copy } };
@@ -190,7 +225,7 @@ public sealed partial class MainShell : UserControl
         menu.Items.Add(closeAll);
         item.ContextFlyout = menu;
         items[tag] = item;
-        return item;
+        return (item, () => session.PropertyChanged -= changed);
     }
 
     private async Task ConfirmCloseAll()
@@ -245,6 +280,9 @@ public sealed partial class MainShell : UserControl
             StorageText.Text = $"{Format.Bytes(account.StorageUsed)} of {Format.Bytes(account.StorageMax)}";
             StorageText.Visibility = Visibility.Visible;
         }
+        // The content of the button is a panel: Narrator needs a name.
+        AutomationProperties.SetName(AccountCard, session.Account is null ? $"Account, {AccountName.Text}"
+            : $"Account, {AccountName.Text}, {AccountPlan.Text}, {StorageText.Text} used");
     }
 
     // MARK: Model changes
@@ -302,8 +340,12 @@ public sealed partial class MainShell : UserControl
             var next = LinkCenter.Successor(id, before, after);
             selection = next is { } successor ? SidebarItem.OpenLink(successor)
                 : app.Session.IsSignedIn ? SidebarItem.CloudDrive : null;
+            if (selection is { } shown) Route(shown);
         }
-        BuildMenu();
+        updatingSelection = true;
+        SyncLinkItems();
+        ApplySelection();
+        updatingSelection = false;
         ShowDetail();
     }
 
@@ -320,9 +362,15 @@ public sealed partial class MainShell : UserControl
     private void ApplySelection()
     {
         updatingSelection = true;
-        if (selection == SidebarItem.Settings) Nav.SelectedItem = Nav.SettingsItem;
-        else Nav.SelectedItem = selection is not null && items.TryGetValue(selection, out var item) ? item : null;
+        var item = selection == SidebarItem.Settings ? WinUI.As<NavigationViewItem>(Nav.SettingsItem)
+            : selection is not null && items.TryGetValue(selection, out var found) ? found : null;
+        Nav.SelectedItem = item;
         updatingSelection = false;
+        // The account card is the item of the Account page.
+        AccountSelected.Visibility = selection == SidebarItem.Account ? Visibility.Visible : Visibility.Collapsed;
+        // The sidebar scrolls in a small window: a place chosen from elsewhere (the transfer
+        // status, a link from another app) comes into view. After the layout: the item can be new.
+        if (item is { Visibility: Visibility.Visible }) DispatcherQueue.TryEnqueue(() => item.StartBringIntoView());
     }
 
     private void OnSelectionChanged(NavigationView sender, NavigationViewSelectionChangedEventArgs args)
@@ -331,6 +379,7 @@ public sealed partial class MainShell : UserControl
         var item = args.IsSettingsSelected ? SidebarItem.Settings : args.SelectedItemContainer?.Tag as SidebarItem;
         if (item is null || item == selection) return;
         selection = item;
+        AccountSelected.Visibility = Visibility.Collapsed;
         Route(item);
         ShowDetail();
     }
@@ -382,6 +431,8 @@ public sealed partial class MainShell : UserControl
             }
             Route(selection);
             ShowDetail();
+            // The first page of the account: the arrows and Enter work with no click on the list.
+            if (ReferenceEquals(Detail.Content, browserPage)) browserPage?.RequestFocus();
         }
         finally
         {
@@ -429,21 +480,25 @@ public sealed partial class MainShell : UserControl
         browser.Reset(new Location.Folder(handle));
     }
 
+    /// Shows the page of the selection. The page that is shown stays when its place is selected
+    /// again, or when the open links change: a new page would lose its scroll position, its
+    /// filter and the text typed in it.
     private void ShowDetail()
     {
+        object? shown = Detail.Content;
         UIElement content = selection switch
         {
             { Link: { } id } => app.Links.Session(id) is { } session ? LinkPage(session) : Unavailable("Link closed"),
-            { Key: "bypass" } => new BypassPage(app),
-            { Key: "transfers" } => new TransfersPage(app),
-            { Key: "sync" } => new SyncPage(app),
-            { Key: "contacts" } => new ContactsPage(app),
-            { Key: "account" } => new AccountPage(app),
-            { Key: "settings" } => new SettingsPage(app),
+            { Key: "bypass" } => shown as BypassPage ?? new BypassPage(app),
+            { Key: "transfers" } => shown as TransfersPage ?? new TransfersPage(app),
+            { Key: "sync" } => shown as SyncPage ?? new SyncPage(app),
+            { Key: "contacts" } => shown as ContactsPage ?? new ContactsPage(app),
+            { Key: "account" } => shown as AccountPage ?? new AccountPage(app),
+            { Key: "settings" } => shown as SettingsPage ?? new SettingsPage(app),
             { IsBrowserPlace: true } when browser is not null && app.Session.IsSignedIn => browserPage ??= new BrowserPage(app, browser),
-            _ => new GuestWelcome(app),
+            _ => shown as GuestWelcome ?? new GuestWelcome(app),
         };
-        if (!ReferenceEquals(Detail.Content, content)) Detail.Content = content;
+        if (!ReferenceEquals(shown, content)) Detail.Content = content;
     }
 
     private LinkDetailPage LinkPage(LinkSession session)

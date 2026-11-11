@@ -111,6 +111,8 @@ public sealed partial class PreviewWindow
             if (!Stale(token)) ShowFailed("The local stream did not start.");
             return;
         }
+        // The window went on to another file while the server made the address.
+        if (Stale(token)) return;
         await Play(url, routes[0], routes, TimeSpan.Zero, token);
     }
 
@@ -162,6 +164,7 @@ public sealed partial class PreviewWindow
     /// does. `start`: where a stream that changes route goes on.
     private async Task Play(Uri url, StreamRoute route, IReadOnlyList<StreamRoute> routes, TimeSpan start, CancellationToken token)
     {
+        if (Stale(token)) return;
         var playback = new Playback(url, route, MediaSource.CreateFromUri(url));
         this.playback = playback;
         MediaRing.IsActive = true;

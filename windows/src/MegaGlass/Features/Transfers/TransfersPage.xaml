@@ -153,21 +153,35 @@
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
+        <!-- The commands have the width that the title leaves, and go to their "…" menu in a
+             narrow window. In an Auto column they took their full width, and the status under
+             the title wrapped to two or three lines that moved the list as the speeds changed. -->
         <Grid ColumnSpacing="12">
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
             </Grid.ColumnDefinitions>
-            <StackPanel VerticalAlignment="Center">
-                <TextBlock
-                    Margin="0"
-                    AutomationProperties.HeadingLevel="Level1"
-                    Style="{StaticResource PageTitleStyle}"
-                    Text="Transfers" />
-                <TextBlock x:Name="Subtitle" Style="{StaticResource SecondaryTextStyle}" />
-            </StackPanel>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+            <TextBlock
+                Margin="0"
+                VerticalAlignment="Center"
+                AutomationProperties.HeadingLevel="Level1"
+                Style="{StaticResource PageTitleStyle}"
+                Text="Transfers" />
+            <TextBlock
+                x:Name="Subtitle"
+                Grid.Row="1"
+                Grid.ColumnSpan="2"
+                Margin="0,-6,0,0"
+                Style="{StaticResource SecondaryTextStyle}"
+                TextTrimming="CharacterEllipsis"
+                TextWrapping="NoWrap" />
             <CommandBar
                 Grid.Column="1"
+                HorizontalAlignment="Right"
                 VerticalAlignment="Center"
                 Background="Transparent"
                 DefaultLabelPosition="Right"
