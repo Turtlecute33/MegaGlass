@@ -217,4 +217,35 @@ public class TransferTests
         Assert.Empty(target);
         Assert.Equal(0, resets);
     }
+
+    /// A transfer that finishes goes from the top of the active rows to below them: the list
+    /// changes twice, and the rows between keep their place (no move for each of them).
+    [Fact]
+    public void ListSyncMovesOneItemDownWithTwoChanges()
+    {
+        var items = Enumerable.Range(0, 200).Select(i => (object)$"item {i}").ToList();
+        var target = new ObservableCollection<object>(items);
+        var changes = new List<System.Collections.Specialized.NotifyCollectionChangedAction>();
+        target.CollectionChanged += (_, e) => changes.Add(e.Action);
+        var desired = items.Skip(1).Take(149).Append(items[0]).Concat(items.Skip(150)).ToList();
+        ListSync.Apply(target, desired);
+        Assert.Equal(desired, target);
+        Assert.Equal(2, changes.Count);
+        Assert.DoesNotContain(System.Collections.Specialized.NotifyCollectionChangedAction.Move, changes);
+        Assert.DoesNotContain(System.Collections.Specialized.NotifyCollectionChangedAction.Reset, changes);
+    }
+
+    [Fact]
+    public void ListSyncReachesAnyOrder()
+    {
+        var random = new Random(7);
+        var pool = Enumerable.Range(0, 40).Select(i => (object)$"item {i}").ToList();
+        var target = new ObservableCollection<object>();
+        for (int round = 0; round < 300; round++)
+        {
+            var desired = pool.Where(_ => random.Next(3) > 0).OrderBy(_ => random.Next()).ToList();
+            ListSync.Apply(target, desired);
+            Assert.Equal(desired, target);
+        }
+    }
 }

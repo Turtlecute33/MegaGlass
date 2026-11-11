@@ -16,20 +16,34 @@ internal static class ListSync
             if (!wanted.Contains(target[i])) target.RemoveAt(i);
         }
         var present = new HashSet<T>(target, ReferenceEqualityComparer.Instance);
+        var place = new Dictionary<T, int>(desired.Count, ReferenceEqualityComparer.Instance);
+        for (int i = 0; i < desired.Count; i++) place[desired[i]] = i;
         for (int i = 0; i < desired.Count; i++)
         {
             var item = desired[i];
-            if (i < target.Count && ReferenceEquals(target[i], item)) continue;
-            if (present.Contains(item))
+            while (i >= target.Count || !ReferenceEquals(target[i], item))
             {
+                if (!present.Contains(item))
+                {
+                    target.Insert(i, item);
+                    present.Add(item);
+                    break;
+                }
+                // `item` is further down. When the item here belongs further away than that, it
+                // goes out and comes back at its place: one item that goes down the list (a
+                // transfer that finished) is two changes, not a move of each item below it.
                 int from = i + 1;
                 while (!ReferenceEquals(target[from], item)) from++;
-                target.Move(from, i);
-            }
-            else
-            {
+                var here = target[i];
+                if (place[here] - i > from - i)
+                {
+                    target.RemoveAt(i);
+                    present.Remove(here);
+                    continue;
+                }
+                target.RemoveAt(from);
                 target.Insert(i, item);
-                present.Add(item);
+                break;
             }
         }
         Debug.Assert(target.Count == desired.Count);
