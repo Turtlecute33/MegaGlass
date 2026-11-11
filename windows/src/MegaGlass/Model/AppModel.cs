@@ -156,8 +156,12 @@ public sealed partial class AppModel : ObservableObject
         started = true;
         // Recover plaintext cache leftovers from a crash before starting any writers.
         AppPaths.RemoveAll(AppPaths.Previews);
+        // The login first: the engine ends the requests that wait when a login starts ("You do
+        // not have access"), and the links of the last run ask the account engine for their file
+        // or their name. Start sends the login before it waits.
+        var login = Session.Start();
         Links.Restore(Engine, Settings.WorkerThreads);
-        await Session.Start();
+        await login;
         // Without an account, the restored links open as a guest; say why the login failed.
         if (!Session.IsSignedIn && Links.Sessions.Count > 0)
         {
@@ -281,17 +285,13 @@ public sealed partial class AppModel : ObservableObject
         var mega = fresh.Mega.Take(LinkCenter.OpenLimit).ToList();
         if (sorted.Mega.FirstOrDefault() is { } first)
         {
-            if (mega.Count == 0)
-            {
-                LinkToShow = Links.Sessions.FirstOrDefault(s => LinkParser.Identity(s.Link) == LinkParser.Identity(first))?.Id;
-            }
-            else
-            {
-                var opened = Links.Open(string.Join("\n", mega), Engine, Settings.WorkerThreads);
-                LinkToShow = opened.FirstOrDefault()?.Id;
-            }
-            // With no account, the links show in guest mode, not behind the login screen.
-            if (Session.Phase == SessionPhase.SignedOut && LinkToShow is not null) Session.IsGuest = true;
+            Guid? show = mega.Count == 0
+                ? Links.Sessions.FirstOrDefault(s => LinkParser.Identity(s.Link) == LinkParser.Identity(first))?.Id
+                : Links.Open(string.Join("\n", mega), Engine, Settings.WorkerThreads).FirstOrDefault()?.Id;
+            // With no account, the links show in guest mode, not behind the login screen. Before
+            // LinkToShow: the sidebar takes the request and clears it as soon as it is set.
+            if (Session.Phase == SessionPhase.SignedOut && show is not null) Session.IsGuest = true;
+            LinkToShow = show;
         }
         if (mega.Count < fresh.Mega.Count && !confirmed)
         {
@@ -575,15 +575,6 @@ public sealed partial class AppModel : ObservableObject
         Notify(result.Count == 1 ? "Link copied" : $"{result.Count} links copied", Glyphs.Link);
     }
 
-    public async Task<string?> ProtectLink(string link, string password)
-    {
-        try { return (await Engine.EncryptLink(link, password)).Text; }
-        catch (Exception error)
-        {
-            Show(error, "The link was not protected");
-            return null;
-        }
-    }
 
     public async Task RemoveLinks(IReadOnlyList<ulong> handles)
     {
@@ -598,14 +589,6 @@ public sealed partial class AppModel : ObservableObject
         if (succeeded) Notify("Link removed", Glyphs.Link);
     }
 
-    /// `access`: MegaShare::ACCESS_* (-1 removes the access).
-    public async Task Share(ulong folder, string email, int access)
-        => await Perform("The folder was not shared", async validate =>
-        {
-            await validate();
-            await Engine.Share(folder, email, access);
-            Notify(access < 0 ? "Access removed" : $"Shared with {email}", Glyphs.People);
-        });
 
     public async Task SetLabel(IReadOnlyList<ulong> handles, NodeLabel label)
         => await Perform("The label was not changed", async validate =>

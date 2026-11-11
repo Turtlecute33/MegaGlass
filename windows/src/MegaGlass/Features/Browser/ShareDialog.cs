@@ -20,6 +20,8 @@ internal sealed partial class ShareDialog : ContentDialog
     private readonly Button share = new() { Content = "Share", Style = Res<Style>("AccentButtonStyle") };
     private readonly StackPanel shares = new() { Spacing = 2 };
     private readonly Border sharesBox;
+    /// A failure shows here: an alert of the window waits until this dialog closes.
+    private readonly InfoBar failure = new() { Severity = InfoBarSeverity.Error, IsClosable = true, IsOpen = false };
     private bool busy;
 
     private static readonly int[] Levels = [ShareAccess.Read, ShareAccess.ReadWrite, ShareAccess.Full];
@@ -70,6 +72,7 @@ internal sealed partial class ShareDialog : ContentDialog
                     Text = "People you share with can see the folder with end-to-end encryption.",
                     Style = Res<Style>("SecondaryTextStyle"),
                 },
+                failure,
                 form,
                 sharesBox,
             },
@@ -102,12 +105,20 @@ internal sealed partial class ShareDialog : ContentDialog
         if (!CanShare) return;
         busy = true;
         share.IsEnabled = false;
+        failure.IsOpen = false;
+        string address = Address;
         try
         {
             int level = Levels[Math.Clamp(access.SelectedIndex, 0, Levels.Length - 1)];
-            await app.Share(item.Id, Address, level);
+            await app.Engine.Share(item.Id, address, level);
+            // The address stays in the field when the share failed.
             email.Text = "";
+            app.Notify($"Shared with {address}", Glyphs.People);
             await Load();
+        }
+        catch (Exception error)
+        {
+            Fail("The folder was not shared", error.Message);
         }
         finally
         {
@@ -118,8 +129,24 @@ internal sealed partial class ShareDialog : ContentDialog
 
     private async Task Remove(string address)
     {
-        await app.Share(item.Id, address, ShareAccess.Unknown);
+        failure.IsOpen = false;
+        try
+        {
+            await app.Engine.Share(item.Id, address, ShareAccess.Unknown);
+            app.Notify("Access removed", Glyphs.People);
+        }
+        catch (Exception error)
+        {
+            Fail("The access was not removed", error.Message);
+        }
         await Load();
+    }
+
+    private void Fail(string title, string message)
+    {
+        failure.Title = title;
+        failure.Message = message;
+        failure.IsOpen = true;
     }
 
     private async Task Load()
@@ -143,11 +170,22 @@ internal sealed partial class ShareDialog : ContentDialog
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-        var name = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
-        name.Children.Add(new TextBlock { Text = address, TextTrimming = TextTrimming.CharacterEllipsis });
+        // A grid: in a horizontal StackPanel a long address is not trimmed, and "Pending" goes out of view.
+        var name = new Grid
+        {
+            ColumnSpacing = 8,
+            VerticalAlignment = VerticalAlignment.Center,
+            HorizontalAlignment = HorizontalAlignment.Left,
+            ColumnDefinitions = { new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) }, new ColumnDefinition { Width = GridLength.Auto } },
+        };
+        var addressText = new TextBlock { Text = address, TextTrimming = TextTrimming.CharacterEllipsis };
+        ToolTipService.SetToolTip(addressText, address);
+        name.Children.Add(addressText);
         if (pending)
         {
-            name.Children.Add(new TextBlock { Text = "Pending", Style = Res<Style>("SecondaryTextStyle"), VerticalAlignment = VerticalAlignment.Center });
+            var mark = new TextBlock { Text = "Pending", Style = Res<Style>("SecondaryTextStyle"), VerticalAlignment = VerticalAlignment.Center };
+            Grid.SetColumn(mark, 1);
+            name.Children.Add(mark);
         }
         var levelText = new TextBlock { Text = ShareAccess.Title(level), Style = Res<Style>("SecondaryTextStyle"), VerticalAlignment = VerticalAlignment.Center };
         var remove = new Button

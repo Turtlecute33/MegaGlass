@@ -148,7 +148,18 @@ internal sealed partial class VersionsDialog : ContentDialog
 
     private async Task Delete(NodeItem version)
     {
-        await app.DeletePermanently([version.Id], app.Engine);
+        // The failure shows here: an alert of the window waits until this dialog closes.
+        try
+        {
+            failure.IsOpen = false;
+            await app.Engine.Remove(version.Id);
+        }
+        catch (Exception error)
+        {
+            failure.Title = "The version was not deleted";
+            failure.Message = error.Message;
+            failure.IsOpen = true;
+        }
         await Load();
     }
 }

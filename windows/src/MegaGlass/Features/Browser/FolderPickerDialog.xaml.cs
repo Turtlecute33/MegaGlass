@@ -3,6 +3,7 @@ using System.Collections.ObjectModel;
 using System.ComponentModel;
 using MegaGlass.Engine;
 using MegaGlass.Model;
+using MegaGlass.UI;
 using Microsoft.UI.Input;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -25,6 +26,8 @@ public sealed partial class FolderPickerDialog : ContentDialog
     private ulong? loadedParent;
     private ulong? chosen;
     private int loadRevision;
+    /// The list showed a folder once.
+    private bool listed;
 
     private FolderPickerDialog(AppModel app, string title, string action, IReadOnlyCollection<ulong>? excluded)
     {
@@ -93,13 +96,28 @@ public sealed partial class FolderPickerDialog : ContentDialog
             result = [];
         }
         if (revision != loadRevision || parent != Current) return;
-        ulong? selected = Selected?.Id;
-        folders.Clear();
-        foreach (var folder in result) folders.Add(folder);
+        bool opened = parent != loadedParent || !listed;
+        listed = true;
+        // Every change in the account comes here (each upload, each sync step): the same folders
+        // again keep the list, so it does not jump back to its top while you look for a folder.
+        if (opened || !result.SequenceEqual(folders))
+        {
+            ulong? selected = Selected?.Id;
+            folders.Clear();
+            foreach (var folder in result) folders.Add(folder);
+            if (selected is { } id) FolderList.SelectedItem = folders.FirstOrDefault(f => f.Id == id);
+        }
         loadedParent = parent;
-        if (selected is { } id) FolderList.SelectedItem = folders.FirstOrDefault(f => f.Id == id);
         EmptyText.Visibility = folders.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         UpdateButton();
+        // The keys of the list (Right, Left, Backspace) work at once in each folder: the row with
+        // the focus went with the last folder, and at first the focus is on the path.
+        if (opened && folders.Count > 0 && !NewFolderFlyout.IsOpen)
+        {
+            // The rows of the new list exist after its layout.
+            FolderList.UpdateLayout();
+            (WinUI.As<Control>(FolderList.ContainerFromIndex(0)) ?? FolderList).Focus(FocusState.Programmatic);
+        }
     }
 
     private void Open(NodeItem folder)

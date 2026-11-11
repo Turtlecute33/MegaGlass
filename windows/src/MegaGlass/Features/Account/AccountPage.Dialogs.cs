@@ -61,7 +61,7 @@ internal sealed partial class TwoFactorSetupDialog : ContentDialog
         // Not selectable: the Copy button keeps the secret on this PC and out of the clipboard history.
         IsTextSelectionEnabled = false,
     };
-    private readonly StackPanel secretRow;
+    private readonly Grid secretRow;
     private readonly TextBox codeBox = DialogParts.CodeBox("Code");
     private readonly TextBlock error = DialogParts.ErrorText();
     private string? secret;
@@ -86,14 +86,17 @@ internal sealed partial class TwoFactorSetupDialog : ContentDialog
         };
         var copy = new Button { Content = "Copy", VerticalAlignment = VerticalAlignment.Center };
         copy.Click += (_, _) => { if (secret is not null) Pasteboard.Copy(secret); };
-        secretRow = new StackPanel
+        // A grid: in a horizontal StackPanel the secret has no width limit, so it cannot wrap,
+        // and a long secret pushes the Copy button out of the dialog.
+        secretRow = new Grid
         {
-            Orientation = Orientation.Horizontal,
-            Spacing = 8,
+            ColumnSpacing = 8,
             HorizontalAlignment = HorizontalAlignment.Center,
             Visibility = Visibility.Collapsed,
+            ColumnDefinitions = { new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) }, new ColumnDefinition { Width = GridLength.Auto } },
             Children = { secretText, copy },
         };
+        Grid.SetColumn(copy, 1);
         Content = new StackPanel
         {
             Width = 360,

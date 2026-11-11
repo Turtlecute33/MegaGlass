@@ -96,7 +96,8 @@ internal sealed partial class LinkDialog : ContentDialog
         {
             Style = (Style)Application.Current.Resources["CardStyle"],
             MinHeight = 48,
-            Child = new StackPanel { Spacing = 6, Children = { progress, lines } },
+            // Many links scroll: the options below must stay in the dialog (it does not scroll).
+            Child = new StackPanel { Spacing = 6, Children = { progress, new ScrollViewer { MaxHeight = 180, Content = lines } } },
         };
         var content = new StackPanel
         {
@@ -247,7 +248,22 @@ internal sealed partial class LinkDialog : ContentDialog
             var result = new List<string>();
             foreach (string link in original)
             {
-                if (await app.ProtectLink(link, secret) is not { } value) return;
+                // The failure shows here: an alert of the window waits until this dialog closes.
+                string? value;
+                try
+                {
+                    value = (await app.Engine.EncryptLink(link, secret)).Text;
+                }
+                catch (Exception error)
+                {
+                    Fail("The link was not protected", error.Message);
+                    return;
+                }
+                if (value is null)
+                {
+                    Fail("The link was not protected", "MEGA did not return a protected link.");
+                    return;
+                }
                 result.Add(value);
             }
             if (!UsePassword || secret != passwordBox.Password || revision != exportRevision) return;
