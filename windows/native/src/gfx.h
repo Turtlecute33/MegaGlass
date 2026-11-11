@@ -32,6 +32,7 @@ public:
 private:
     IWICBitmapSource* mImage = nullptr;  // decoded, 32bpp premultiplied BGRA, at most 1024 px
     std::vector<char> mOutput;
+    bool mMedia = false;  // Media Foundation is on this PC and started: videos get a picture
 };
 
 } // namespace megaglass

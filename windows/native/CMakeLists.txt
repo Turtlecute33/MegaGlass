@@ -55,7 +55,11 @@ target_compile_definitions(MegaGlass.Native PRIVATE MEGAGLASS_NATIVE_BUILD UNICO
 target_compile_options(MegaGlass.Native PRIVATE /W4 /permissive- /Zc:__cplusplus /EHsc /bigobj /guard:cf)
 target_link_options(MegaGlass.Native PRIVATE /guard:cf /DYNAMICBASE /HIGHENTROPYVA /NXCOMPAT /CETCOMPAT
                     $<$<CONFIG:Release>:/OPT:REF /OPT:ICF /DEBUG:FULL>)
+# Media Foundation (video thumbnails only) is not part of the Windows N and KN editions without
+# the Media Feature Pack. Its DLLs load at the first use (src/gfx_windows.cpp checks for them),
+# not with MegaGlass.Native.dll: with a normal import the app could not start on those editions.
+target_link_options(MegaGlass.Native PRIVATE /DELAYLOAD:mfplat.dll /DELAYLOAD:mfreadwrite.dll)
 target_link_libraries(MegaGlass.Native PRIVATE
     MEGA::SDKlib
-    windowscodecs mfplat mfreadwrite mfuuid propsys shlwapi shcore ole32 windowsapp)
+    windowscodecs mfplat mfreadwrite mfuuid propsys shlwapi shcore ole32 windowsapp delayimp)
 set_target_properties(MegaGlass.Native PROPERTIES OUTPUT_NAME "MegaGlass.Native")

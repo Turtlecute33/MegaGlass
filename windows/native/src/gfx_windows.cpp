@@ -344,17 +344,28 @@ bool encode(IWICImagingFactory* wic, IWICBitmapSource* source, bool png, std::ve
     return !output.empty();
 }
 
+/// Media Foundation is on this PC (not on a Windows N edition without the Media Feature Pack).
+/// Its DLLs are delay-loaded (CMakeLists.txt): a call with a missing DLL would end the app. The
+/// DLLs stay loaded, from the system folder, for the calls that follow.
+bool hasMediaFoundation()
+{
+    for (const wchar_t* name : { L"mfplat.dll", L"mfreadwrite.dll" }) {
+        if (!LoadLibraryExW(name, nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32)) return false;
+    }
+    return true;
+}
+
 } // namespace
 
 GfxProcessor::GfxProcessor()
 {
-    MFStartup(MF_VERSION, MFSTARTUP_LITE);
+    mMedia = hasMediaFoundation() && SUCCEEDED(MFStartup(MF_VERSION, MFSTARTUP_LITE));
 }
 
 GfxProcessor::~GfxProcessor()
 {
     freeBitmap();
-    MFShutdown();
+    if (mMedia) MFShutdown();
 }
 
 const char* GfxProcessor::imageFormats()
@@ -387,7 +398,7 @@ bool GfxProcessor::readBitmap(const char* name, const char* path)
     std::string ext = extensionOf(name ? name : path);
     ComPtr<IWICBitmapSource> image;
     if (ext == "pdf") image = decodePdf(wic.Get(), file);
-    else if (listed(videoFormats(), ext)) image = decodeVideo(wic.Get(), file);
+    else if (listed(videoFormats(), ext)) image = mMedia ? decodeVideo(wic.Get(), file) : nullptr;
     else image = decodeImage(wic.Get(), file);
     mImage = image.Detach();
     return mImage != nullptr;
