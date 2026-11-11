@@ -111,6 +111,27 @@ public class ThumbnailTests
         foreach (var staging in writer.Paths) Assert.False(File.Exists(staging));
     }
 
+    /// A cell that is shown again at once (a list reload, a new icon size) cancels its request
+    /// and asks again: the new request gets the image, not the end of the cancelled download.
+    [Fact]
+    public async Task RequestAfterCancelledRequestStartsNewDownload()
+    {
+        using var root = new TempFolder();
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var writer = new AttributeWriter(await Images.Png(), gate);
+        var store = new ThumbnailStore(null, root.File("isolated-cache"), (_, _, path, cancel) => writer.Write(path, cancel));
+        using var cancel = new CancellationTokenSource();
+        var first = store.Thumbnail(42, cancellation: cancel.Token);
+        Assert.True(await Eventually.True(() => writer.Count == 1));
+        cancel.Cancel();
+        var second = store.Thumbnail(42);
+        Assert.Null(await first);
+        Assert.True(await Eventually.True(() => writer.Count == 2));
+        gate.SetResult();
+        Assert.NotNull(await second);
+        Assert.NotNull(store.CachedThumbnail(42));
+    }
+
     [Fact]
     public async Task CommittedDiskCacheSurvivesStoreRecreation()
     {

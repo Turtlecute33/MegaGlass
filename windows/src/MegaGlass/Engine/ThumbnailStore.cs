@@ -114,10 +114,11 @@ public sealed class ThumbnailStore
         string key = (preview ? "p" : "t") + handle.ToString("x");
         Entry entry;
         Generation current;
+        string cacheKey;
         lock (gate)
         {
             current = generation;
-            string cacheKey = current.Id + key;
+            cacheKey = current.Id + key;
             if (inflight.TryGetValue(cacheKey, out var running))
             {
                 running.Waiters++;
@@ -146,30 +147,40 @@ public sealed class ThumbnailStore
         }
         // A cell that scrolls away, or an inspector that changes item, stops waiting. When nobody
         // waits, the download stops too, and visible images do not queue behind it.
-        using var registration = cancellation.Register(() =>
+        int left = 0;
+        void Leave(bool cancelled)
         {
+            if (Interlocked.Exchange(ref left, 1) != 0) return;
             bool stop;
             lock (gate)
             {
                 entry.Waiters--;
-                stop = entry.Waiters == 0;
+                stop = cancelled && entry.Waiters == 0;
+                // The download leaves the table with its last waiter: a cell that shows the same
+                // image again at once (a list reload, a new icon size) starts a new download.
+                // It would join this one, get nothing, and stay without its thumbnail.
+                if (stop && inflight.TryGetValue(cacheKey, out var listed) && listed == entry) inflight.Remove(cacheKey);
             }
             if (stop) entry.Cancel.Cancel();
-        });
+        }
+        // The wait first, then the registration: a token calls its newest registration first, so
+        // the waiter leaves inside Cancel(), before the wait ends. In the other order the wait
+        // ended first, its `using` removed the registration before it ran, and the download
+        // was neither stopped nor taken from the table.
+        var waiting = entry.Task.WaitAsync(cancellation);
+        using var registration = cancellation.Register(() => Leave(cancelled: true));
         string? path;
         try
         {
-            path = await entry.Task.WaitAsync(cancellation).ConfigureAwait(false);
+            path = await waiting.ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
+            Leave(cancelled: true);
             return null;
         }
-        lock (gate)
-        {
-            if (!cancellation.IsCancellationRequested) entry.Waiters--;
-            return current == generation ? path : null;
-        }
+        Leave(cancelled: false);
+        lock (gate) return current == generation ? path : null;
     }
 
     private async Task<string?> Fetch(ulong handle, string key, NodeRef? node, bool preview, Generation current, CancellationToken cancellation)
@@ -195,16 +206,23 @@ public sealed class ThumbnailStore
                 if (target is null) return null;
                 try
                 {
-                    // The engine cancel stops every fetch of the image: only for this one.
+                    // Cancelled while the node was read: no request started, so there is nothing
+                    // to stop in the engine. Its cancel stops every fetch of the image, also the
+                    // one of a newer download.
+                    cancellation.ThrowIfCancellationRequested();
+                    // The request first, then the registration (a token calls its newest
+                    // registration first): the engine cancel goes out inside Cancel(), before a
+                    // newer download of the same image can start, and before the end of the
+                    // request can remove the registration.
+                    var request = engine.GetAttribute(target, preview, staging, cancellation);
                     using var stop = cancellation.Register(() => engine.CancelAttribute(target, preview));
-                    await engine.GetAttribute(target, preview, staging, cancellation).ConfigureAwait(false);
+                    await request.ConfigureAwait(false);
                 }
                 finally
                 {
                     owned?.Dispose();
                 }
             }
-            cancellation.ThrowIfCancellationRequested();
             // Publish a disk-cache entry only after SDK success. A crash or a failed attribute
             // download leaves a staging file that is never used as a cache hit.
             File.Move(staging, file, overwrite: true);

@@ -242,7 +242,7 @@ public sealed partial class Session : ObservableObject
             authenticating = false;
         }
         // Only a login that loaded the account is remembered for the next launch.
-        if (authentication.DumpSession() is { } token)
+        if (await EngineQueue.Run(authentication.DumpSession) is { } token)
         {
             // Failure to remember a session must be visible, but need not lose a login.
             try { credentials.Save(token); } catch (Exception error) { OnError?.Invoke(error); }

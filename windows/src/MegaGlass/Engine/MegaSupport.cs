@@ -196,6 +196,8 @@ internal sealed unsafe class RequestAwaiter
 public static class EngineQueue
 {
     private static readonly BlockingCollection<Action> work = new();
+    /// Each call holds it shared while it runs; WaitForRunning takes it alone.
+    private static readonly ReaderWriterLockSlim running = new();
 
     static EngineQueue()
     {
@@ -204,7 +206,12 @@ public static class EngineQueue
         {
             var thread = new Thread(() =>
             {
-                foreach (var item in work.GetConsumingEnumerable()) item();
+                foreach (var item in work.GetConsumingEnumerable())
+                {
+                    running.EnterReadLock();
+                    try { item(); }
+                    finally { running.ExitReadLock(); }
+                }
             })
             { IsBackground = true, Name = "megaglass.engine-reads", Priority = ThreadPriority.AboveNormal };
             thread.Start();
@@ -223,6 +230,16 @@ public static class EngineQueue
     }
 
     public static Task Run(Action action) => Run(() => { action(); return true; });
+
+    /// Returns when the calls that run now have returned. Not for a call of this queue.
+    /// An engine waits here before it deletes its native engine: a read that started with the
+    /// engine (it can wait for the engine lock) must not go on in freed memory. Calls that start
+    /// later see that the engine has closed.
+    public static void WaitForRunning()
+    {
+        running.EnterWriteLock();
+        running.ExitWriteLock();
+    }
 }
 
 /// The UI thread of the app.
@@ -249,7 +266,9 @@ internal static class TaskExtensions
     /// Observes a task that nobody awaits, so its exception is not lost as unobserved.
     public static void Forget(this Task task, [CallerMemberName] string caller = "")
     {
-        task.ContinueWith(t => System.Diagnostics.Debug.WriteLine($"{caller}: {t.Exception}"),
+        // In the crash log (on this PC): a release build has no debug output, and the failure of
+        // a task that nobody awaits would leave no trace for a bug report.
+        task.ContinueWith(t => CrashLog.Write("Task", caller, t.Exception?.GetBaseException()),
                           TaskContinuationOptions.OnlyOnFaulted);
     }
 }

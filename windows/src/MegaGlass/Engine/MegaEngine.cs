@@ -229,7 +229,9 @@ public sealed unsafe partial class MegaEngine : ObservableObject
         if (native == 0) return Task.CompletedTask;
         return Task.Run(() =>
         {
-            // Calls that started just before this have time to return.
+            // The reads that use the engine now return first; later ones see that it has closed.
+            EngineQueue.WaitForRunning();
+            // Calls on other threads that started just before this have time to return.
             Thread.Sleep(250);
             Native.mg_engine_destroy(native);
             MainThread.Post(() => { if (self.IsAllocated) self.Free(); });
@@ -245,7 +247,7 @@ public sealed unsafe partial class MegaEngine : ObservableObject
         }
         catch (Exception error)
         {
-            System.Diagnostics.Debug.WriteLine($"Engine event: {error}");
+            CrashLog.Write("Engine event", null, error);
         }
     }
 
@@ -685,7 +687,7 @@ public sealed unsafe partial class MegaEngine : ObservableObject
         }
         catch (Exception error)
         {
-            System.Diagnostics.Debug.WriteLine($"Transfer listener: {error}");
+            CrashLog.Write("Transfer listener", null, error);
         }
         finally
         {
@@ -719,7 +721,15 @@ public sealed unsafe partial class MegaEngine : ObservableObject
     [UnmanagedCallersOnly]
     private static void OnListedTransfer(nint context, MgTransferInfo* info, int finished)
     {
-        if (GCHandle.FromIntPtr(context).Target is List<TransferSnapshot> list) list.Add(TransferSnapshot.From(*info));
+        // An exception must not go back into native code: it would end the app.
+        try
+        {
+            if (GCHandle.FromIntPtr(context).Target is List<TransferSnapshot> list) list.Add(TransferSnapshot.From(*info));
+        }
+        catch (Exception error)
+        {
+            CrashLog.Write("Transfer list", null, error);
+        }
     }
 
     public void CancelTransfer(int tag) { if (engine != 0) Native.mg_cancel_transfer(engine, tag); }
