@@ -2,8 +2,8 @@
 #include <winresrc.h>
 
 VS_VERSION_INFO VERSIONINFO
- FILEVERSION 0,1,0,0
- PRODUCTVERSION 0,1,0,0
+ FILEVERSION 0,1,4,0
+ PRODUCTVERSION 0,1,4,0
  FILEFLAGSMASK 0x3fL
  FILEFLAGS 0x0L
  FILEOS VOS_NT_WINDOWS32
@@ -16,12 +16,12 @@ BEGIN
         BEGIN
             VALUE "CompanyName", "MegaGlass"
             VALUE "FileDescription", "MegaGlass engine (MEGA SDK 10.21.0)"
-            VALUE "FileVersion", "0.1.0"
+            VALUE "FileVersion", "0.1.4"
             VALUE "InternalName", "MegaGlass.Native"
             VALUE "LegalCopyright", "GPL-3.0-only. Includes the MEGA SDK (BSD 2-Clause)."
             VALUE "OriginalFilename", "MegaGlass.Native.dll"
             VALUE "ProductName", "MegaGlass for Windows"
-            VALUE "ProductVersion", "0.1.0"
+            VALUE "ProductVersion", "0.1.4"
         END
     END
     BLOCK "VarFileInfo"
