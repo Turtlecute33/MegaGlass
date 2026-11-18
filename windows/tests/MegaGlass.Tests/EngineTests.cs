@@ -225,6 +225,36 @@ public class EngineBoundaryTests
     }
 
     [Fact]
+    public async Task DestroyWaitsForCallsOnOtherThreads()
+    {
+        using var root = new TempFolder();
+        var engine = MakeEngine(root);
+        using var stop = new CancellationTokenSource();
+        // Calls on plain threads, as the UI thread makes them: none may use the deleted engine.
+        var callers = Enumerable.Range(0, 4).Select(i => Task.Factory.StartNew(() =>
+        {
+            int calls = 0;
+            while (!stop.IsCancellationRequested)
+            {
+                _ = engine.RootHandleNow;
+                _ = engine.IsLoggedInNow;
+                _ = engine.TransfersNow();
+                engine.CancelTransfer(1);
+                calls++;
+            }
+            return calls;
+        }, TaskCreationOptions.LongRunning)).ToArray();
+        await Task.Delay(100);
+        await engine.Destroy();
+        await Task.Delay(100);
+        stop.Cancel();
+        int[] counts = await Task.WhenAll(callers);
+        Assert.All(counts, count => Assert.True(count > 0));
+        Assert.Equal(0, engine.Handle);
+        Assert.False(engine.IsLoggedInNow);
+    }
+
+    [Fact]
     public async Task FailedRequestPropagatesSdkError()
     {
         using var root = new TempFolder();

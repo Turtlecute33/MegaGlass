@@ -189,7 +189,42 @@ public sealed unsafe partial class MegaEngine : ObservableObject
     /// The native engine; 0 after Destroy.
     internal nint Handle => engine;
 
-    internal nint RequireHandle() => engine != 0 ? engine : throw new MegaFailure(MegaError.Internal, "This session has closed.");
+    private static MegaFailure Closed() => new(MegaError.Internal, "This session has closed.");
+
+    /// The calls that use the native engine now, on any thread. Destroy waits until it is 0.
+    private int holds;
+
+    /// Holds the native engine for one call: Destroy does not delete it until the call releases it.
+    /// Engine is 0 after Destroy started.
+    private EngineHold Hold() => new(this);
+
+    private ref struct EngineHold
+    {
+        private readonly MegaEngine owner;
+        public readonly nint Engine;
+
+        public EngineHold(MegaEngine owner)
+        {
+            this.owner = owner;
+            // The count goes up before the read: Destroy sees the call or the call sees 0.
+            Interlocked.Increment(ref owner.holds);
+            Engine = Volatile.Read(ref owner.engine);
+        }
+
+        public readonly void Dispose() => Interlocked.Decrement(ref owner.holds);
+    }
+
+    private T Use<T>(Func<nint, T> call, T closed)
+    {
+        using var hold = Hold();
+        return hold.Engine == 0 ? closed : call(hold.Engine);
+    }
+
+    private void Use(Action<nint> call)
+    {
+        using var hold = Hold();
+        if (hold.Engine != 0) call(hold.Engine);
+    }
 
     public bool IsStopped => stopped;
 
@@ -212,7 +247,7 @@ public sealed unsafe partial class MegaEngine : ObservableObject
         if (stopped) return;
         stopped = true;
         Interlocked.Increment(ref eventGeneration);
-        if (engine != 0) Native.mg_engine_detach(engine);
+        Use(e => Native.mg_engine_detach(e));
         OnSessionExpired = null;
         OnAccountNotice = null;
         OnFatalError = null;
@@ -231,8 +266,8 @@ public sealed unsafe partial class MegaEngine : ObservableObject
         {
             // The reads that use the engine now return first; later ones see that it has closed.
             EngineQueue.WaitForRunning();
-            // Calls on other threads that started just before this have time to return.
-            Thread.Sleep(250);
+            // Also the calls on other threads (the UI thread, requests, transfers).
+            SpinWait.SpinUntil(() => Volatile.Read(ref holds) == 0);
             Native.mg_engine_destroy(native);
             MainThread.Post(() => { if (self.IsAllocated) self.Free(); });
         });
@@ -376,8 +411,9 @@ public sealed unsafe partial class MegaEngine : ObservableObject
                                        CancellationToken cancellation = default, bool preferEngineText = false)
     {
         if (cancellation.IsCancellationRequested) return Task.FromCanceled<RequestResult>(cancellation);
-        nint native = engine;
-        if (native == 0) return Task.FromException<RequestResult>(new MegaFailure(MegaError.Internal, "This session has closed."));
+        using var hold = Hold();
+        nint native = hold.Engine;
+        if (native == 0) return Task.FromException<RequestResult>(Closed());
         var awaiter = new RequestAwaiter(accepting ?? [], progress, extract, preferEngineText);
         var handle = GCHandle.Alloc(awaiter);
         int code;
@@ -407,20 +443,20 @@ public sealed unsafe partial class MegaEngine : ObservableObject
 
     public Task<NodeItem?> Item(ulong handle) => EngineQueue.Run(() =>
     {
-        using var node = NodeRef.Wrap(Native.mg_node_get(engine, handle));
+        using var node = NodeNow(handle);
         return node?.Snapshot();
     });
 
     /// An owned node, for downloads, imports and attributes. Blocking: call on an engine thread.
-    public NodeRef? NodeNow(ulong handle) => engine == 0 ? null : NodeRef.Wrap(Native.mg_node_get(engine, handle));
+    public NodeRef? NodeNow(ulong handle) => Use(e => NodeRef.Wrap(Native.mg_node_get(e, handle)), null);
     public Task<NodeRef?> Node(ulong handle) => EngineQueue.Run(() => NodeNow(handle));
 
     /// A node of this folder link that the account engine can download or import.
     public Task<NodeRef?> AuthorizedNode(ulong handle) => EngineQueue.Run(() => AuthorizedNodeNow(handle));
-    public NodeRef? AuthorizedNodeNow(ulong handle) => engine == 0 ? null : NodeRef.Wrap(Native.mg_node_authorize(engine, handle));
+    public NodeRef? AuthorizedNodeNow(ulong handle) => Use(e => NodeRef.Wrap(Native.mg_node_authorize(e, handle)), null);
 
-    public ulong RootHandleNow => engine == 0 ? Native.InvalidHandle : Native.mg_root_handle(engine, Native.TypeRoot);
-    public ulong VaultHandleNow => engine == 0 ? Native.InvalidHandle : Native.mg_root_handle(engine, Native.TypeVault);
+    public ulong RootHandleNow => Use(e => Native.mg_root_handle(e, Native.TypeRoot), Native.InvalidHandle);
+    public ulong VaultHandleNow => Use(e => Native.mg_root_handle(e, Native.TypeVault), Native.InvalidHandle);
 
     public Task<ulong?> RootHandle() => SpecialHandle(Native.TypeRoot);
     public Task<ulong?> VaultHandle() => SpecialHandle(Native.TypeVault);
@@ -428,59 +464,62 @@ public sealed unsafe partial class MegaEngine : ObservableObject
 
     private Task<ulong?> SpecialHandle(int type) => EngineQueue.Run<ulong?>(() =>
     {
-        ulong handle = engine == 0 ? Native.InvalidHandle : Native.mg_root_handle(engine, type);
+        ulong handle = Use(e => Native.mg_root_handle(e, type), Native.InvalidHandle);
         return handle == Native.InvalidHandle ? null : handle;
     });
 
-    public bool IsInRubbishNow(ulong handle) => engine != 0 && Native.mg_is_in_rubbish(engine, handle) != 0;
+    public bool IsInRubbishNow(ulong handle) => Use(e => Native.mg_is_in_rubbish(e, handle) != 0, false);
     /// Unix time; 0 for a link with no expiry, -1 for no link.
-    public long LinkExpiryNow(ulong handle) => engine == 0 ? -1 : Native.mg_link_expiry(engine, handle);
+    public long LinkExpiryNow(ulong handle) => Use(e => Native.mg_link_expiry(e, handle), -1L);
     /// MegaShare access: -1 unknown, 0 read, 1 read and write, 2 full, 3 owner.
-    public int AccessLevelNow(ulong handle) => engine == 0 ? -1 : Native.mg_access_level(engine, handle);
-    public long TreeSizeNow(ulong handle) => engine == 0 ? 0 : Native.mg_tree_size(engine, handle);
-    public int VersionCountNow(ulong handle) => engine == 0 ? 0 : Native.mg_version_count(engine, handle);
-    public string? NodePathNow(ulong handle) => engine == 0 ? null : Native.Owned(Native.mg_node_path(engine, handle));
+    public int AccessLevelNow(ulong handle) => Use(e => Native.mg_access_level(e, handle), -1);
+    public long TreeSizeNow(ulong handle) => Use(e => Native.mg_tree_size(e, handle), 0L);
+    public int VersionCountNow(ulong handle) => Use(e => Native.mg_version_count(e, handle), 0);
+    public string? NodePathNow(ulong handle) => Use(e => Native.Owned(Native.mg_node_path(e, handle)), null);
 
     /// The children of a folder, in an SDK order (MegaApi::ORDER_*). Blocking.
     public List<NodeItem>? ChildrenNow(ulong parent, int order, bool folderSizes = true)
     {
-        if (engine == 0) return null;
-        nint list = Native.mg_children(engine, parent, order, folderSizes ? 1 : 0);
+        using var hold = Hold();
+        if (hold.Engine == 0) return null;
+        nint list = Native.mg_children(hold.Engine, parent, order, folderSizes ? 1 : 0);
         return list == 0 ? null : NodeItem.ReadList(list);
     }
 
     /// Search by name; `parent` null: the Cloud Drive, Backups, Rubbish Bin and incoming shares. Blocking.
     public List<NodeItem> SearchNow(string term, ulong? parent, int order, CancelToken? token, bool folderSizes = true)
-        => engine == 0 ? [] : NodeItem.ReadList(Native.mg_search(engine, term, parent ?? Native.InvalidHandle, order,
-                                                                 token?.Handle ?? 0, folderSizes ? 1 : 0));
+        => Use(e => NodeItem.ReadList(Native.mg_search(e, term, parent ?? Native.InvalidHandle, order,
+                                                       token?.Handle ?? 0, folderSizes ? 1 : 0)), []);
 
     public List<NodeItem> InSharesNow(bool folderSizes = true)
-        => engine == 0 ? [] : NodeItem.ReadList(Native.mg_in_shares(engine, folderSizes ? 1 : 0));
+        => Use(e => NodeItem.ReadList(Native.mg_in_shares(e, folderSizes ? 1 : 0)), []);
 
     public List<NodeItem> OutSharesNow(int order, bool folderSizes = true)
-        => engine == 0 ? [] : NodeItem.ReadList(Native.mg_out_shares(engine, order, folderSizes ? 1 : 0));
+        => Use(e => NodeItem.ReadList(Native.mg_out_shares(e, order, folderSizes ? 1 : 0)), []);
 
     public List<NodeItem> PublicLinksNow(int order, bool folderSizes = true)
-        => engine == 0 ? [] : NodeItem.ReadList(Native.mg_public_links(engine, order, folderSizes ? 1 : 0));
+        => Use(e => NodeItem.ReadList(Native.mg_public_links(e, order, folderSizes ? 1 : 0)), []);
 
-    public List<NodeItem> VersionsNow(ulong handle) => engine == 0 ? [] : NodeItem.ReadList(Native.mg_versions(engine, handle));
+    public List<NodeItem> VersionsNow(ulong handle) => Use(e => NodeItem.ReadList(Native.mg_versions(e, handle)), []);
 
     public List<NodeItem> NodesNow(IReadOnlyList<ulong> handles, bool folderSizes = true)
     {
-        if (engine == 0 || handles.Count == 0) return [];
+        using var hold = Hold();
+        if (hold.Engine == 0 || handles.Count == 0) return [];
         var array = handles.ToArray();
-        fixed (ulong* data = array) return NodeItem.ReadList(Native.mg_nodes_for_handles(engine, data, array.Length, folderSizes ? 1 : 0));
+        fixed (ulong* data = array) return NodeItem.ReadList(Native.mg_nodes_for_handles(hold.Engine, data, array.Length, folderSizes ? 1 : 0));
     }
 
     /// The node and its parents up to its root (or an incoming share root), the node first. Blocking.
-    public List<NodeItem> AncestorsNow(ulong handle) => engine == 0 ? [] : NodeItem.ReadList(Native.mg_ancestors(engine, handle));
+    public List<NodeItem> AncestorsNow(ulong handle) => Use(e => NodeItem.ReadList(Native.mg_ancestors(e, handle)), []);
 
     /// The users of a folder share. Blocking.
     public List<(string Email, int Access, bool Pending)> SharesNow(ulong handle)
     {
         var result = new List<(string, int, bool)>();
-        if (engine == 0) return result;
-        nint shares = Native.mg_node_shares(engine, handle);
+        using var hold = Hold();
+        if (hold.Engine == 0) return result;
+        nint shares = Native.mg_node_shares(hold.Engine, handle);
         try
         {
             int count = Native.mg_shares_count(shares);
@@ -495,9 +534,9 @@ public sealed unsafe partial class MegaEngine : ObservableObject
         return result;
     }
 
-    public string? MyEmailNow => engine == 0 ? null : Native.Owned(Native.mg_my_email(engine));
-    public string? DumpSessionNow() => engine == 0 ? null : Native.Owned(Native.mg_dump_session(engine));
-    public bool IsLoggedInNow => engine != 0 && Native.mg_is_logged_in(engine) != 0;
+    public string? MyEmailNow => Use(e => Native.Owned(Native.mg_my_email(e)), null);
+    public string? DumpSessionNow() => Use(e => Native.Owned(Native.mg_dump_session(e)), null);
+    public bool IsLoggedInNow => Use(e => Native.mg_is_logged_in(e) != 0, false);
 
     // MARK: Session
 
@@ -513,7 +552,8 @@ public sealed unsafe partial class MegaEngine : ObservableObject
     public Task<RequestResult> AccountDetails() => Request(Native.mg_get_account_details, extract: request =>
     {
         MgAccountDetails details;
-        return Native.mg_request_account_details(request, engine, &details) != 0 ? details : null;
+        using var hold = Hold();
+        return hold.Engine != 0 && Native.mg_request_account_details(request, hold.Engine, &details) != 0 ? details : null;
     });
 
     /// MegaApi::USER_ATTR_FIRSTNAME (1) or USER_ATTR_LASTNAME (2); the value is in Text.
@@ -599,7 +639,8 @@ public sealed unsafe partial class MegaEngine : ObservableObject
 
     public void CancelAttribute(NodeRef node, bool preview)
     {
-        if (engine != 0 && !node.IsClosed) Native.mg_cancel_attribute(engine, node.DangerousGetHandle(), preview ? 1 : 0);
+        using var hold = Hold();
+        if (hold.Engine != 0 && !node.IsClosed) Native.mg_cancel_attribute(hold.Engine, node.DangerousGetHandle(), preview ? 1 : 0);
     }
 
     private static object? ReadFolderInfo(nint request)
@@ -617,8 +658,9 @@ public sealed unsafe partial class MegaEngine : ObservableObject
     {
         var contacts = new List<ContactInfo>();
         var requests = new List<ContactRequestInfo>();
-        if (engine == 0) return (contacts, requests);
-        nint list = Native.mg_contacts_read(engine);
+        using var hold = Hold();
+        if (hold.Engine == 0) return (contacts, requests);
+        nint list = Native.mg_contacts_read(hold.Engine);
         try
         {
             int count = Native.mg_contacts_count(list);
@@ -661,7 +703,8 @@ public sealed unsafe partial class MegaEngine : ObservableObject
                               CancelToken? token = null, int collisionCheck = CollisionCheckFingerprint,
                               int collisionResolution = CollisionResolutionNewWithN, ITransferListener? listener = null)
     {
-        nint native = RequireHandle();
+        using var hold = Hold();
+        nint native = hold.Engine != 0 ? hold.Engine : throw Closed();
         string target = folder.EndsWith('\\') ? folder : folder + "\\";
         nint callback = 0, context = 0;
         GCHandle handle = default;
@@ -704,7 +747,8 @@ public sealed unsafe partial class MegaEngine : ObservableObject
     /// Starts an upload. The engine reads the file (its fingerprint) first: call on an engine thread.
     public void StartUploadNow(string localPath, ulong parent)
     {
-        int code = Native.mg_start_upload(RequireHandle(), localPath, parent);
+        using var hold = Hold();
+        int code = Native.mg_start_upload(hold.Engine != 0 ? hold.Engine : throw Closed(), localPath, parent);
         if (code != MegaError.Ok) throw code == MegaError.NoEnt ? MegaFailure.Missing("The folder is no longer available. Refresh and try again.")
                                                               : MegaFailure.FromSdk(code, null);
     }
@@ -713,11 +757,12 @@ public sealed unsafe partial class MegaEngine : ObservableObject
     public List<TransferSnapshot> TransfersNow()
     {
         var list = new List<TransferSnapshot>();
-        if (engine == 0) return list;
+        using var hold = Hold();
+        if (hold.Engine == 0) return list;
         var handle = GCHandle.Alloc(list);
         try
         {
-            Native.mg_list_transfers(engine, (nint)(delegate* unmanaged<nint, MgTransferInfo*, int, void>)&OnListedTransfer,
+            Native.mg_list_transfers(hold.Engine,(nint)(delegate* unmanaged<nint, MgTransferInfo*, int, void>)&OnListedTransfer,
                                      GCHandle.ToIntPtr(handle));
         }
         finally { handle.Free(); }
@@ -738,30 +783,30 @@ public sealed unsafe partial class MegaEngine : ObservableObject
         }
     }
 
-    public void CancelTransfer(int tag) { if (engine != 0) Native.mg_cancel_transfer(engine, tag); }
-    public void PauseTransfer(int tag, bool pause) { if (engine != 0) Native.mg_pause_transfer(engine, tag, pause ? 1 : 0); }
+    public void CancelTransfer(int tag) => Use(e => Native.mg_cancel_transfer(e, tag));
+    public void PauseTransfer(int tag, bool pause) => Use(e => Native.mg_pause_transfer(e, tag, pause ? 1 : 0));
     /// Takes the engine lock: call on an engine thread.
-    public void MoveTransferToFirstNow(int tag) { if (engine != 0) Native.mg_move_transfer_to_first(engine, tag); }
+    public void MoveTransferToFirstNow(int tag) => Use(e => Native.mg_move_transfer_to_first(e, tag));
     /// Starts a failed transfer again; its new transfer arrives with a new tag. Blocking.
-    public bool RetryTransferNow(int tag) => engine != 0 && Native.mg_retry_transfer(engine, tag) == MegaError.Ok;
-    public void ForgetFailedTransfer(int tag) { if (engine != 0) Native.mg_forget_failed_transfer(engine, tag); }
+    public bool RetryTransferNow(int tag) => Use(e => Native.mg_retry_transfer(e, tag) == MegaError.Ok, false);
+    public void ForgetFailedTransfer(int tag) => Use(e => Native.mg_forget_failed_transfer(e, tag));
     public Task<RequestResult> PauseAll(bool pause) => Request((e, cb, ctx) => Native.mg_pause_all(e, pause ? 1 : 0, cb, ctx));
     /// Takes the engine lock: call on an engine thread.
     public void SetLimitsNow(int downloads, int uploads, long downloadBytesPerSecond, long uploadBytesPerSecond)
     {
-        if (engine != 0) Native.mg_set_limits(engine, downloads, uploads, downloadBytesPerSecond, uploadBytesPerSecond);
+        Use(e => Native.mg_set_limits(e, downloads, uploads, downloadBytesPerSecond, uploadBytesPerSecond));
     }
-    public long CurrentSpeedNow(bool upload) => engine == 0 ? 0 : Native.mg_current_speed(engine, upload ? 1 : 0);
+    public long CurrentSpeedNow(bool upload) => Use(e => Native.mg_current_speed(e, upload ? 1 : 0), 0L);
     /// Seconds until the transfer quota allows downloads again; 0 when it is not used up.
-    public long BandwidthOverquotaDelayNow => engine == 0 ? 0 : Native.mg_bandwidth_overquota_delay(engine);
+    public long BandwidthOverquotaDelayNow => Use(e => Native.mg_bandwidth_overquota_delay(e), 0L);
 
     // MARK: Streaming (blocking; the app runs these in order off the UI thread)
 
-    public bool HttpServerStartNow() => engine != 0 && Native.mg_http_server_start(engine) != 0;
-    public void HttpServerStopNow() { if (engine != 0) Native.mg_http_server_stop(engine); }
-    public bool HttpServerRunningNow => engine != 0 && Native.mg_http_server_running(engine) != 0;
+    public bool HttpServerStartNow() => Use(e => Native.mg_http_server_start(e) != 0, false);
+    public void HttpServerStopNow() => Use(e => Native.mg_http_server_stop(e));
+    public bool HttpServerRunningNow => Use(e => Native.mg_http_server_running(e) != 0, false);
     public string? HttpServerLinkNow(NodeRef node)
-        => engine == 0 ? null : Native.Owned(Native.mg_http_server_link(engine, node.DangerousGetHandle()));
+        => Use(e => Native.Owned(Native.mg_http_server_link(e, node.DangerousGetHandle())), null);
 
     // MARK: Sync and backup
 
@@ -772,8 +817,9 @@ public sealed unsafe partial class MegaEngine : ObservableObject
     public List<SyncInfo> SyncsNow()
     {
         var result = new List<SyncInfo>();
-        if (engine == 0) return result;
-        nint syncs = Native.mg_syncs_read(engine);
+        using var hold = Hold();
+        if (hold.Engine == 0) return result;
+        nint syncs = Native.mg_syncs_read(hold.Engine);
         try
         {
             int count = Native.mg_syncs_count(syncs);
@@ -792,10 +838,10 @@ public sealed unsafe partial class MegaEngine : ObservableObject
 
     /// Makes the thumbnail (or preview) of a local file as an upload would (account engines). Blocking.
     public bool CreateThumbnailNow(string imagePath, string destination, bool preview)
-        => engine != 0 && Native.mg_create_thumbnail(engine, imagePath, destination, preview ? 1 : 0) != 0;
+        => Use(e => Native.mg_create_thumbnail(e, imagePath, destination, preview ? 1 : 0) != 0, false);
 
-    public bool IsSyncingNow => engine != 0 && Native.mg_is_syncing(engine) != 0;
-    public bool IsSyncStalledNow => engine != 0 && Native.mg_is_sync_stalled(engine) != 0;
+    public bool IsSyncingNow => Use(e => Native.mg_is_syncing(e) != 0, false);
+    public bool IsSyncStalledNow => Use(e => Native.mg_is_sync_stalled(e) != 0, false);
 
     /// For a backup, the SDK makes the remote folder in Backups/<device name>; `remote` is ignored.
     public Task<RequestResult> AddSync(int type, string localPath, string? name, ulong remote)
@@ -804,12 +850,13 @@ public sealed unsafe partial class MegaEngine : ObservableObject
         => Request((e, cb, ctx) => Native.mg_remove_sync(e, backupId, cb, ctx), preferEngineText: true);
     public Task<RequestResult> SetSyncRunning(ulong backupId, bool running)
         => Request((e, cb, ctx) => Native.mg_set_sync_running(e, backupId, running ? 1 : 0, cb, ctx), preferEngineText: true);
-    public void RescanSync(ulong backupId) { if (engine != 0) Native.mg_rescan_sync(engine, backupId); }
+    public void RescanSync(ulong backupId) => Use(e => Native.mg_rescan_sync(e, backupId));
 
     public Task<List<SyncStall>> FetchStalls()
     {
         var source = new TaskCompletionSource<List<SyncStall>>(TaskCreationOptions.RunContinuationsAsynchronously);
-        nint native = engine;
+        using var hold = Hold();
+        nint native = hold.Engine;
         if (native == 0) { source.SetResult([]); return source.Task; }
         var handle = GCHandle.Alloc(source);
         int code = Native.mg_fetch_stalls(native, (nint)(delegate* unmanaged<nint, nint, void>)&OnStalls, GCHandle.ToIntPtr(handle));
