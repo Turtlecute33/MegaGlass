@@ -29,6 +29,10 @@ public class BypassPlatformTests
     [InlineData("http://[fe80::1]/")]
     [InlineData("http://[fd00::1]/")]
     [InlineData("http://[::ffff:192.168.1.1]/")]
+    [InlineData("http://[fec0::1]/")]
+    [InlineData("http://[64:ff9b::c0a8:101]/")]
+    [InlineData("http://[::7f00:1]/")]
+    [InlineData("http://[2002:c0a8:101::1]/")]
     [InlineData("http://[fe80::1%25en0]/")]
     [InlineData("http://[::1%25lo0]/")]
     [InlineData("http://printer.local/")]
@@ -47,6 +51,7 @@ public class BypassPlatformTests
     [InlineData("https://linkvertise.com/123/abc")]
     [InlineData("http://8.8.8.8/")]
     [InlineData("https://[2606:4700::1111]/")]
+    [InlineData("https://[2002:808:808::1]/")]
     public void BypassOpensPublicAddresses(string address)
     {
         Assert.True(Uri.TryCreate(address, UriKind.Absolute, out var url));

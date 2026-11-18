@@ -88,11 +88,24 @@ public static class PublicAddress
         {
             return IsPublicV4((uint)(bytes[12] << 24 | bytes[13] << 16 | bytes[14] << 8 | bytes[15]));
         }
+        // Other forms that carry an IPv4 address: NAT64 (64:ff9b::/96), IPv4-compatible (::/96)
+        // and 6to4 (2002::/16). The IPv4 rule decides for them.
+        bool nat64 = bytes[0] == 0 && bytes[1] == 0x64 && bytes[2] == 0xff && bytes[3] == 0x9b
+                     && bytes.AsSpan(4, 8).IndexOfAnyExcept((byte)0) < 0;
+        if (nat64 || bytes.AsSpan(0, 12).IndexOfAnyExcept((byte)0) < 0)
+        {
+            return IsPublicV4((uint)(bytes[12] << 24 | bytes[13] << 16 | bytes[14] << 8 | bytes[15]));
+        }
+        if (bytes[0] == 0x20 && bytes[1] == 0x02)
+        {
+            return IsPublicV4((uint)(bytes[2] << 24 | bytes[3] << 16 | bytes[4] << 8 | bytes[5]));
+        }
         bool unspecifiedOrLoopback = bytes.AsSpan(0, 15).IndexOfAnyExcept((byte)0) < 0 && bytes[15] <= 1;
         bool uniqueLocal = (bytes[0] & 0xfe) == 0xfc;
         bool linkLocal = bytes[0] == 0xfe && (bytes[1] & 0xc0) == 0x80;
+        bool siteLocal = bytes[0] == 0xfe && (bytes[1] & 0xc0) == 0xc0;
         bool multicast = bytes[0] == 0xff;
-        return !(unspecifiedOrLoopback || uniqueLocal || linkLocal || multicast);
+        return !(unspecifiedOrLoopback || uniqueLocal || linkLocal || siteLocal || multicast);
     }
 
     /// An IPv4 address in the forms of inet_aton: a, a.b, a.b.c or a.b.c.d, each part in
