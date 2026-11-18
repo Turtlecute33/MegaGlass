@@ -216,7 +216,13 @@ public sealed partial class AccountPage : UserControl
         }
         catch (Exception)
         {
-            enabled = true;
+            // A failed read hides the toggle: it must not show a value that it did not read.
+            if (load != versionsLoad) return;
+            versionsEnabled = null;
+            UpdateVersions();
+            VersionsLoading.IsActive = false;
+            VersionsLoading.Visibility = Visibility.Collapsed;
+            return;
         }
         if (load != versionsLoad) return;
         versionsEnabled = enabled;
