@@ -315,9 +315,14 @@ public sealed partial class TransferCenter : ObservableObject
     public void Cancel(TransferItem item) => engine?.CancelTransfer(item.Id);
 
     /// Only the transfers in the list: open previews keep their downloads.
-    public void CancelAll()
+    /// The transfers that run now. Cancel all asks about these and then cancels only these: a
+    /// transfer that starts while it asks goes on.
+    public IReadOnlyList<int> ActiveTags() => Items.Where(i => !i.IsFinished).Select(i => i.Id).ToList();
+
+    public void CancelAll(IReadOnlyList<int> tags)
     {
-        foreach (var item in Items.Where(i => !i.IsFinished)) engine?.CancelTransfer(item.Id);
+        var chosen = tags.ToHashSet();
+        foreach (var item in Items.Where(i => !i.IsFinished && chosen.Contains(i.Id))) engine?.CancelTransfer(item.Id);
     }
 
     public void MoveToTop(TransferItem item)

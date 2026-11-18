@@ -109,6 +109,20 @@ public class TransferTests
     }
 
     [Fact]
+    public void CancelAllNamesOnlyTheTransfersThatRunWhenItAsks()
+    {
+        var center = TransferCenter.Detached();
+        center.Apply([Snapshot(1), Snapshot(2, isDownload: false), Snapshot(3, state: TransferState.Complete, finished: true)]);
+        var tags = center.ActiveTags();
+        // A transfer that starts while the dialog asks is not in the list.
+        center.Apply([Snapshot(4)]);
+        Assert.Equal([1, 2], tags.Order());
+        Assert.Equal(3, center.ActiveCount);
+        center.CancelAll(tags);
+        center.Shutdown();
+    }
+
+    [Fact]
     public void ClearedTransfersCannotBeResurrectedByQueuedProgress()
     {
         var feed = new TransferFeed();

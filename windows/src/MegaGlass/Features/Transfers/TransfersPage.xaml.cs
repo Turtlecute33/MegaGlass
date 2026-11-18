@@ -156,7 +156,8 @@ public sealed partial class TransfersPage : UserControl
 
     private async void OnCancelAllClick(object sender, RoutedEventArgs e)
     {
-        int count = center.ActiveCount;
+        var tags = center.ActiveTags();
+        int count = tags.Count;
         // The filter hides the transfers of the other direction, but they also stop.
         int hidden = filter switch
         {
@@ -179,7 +180,7 @@ public sealed partial class TransfersPage : UserControl
                                       one ? "Cancel transfer" : "Cancel transfers", one ? "Keep transfer" : "Keep transfers",
                                       destructive: true)) return;
         }
-        center.CancelAll();
+        center.CancelAll(tags);
     }
 
     private static TransferItem? ItemOf(object sender) => (sender as FrameworkElement)?.DataContext as TransferItem;
