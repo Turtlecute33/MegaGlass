@@ -575,8 +575,10 @@ public sealed partial class AppModel : ObservableObject
             {
                 await validate();
                 // Keep the expiry of an existing link: an export without a date makes it permanent.
+                // A date that is already past is not kept: the copied link would not work.
                 long current = await EngineQueue.Run<long>(() => Engine.LinkExpiryNow(handle));
-                var request = await Engine.Export(handle, expires ?? (current > 0 ? DateTimeOffset.FromUnixTimeSeconds(current) : (DateTimeOffset?)null));
+                bool keep = current > DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+                var request = await Engine.Export(handle, expires ?? (keep ? DateTimeOffset.FromUnixTimeSeconds(current) : (DateTimeOffset?)null));
                 if (request.Link is not { } link)
                 {
                     string name = (await Engine.Item(handle))?.Name ?? "the item";
