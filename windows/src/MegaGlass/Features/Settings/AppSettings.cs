@@ -90,7 +90,10 @@ public sealed partial class AppSettings : ObservableObject
     public AppSettings(string? file = null, bool persist = true)
     {
         this.file = persist ? (file ?? AppPaths.SettingsFile) : null;
-        data = Load(this.file) ?? new SettingsData();
+        data = Load(this.file, out bool unreadable) ?? new SettingsData();
+        // The file can hold a logout (SessionRestoreDisabled): when it cannot be read, a saved
+        // session must not log in by itself.
+        if (unreadable) data.SessionRestoreDisabled = true;
 
         DownloadFolder = data.DownloadFolder is { Length: > 0 } folder ? folder : KnownDownloadsFolder();
         AskWhereToDownload = data.AskWhereToDownload;
@@ -202,11 +205,22 @@ public sealed partial class AppSettings : ObservableObject
         catch (UnauthorizedAccessException) { }
     }
 
-    private static SettingsData? Load(string? file)
+    /// `unreadable`: the file is there but cannot be read. A copy stays in "settings.json.bad",
+    /// because the next save writes the defaults over it.
+    private static SettingsData? Load(string? file, out bool unreadable)
     {
+        unreadable = false;
         if (file is null || !File.Exists(file)) return null;
-        try { return JsonSerializer.Deserialize(File.ReadAllText(file), SettingsJson.Default.SettingsData); }
-        catch (Exception error) when (error is JsonException or IOException or UnauthorizedAccessException) { return null; }
+        try
+        {
+            if (JsonSerializer.Deserialize(File.ReadAllText(file), SettingsJson.Default.SettingsData) is { } data) return data;
+        }
+        catch (Exception error) when (error is JsonException or IOException or UnauthorizedAccessException) { }
+        unreadable = true;
+        try { File.Copy(file, file + ".bad", overwrite: true); }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+        return null;
     }
 
     /// The Downloads folder of the user (it can be moved, so not "%USERPROFILE%\Downloads").

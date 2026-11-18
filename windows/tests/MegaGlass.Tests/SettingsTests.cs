@@ -99,6 +99,18 @@ public sealed class SettingsTests : IDisposable
         Assert.True(settings.ShowTrayIcon);
         Assert.False(settings.StartAtLogin);
         Assert.False(string.IsNullOrEmpty(settings.DownloadFolder));
+        // A saved session does not log in by itself, and the old file stays.
+        Assert.True(settings.SessionRestoreDisabled);
+        Assert.Equal("{ \"WorkerThreads\": ", File.ReadAllText(SettingsFile + ".bad"));
+        Assert.True(new AppSettings(SettingsFile).SessionRestoreDisabled);
+    }
+
+    [Fact]
+    public void ReadablePreferencesKeepSessionRestore()
+    {
+        new AppSettings(SettingsFile).SessionRestoreDisabled = false;
+        Assert.False(new AppSettings(SettingsFile).SessionRestoreDisabled);
+        Assert.False(File.Exists(SettingsFile + ".bad"));
     }
 
     [Fact]
