@@ -225,6 +225,9 @@ public sealed class ThumbnailStore
             }
             // Publish a disk-cache entry only after SDK success. A crash or a failed attribute
             // download leaves a staging file that is never used as a cache hit.
+            // A stopped download that ended anyway does not publish: a newer download of the same
+            // image can read or move that file at the same time.
+            cancellation.ThrowIfCancellationRequested();
             File.Move(staging, file, overwrite: true);
         }
         catch (Exception)
