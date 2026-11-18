@@ -94,8 +94,11 @@ With the portable exe, do step 3 by hand:
 ## Privacy
 
 - No telemetry or analytics in the app.
-- The MEGA SDK sends some diagnostic events to MEGA, for example load times and errors. The SDK
-  has no setting to turn them off.
+- No diagnostic events or error reports go to MEGA. By default, the MEGA SDK sends them, with no
+  setting to turn them off, and some contain file keys, fingerprints and MACs. A local patch stops
+  them. The SDK also does not keep the journey ID that the server can send, so the API requests
+  do not include it. New files and folders go without the analytics tag that tells MEGA how the
+  operation started (upload, import or copy).
 - Your files are encrypted on your PC before upload.
 - The session token and the API keys are in the Windows Credential Manager, for this PC only (they
   do not roam with your profile). The app never stores your password.
@@ -107,9 +110,6 @@ With the portable exe, do step 3 by hand:
 <details>
 <summary><b>Privacy and security details</b></summary>
 
-- **SDK reports**: each time the account or a folder link loads, the SDK sends the load time and
-  the item count. It also sends error events, for example a file that it cannot decrypt, or a
-  sync or database problem.
 - **Bypass**: it opens each protector link and its result pages from your internet address, in
   private WebView2 pages with no stored cookies, no pop-ups and no downloads. It sends the link,
   and each link that a locker gives back (not the MEGA links), to the enabled third-party
@@ -217,7 +217,7 @@ release (a pre-release while MegaGlass is alpha).
 | `src/MegaGlass/Engine` | P/Invoke layer, engine wrapper, async requests, node snapshots, thumbnails, Credential Manager |
 | `src/MegaGlass/Features` | Browser, transfers, sync, links, bypass, contacts, account, settings, preview, tray |
 | `src/MegaGlass/UI` | Window shell (sidebar), styles, platform helpers |
-| `patches/` | SDK patches: local names in folder downloads; faster stream jumps; UTF-8 paths for the thumbnail processor (the SDK gives UTF-16 bytes on Windows); the toolset for Ninja and Visual Studio 2022 builds |
+| `patches/` | SDK patches: local names in folder downloads; faster stream jumps; UTF-8 paths for the thumbnail processor (the SDK gives UTF-16 bytes on Windows); the toolset for Ninja and Visual Studio 2022 builds; no diagnostic events, journey ID or analytics tag |
 | `scripts/` | Bootstrap, dependency build, native build, app build, icon, notices |
 | `installer/` | The setup (Inno Setup): installs for the user with no administrator rights; its uninstaller also removes the link registrations and, on request, the data |
 | `src/MegaGlass.Launcher` | The portable exe: carries the app and unpacks it on first run |
