@@ -61,6 +61,8 @@ public class PreviewTests
         Assert.True(PreviewRules.IsRunnable("bat"));
         Assert.True(PreviewRules.IsRunnable("reg"));
         Assert.True(PreviewRules.IsRunnable("lnk"));
+        Assert.True(PreviewRules.IsRunnable("py"));
+        Assert.True(PreviewRules.IsRunnable("ahk"));
         Assert.False(PreviewRules.IsRunnable("pdf"));
         Assert.False(PreviewRules.IsRunnable("txt"));
     }

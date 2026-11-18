@@ -122,12 +122,17 @@ public static partial class PreviewRules
         "exe", "com", "scr", "pif", "cpl", "dll", "sys", "drv", "ocx", "msi", "msp", "mst", "msix", "msixbundle", "appx",
         "appxbundle", "appinstaller", "application", "appref-ms", "jar", "gadget", "msc", "chm", "hta", "scf", "xll",
         "diagcab", "settingcontent-ms", "library-ms", "search-ms", "searchconnector-ms",
+        "msu", "ppkg", "rdp", "theme", "themepack", "deskthemepack", "wsb", "vsto", "jnlp", "shb", "shs",
     ];
 
     /// Scripts (and registry files) show as text, but they run when Windows opens them.
     private static readonly HashSet<string> Scripts =
     [
         "bat", "cmd", "ps1", "psm1", "psd1", "vbs", "vbe", "js", "jse", "wsf", "wsh", "wsc", "sct", "sh", "reg", "inf",
+        // Interpreters that installers associate (Python, Ruby, Perl, PHP, Lua, Tcl, AutoHotkey,
+        // AutoIt) run these when Windows opens them, and ignore the Mark of the Web.
+        "py", "pyw", "pyz", "pyzw", "pyc", "rb", "rbw", "pl", "php", "lua", "tcl", "ahk", "au3", "a3x",
+        "vb", "ws", "ps1xml", "psc1",
     ];
 
     private static readonly HashSet<string> Shortcuts = ["lnk", "url", "website"];
