@@ -335,6 +335,8 @@ MG_API int32_t mg_decrypt_link(mg_engine* engine, const char* link, const char* 
 /// `access`: MegaShare::ACCESS_* (-1 removes the share).
 MG_API int32_t mg_share(mg_engine* engine, uint64_t handle, const char* email, int32_t access,
                         mg_request_callback callback, void* context);
+/// Makes the share key of a folder that has none. Call it before a new share.
+MG_API int32_t mg_open_share_dialog(mg_engine* engine, uint64_t handle, mg_request_callback callback, void* context);
 /// `label` 0 resets it.
 MG_API int32_t mg_set_label(mg_engine* engine, uint64_t handle, int32_t label, mg_request_callback callback, void* context);
 MG_API int32_t mg_set_favourite(mg_engine* engine, uint64_t handle, int32_t favourite,

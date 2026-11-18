@@ -301,6 +301,7 @@ internal static unsafe partial class Native
     public static partial int mg_decrypt_link(nint engine, string link, string password, nint callback, nint context);
     [LibraryImport(Lib, StringMarshalling = StringMarshalling.Utf8)]
     public static partial int mg_share(nint engine, ulong handle, string email, int access, nint callback, nint context);
+    [LibraryImport(Lib)] public static partial int mg_open_share_dialog(nint engine, ulong handle, nint callback, nint context);
     [LibraryImport(Lib)] public static partial int mg_set_label(nint engine, ulong handle, int label, nint callback, nint context);
     [LibraryImport(Lib)] public static partial int mg_set_favourite(nint engine, ulong handle, int favourite, nint callback, nint context);
     [LibraryImport(Lib)] public static partial int mg_favourites(nint engine, nint callback, nint context);

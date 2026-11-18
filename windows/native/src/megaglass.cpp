@@ -907,6 +907,14 @@ MG_API int32_t mg_share(mg_engine* engine, uint64_t handle, const char* email, i
     return MG_OK;
 }
 
+MG_API int32_t mg_open_share_dialog(mg_engine* engine, uint64_t handle, mg_request_callback callback, void* context)
+{
+    std::unique_ptr<MegaNode> node(nodeOf(engine, handle));
+    if (!node) return MG_ENOENT;
+    engine->api->openShareDialog(node.get(), listener(callback, context));
+    return MG_OK;
+}
+
 MG_API int32_t mg_set_label(mg_engine* engine, uint64_t handle, int32_t label, mg_request_callback callback, void* context)
 {
     std::unique_ptr<MegaNode> node(nodeOf(engine, handle));

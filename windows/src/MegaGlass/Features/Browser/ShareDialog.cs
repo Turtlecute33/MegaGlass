@@ -110,6 +110,8 @@ internal sealed partial class ShareDialog : ContentDialog
         try
         {
             int level = Levels[Math.Clamp(access.SelectedIndex, 0, Levels.Length - 1)];
+            // A folder that was never shared has no share key, and the share then fails with EKEY.
+            await app.Engine.OpenShareDialog(item.Id);
             await app.Engine.Share(item.Id, address, level);
             // The address stays in the field when the share failed.
             email.Text = "";

@@ -552,6 +552,9 @@ public sealed unsafe partial class MegaEngine : ObservableObject
     /// `access`: MegaShare::ACCESS_* (-1 removes the share).
     public Task<RequestResult> Share(ulong handle, string email, int access)
         => Request((e, cb, ctx) => Native.mg_share(e, handle, email, access, cb, ctx));
+    /// Makes the share key of a folder that has none. A new share fails without it.
+    public Task<RequestResult> OpenShareDialog(ulong handle)
+        => Request((e, cb, ctx) => Native.mg_open_share_dialog(e, handle, cb, ctx));
     public Task<RequestResult> SetLabel(ulong handle, NodeLabel label)
         => Request((e, cb, ctx) => Native.mg_set_label(e, handle, (int)label, cb, ctx));
     public Task<RequestResult> SetFavourite(ulong handle, bool favourite)
