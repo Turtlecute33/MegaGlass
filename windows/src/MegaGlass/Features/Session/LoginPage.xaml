@@ -118,6 +118,12 @@
                             Click="OnBackClick"
                             Content="Back"
                             Visibility="Collapsed" />
+                        <Button
+                            x:Name="CancelButton"
+                            HorizontalAlignment="Stretch"
+                            Click="OnCancelClick"
+                            Content="Cancel"
+                            Visibility="Collapsed" />
                     </StackPanel>
 
                     <HyperlinkButton

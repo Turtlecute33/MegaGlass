@@ -298,7 +298,7 @@ public sealed partial class Session : ObservableObject
     /// The account logs out on this PC only: a saved session stays for the next launch.
     public async Task CancelLoading()
     {
-        if (Phase != SessionPhase.LoadingAccount || IsSigningOut) return;
+        if (Phase is not (SessionPhase.SigningIn or SessionPhase.LoadingAccount) || IsSigningOut) return;
         IsSigningOut = true;
         Generation = Guid.NewGuid(); // The waiting login, restore or reload stops at its next check.
         try

@@ -65,6 +65,8 @@ public sealed partial class LoginPage : UserControl
         GuestButton.IsEnabled = BackButton.IsEnabled = RegisterLink.IsEnabled = !busy;
         BusyRing.IsActive = busy;
         BusyRing.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
+        // A login with no network waits until MEGA answers: Cancel stops it.
+        CancelButton.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
 
         // A failure of this page first; otherwise why the last session ended or did not start.
         string? message = error ?? app.Session.StartupMessage;
@@ -95,7 +97,9 @@ public sealed partial class LoginPage : UserControl
         }
         catch (OperationCanceledException)
         {
-            // Stopped with Cancel while the account loaded: the next login screen is a new page.
+            // Stopped with Cancel, on this page or while the account loaded: no error. The focus
+            // must not go from the hidden Cancel button to the next button.
+            (needsCode ? (Control)CodeBox : PasswordField).Focus(FocusState.Programmatic);
         }
         catch (Exception failure)
         {
@@ -140,6 +144,11 @@ public sealed partial class LoginPage : UserControl
         error = null;
         UpdateState();
         PasswordField.Focus(FocusState.Programmatic);
+    }
+
+    private void OnCancelClick(object sender, RoutedEventArgs e)
+    {
+        if (busy) app.Session.CancelLoading().Forget();
     }
 
     private void OnGuestClick(object sender, RoutedEventArgs e)

@@ -455,6 +455,33 @@ public class AuthenticationTests
     }
 
     [Fact]
+    public async Task CancelWhileLoginWaitsShowsNoError()
+    {
+        await using var fixture = new EngineFixture();
+        var auth = new MockAuthentication { LoginGate = new TaskCompletionSource() };
+        var credentials = new MemoryCredentials();
+        var session = new Session(fixture.Engine, credentials, auth);
+        await session.Start();
+        var login = session.SignIn(TesterEmail, "fixture", null);
+        Assert.True(await Wait.Until(() => session.Phase == SessionPhase.SigningIn));
+        await session.CancelLoading();
+        Assert.Equal(SessionPhase.SignedOut, session.Phase);
+        Assert.True(auth.LocalLogoutCount >= 1);
+        // The local logout ends the waiting login request with an error.
+        auth.LoginFailure = new MegaFailure(MegaError.Again, "Stopped");
+        auth.LoginGate.SetResult();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => login);
+        Assert.Equal(SessionPhase.SignedOut, session.Phase);
+        Assert.Null(session.StartupMessage);
+        Assert.Equal(0, credentials.Saves);
+        auth.LoginGate = null;
+        auth.LoginFailure = null;
+        await session.SignIn(TesterEmail, "fixture", null);
+        Assert.True(session.IsSignedIn);
+        await session.SignOut();
+    }
+
+    [Fact]
     public async Task OfflineLogoutDeletesLocalCacheAndExplains()
     {
         await using var fixture = new EngineFixture();
