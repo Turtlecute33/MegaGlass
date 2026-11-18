@@ -217,7 +217,7 @@ release (a pre-release while MegaGlass is alpha).
 | `src/MegaGlass/Engine` | P/Invoke layer, engine wrapper, async requests, node snapshots, thumbnails, Credential Manager |
 | `src/MegaGlass/Features` | Browser, transfers, sync, links, bypass, contacts, account, settings, preview, tray |
 | `src/MegaGlass/UI` | Window shell (sidebar), styles, platform helpers |
-| `patches/` | SDK patches: local names in folder downloads; faster stream jumps; UTF-8 paths for the thumbnail processor (the SDK gives UTF-16 bytes on Windows); the toolset for Ninja and Visual Studio 2022 builds; no diagnostic events, journey ID or analytics tag; a new key for a resumed upload of a changed file |
+| `patches/` | SDK patches: local names in folder downloads; faster stream jumps; UTF-8 paths for the thumbnail processor (the SDK gives UTF-16 bytes on Windows); the toolset for Ninja and Visual Studio 2022 builds; no diagnostic events, journey ID or analytics tag; a new key for a resumed upload of a changed file; no CORS header on the local stream server |
 | `scripts/` | Bootstrap, dependency build, native build, app build, icon, notices |
 | `installer/` | The setup (Inno Setup): installs for the user with no administrator rights; its uninstaller also removes the link registrations and, on request, the data |
 | `src/MegaGlass.Launcher` | The portable exe: carries the app and unpacks it on first run |
