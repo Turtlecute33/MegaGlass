@@ -537,6 +537,7 @@ public sealed unsafe partial class MegaEngine : ObservableObject
     public Task<RequestResult> Copy(NodeRef node, ulong parent)
         => Request((e, cb, ctx) => Native.mg_copy(e, node.DangerousGetHandle(), parent, cb, ctx));
     public Task<RequestResult> Remove(ulong handle) => Request((e, cb, ctx) => Native.mg_remove(e, handle, cb, ctx));
+    public Task<RequestResult> RemoveVersion(ulong handle) => Request((e, cb, ctx) => Native.mg_remove_version(e, handle, cb, ctx));
     public Task<RequestResult> CleanRubbishBin() => Request(Native.mg_clean_rubbish_bin);
     /// The link is in Link. `expires`: null for none.
     public Task<RequestResult> Export(ulong handle, DateTimeOffset? expires = null)

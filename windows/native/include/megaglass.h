@@ -321,6 +321,8 @@ MG_API int32_t mg_move(mg_engine* engine, uint64_t handle, uint64_t parent, mg_r
 /// Copies a node (of this engine, a file link or an authorized folder link node) into the account.
 MG_API int32_t mg_copy(mg_engine* engine, const mg_node* node, uint64_t parent, mg_request_callback callback, void* context);
 MG_API int32_t mg_remove(mg_engine* engine, uint64_t handle, mg_request_callback callback, void* context);
+/// Deletes one older version of a file. mg_remove also deletes all versions before it.
+MG_API int32_t mg_remove_version(mg_engine* engine, uint64_t handle, mg_request_callback callback, void* context);
 MG_API int32_t mg_clean_rubbish_bin(mg_engine* engine, mg_request_callback callback, void* context);
 /// `expires`: Unix time, 0 for none. The link is in mg_request_link.
 MG_API int32_t mg_export(mg_engine* engine, uint64_t handle, int64_t expires, mg_request_callback callback, void* context);

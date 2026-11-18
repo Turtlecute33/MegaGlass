@@ -861,6 +861,14 @@ MG_API int32_t mg_remove(mg_engine* engine, uint64_t handle, mg_request_callback
     return MG_OK;
 }
 
+MG_API int32_t mg_remove_version(mg_engine* engine, uint64_t handle, mg_request_callback callback, void* context)
+{
+    std::unique_ptr<MegaNode> node(nodeOf(engine, handle));
+    if (!node) return MG_ENOENT;
+    engine->api->removeVersion(node.get(), listener(callback, context));
+    return MG_OK;
+}
+
 MG_API int32_t mg_export(mg_engine* engine, uint64_t handle, int64_t expires, mg_request_callback callback, void* context)
 {
     std::unique_ptr<MegaNode> node(nodeOf(engine, handle));

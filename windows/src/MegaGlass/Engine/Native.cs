@@ -291,6 +291,7 @@ internal static unsafe partial class Native
     [LibraryImport(Lib)] public static partial int mg_move(nint engine, ulong handle, ulong parent, nint callback, nint context);
     [LibraryImport(Lib)] public static partial int mg_copy(nint engine, nint node, ulong parent, nint callback, nint context);
     [LibraryImport(Lib)] public static partial int mg_remove(nint engine, ulong handle, nint callback, nint context);
+    [LibraryImport(Lib)] public static partial int mg_remove_version(nint engine, ulong handle, nint callback, nint context);
     [LibraryImport(Lib)] public static partial int mg_clean_rubbish_bin(nint engine, nint callback, nint context);
     [LibraryImport(Lib)] public static partial int mg_export(nint engine, ulong handle, long expires, nint callback, nint context);
     [LibraryImport(Lib)] public static partial int mg_disable_export(nint engine, ulong handle, nint callback, nint context);

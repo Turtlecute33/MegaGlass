@@ -152,7 +152,7 @@ internal sealed partial class VersionsDialog : ContentDialog
         try
         {
             failure.IsOpen = false;
-            await app.Engine.Remove(version.Id);
+            await app.Engine.RemoveVersion(version.Id);
         }
         catch (Exception error)
         {
