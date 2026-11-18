@@ -574,7 +574,9 @@ public sealed partial class AppModel : ObservableObject
             foreach (var handle in handles)
             {
                 await validate();
-                var request = await Engine.Export(handle, expires);
+                // Keep the expiry of an existing link: an export without a date makes it permanent.
+                long current = await EngineQueue.Run<long>(() => Engine.LinkExpiryNow(handle));
+                var request = await Engine.Export(handle, expires ?? (current > 0 ? DateTimeOffset.FromUnixTimeSeconds(current) : (DateTimeOffset?)null));
                 if (request.Link is not { } link)
                 {
                     string name = (await Engine.Item(handle))?.Name ?? "the item";

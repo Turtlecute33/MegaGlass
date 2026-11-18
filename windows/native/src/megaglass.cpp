@@ -551,6 +551,12 @@ MG_API int32_t mg_is_in_rubbish(mg_engine* engine, uint64_t handle)
     return node && (node->getType() == MegaNode::TYPE_RUBBISH || engine->api->isInRubbish(node.get()));
 }
 
+MG_API int64_t mg_link_expiry(mg_engine* engine, uint64_t handle)
+{
+    std::unique_ptr<MegaNode> node(nodeOf(engine, handle));
+    return node ? node->getExpirationTime() : -1;
+}
+
 MG_API int32_t mg_access_level(mg_engine* engine, uint64_t handle)
 {
     std::unique_ptr<MegaNode> node(nodeOf(engine, handle));

@@ -247,6 +247,8 @@ MG_API void mg_node_snapshot(const mg_node* node, mg_node_info* info);
 /// The special roots: MG_TYPE_ROOT, MG_TYPE_VAULT or MG_TYPE_RUBBISH.
 MG_API uint64_t mg_root_handle(mg_engine* engine, int32_t type);
 MG_API int32_t mg_is_in_rubbish(mg_engine* engine, uint64_t handle);
+/// The expiry of the public link of a node (Unix time): 0 for none, -1 when it has no link.
+MG_API int64_t mg_link_expiry(mg_engine* engine, uint64_t handle);
 /// MegaShare access level of the account for a node (-1 unknown, 0 read, 1 read/write, 2 full, 3 owner).
 MG_API int32_t mg_access_level(mg_engine* engine, uint64_t handle);
 MG_API int64_t mg_tree_size(mg_engine* engine, uint64_t handle);

@@ -232,6 +232,7 @@ internal static unsafe partial class Native
     [LibraryImport(Lib)] public static partial void mg_node_snapshot(nint node, MgNodeInfo* info);
     [LibraryImport(Lib)] public static partial ulong mg_root_handle(nint engine, int type);
     [LibraryImport(Lib)] public static partial int mg_is_in_rubbish(nint engine, ulong handle);
+    [LibraryImport(Lib)] public static partial long mg_link_expiry(nint engine, ulong handle);
     [LibraryImport(Lib)] public static partial int mg_access_level(nint engine, ulong handle);
     [LibraryImport(Lib)] public static partial long mg_tree_size(nint engine, ulong handle);
     [LibraryImport(Lib)] public static partial int mg_version_count(nint engine, ulong handle);

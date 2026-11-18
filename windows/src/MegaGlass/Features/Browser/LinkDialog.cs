@@ -30,6 +30,8 @@ internal sealed partial class LinkDialog : ContentDialog
     private IReadOnlyList<string> links = [];
     private IReadOnlyList<string> protectedLinks = [];
     private DateTimeOffset expiryDay = DateTimeOffset.Now.Date.AddDays(7);
+    /// The exact expiry of an existing link: it stays while its day is chosen.
+    private DateTimeOffset? keptExpiry;
     private bool exporting;
     private int exportRevision;
     private bool busy;
@@ -127,7 +129,23 @@ internal sealed partial class LinkDialog : ContentDialog
             args.Cancel = true;
             Copy(LinkPresentation.Keys(links), "Key copied");
         };
-        Opened += (_, _) => RequestExport();
+        Opened += async (_, _) =>
+        {
+            // Start from the expiry of an existing link: an export without a date makes it permanent.
+            var handles = items.Select(i => i.Id).ToList();
+            long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            long earliest = await EngineQueue.Run<long>(
+                () => handles.Select(app.Engine.LinkExpiryNow).Where(t => t > now).DefaultIfEmpty(0L).Min());
+            if (earliest > 0)
+            {
+                keptExpiry = DateTimeOffset.FromUnixTimeSeconds(earliest);
+                expiryDay = keptExpiry.Value.ToLocalTime().Date;
+                expiryDate.Date = expiryDay;
+                expiry.IsChecked = true;
+                expiryDate.Visibility = Visibility.Visible;
+            }
+            RequestExport();
+        };
         Render();
     }
 
@@ -204,8 +222,10 @@ internal sealed partial class LinkDialog : ContentDialog
             while (session.Generation == generation && session.IsSignedIn && !session.IsSigningOut)
             {
                 int revision = exportRevision;
-                // The link works until the end of the chosen day.
-                DateTimeOffset? date = UseExpiry ? new DateTimeOffset(expiryDay.Date.AddDays(1).AddSeconds(-1)) : null;
+                // The link works until the end of the chosen day. An existing expiry on that day stays.
+                DateTimeOffset? date = !UseExpiry ? null
+                    : keptExpiry is { } kept && kept.ToLocalTime().Date == expiryDay.Date ? kept
+                    : new DateTimeOffset(expiryDay.Date.AddDays(1).AddSeconds(-1));
                 var result = new List<string>();
                 try
                 {

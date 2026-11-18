@@ -433,6 +433,8 @@ public sealed unsafe partial class MegaEngine : ObservableObject
     });
 
     public bool IsInRubbishNow(ulong handle) => engine != 0 && Native.mg_is_in_rubbish(engine, handle) != 0;
+    /// Unix time; 0 for a link with no expiry, -1 for no link.
+    public long LinkExpiryNow(ulong handle) => engine == 0 ? -1 : Native.mg_link_expiry(engine, handle);
     /// MegaShare access: -1 unknown, 0 read, 1 read and write, 2 full, 3 owner.
     public int AccessLevelNow(ulong handle) => engine == 0 ? -1 : Native.mg_access_level(engine, handle);
     public long TreeSizeNow(ulong handle) => engine == 0 ? 0 : Native.mg_tree_size(engine, handle);
