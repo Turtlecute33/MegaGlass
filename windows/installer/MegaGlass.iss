@@ -153,7 +153,8 @@ var
   Lines: TArrayOfString;
   I, At, Code: Integer;
 begin
-  Listing := AddBackslash(GetTempDir) + 'megaglass-credentials.txt';
+  { The private folder of the uninstaller (a new random name), not a fixed name in %TEMP%. }
+  Listing := ExpandConstant('{tmp}\megaglass-credentials.txt');
   if Exec(ExpandConstant('{cmd}'), '/c cmdkey /list > "' + Listing + '"', '', SW_HIDE, ewWaitUntilTerminated, Code)
     and LoadStringsFromFile(Listing, Lines) then
     for I := 0 to GetArrayLength(Lines) - 1 do
