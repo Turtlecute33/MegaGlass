@@ -936,6 +936,8 @@ public sealed partial class BypassCenter : ObservableObject
 
     private async Task<Outcome> ViaAPI(BypassAPI api, BypassProvider provider, string link, CancellationToken token)
     {
+        // The list of a job is made at its start: a service turned off since then gets nothing.
+        if (!IsEnabled(provider)) return new Outcome.Failed("Turned off");
         string encoded = Percent.Encode(link);
         if (!Uri.TryCreate(api.Endpoint.Replace("{url}", encoded, StringComparison.Ordinal), UriKind.Absolute, out var url))
         {
@@ -1215,6 +1217,8 @@ public sealed partial class BypassCenter : ObservableObject
     private async Task<Outcome> ViaPage(BypassProvider provider, string link, BypassJob job, BypassBrowser browser,
                                         bool interactive, CancellationToken token)
     {
+        // The list of a job is made at its start: a service turned off since then gets nothing.
+        if (!IsEnabled(provider)) return new Outcome.Failed("Turned off");
         string encoded = Percent.Encode(link);
         // The izen.lol page takes the key in its address: only when the izen.lol API is on.
         var izen = BypassProvider.All.FirstOrDefault(p => p.Id == "izen-api");
@@ -1380,6 +1384,7 @@ public sealed partial class BypassCenter : ObservableObject
             foreach (var provider in steps)
             {
                 if (token.IsCancellationRequested) return [];
+                if (!IsEnabled(provider)) continue;
                 Provider = provider;
                 skipRequested = false;
                 collectRequested = false;
