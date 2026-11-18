@@ -84,14 +84,10 @@ internal static partial class Program
         {
             ZipFile.ExtractToDirectory(payload, staging);
             File.WriteAllText(Path.Combine(staging, Marker), payloadHash);
-            if (Directory.Exists(target))
+            // The same version, damaged or from another build.
+            if (Directory.Exists(target) && !TryRemoveApp(root, target))
             {
-                // The same version, damaged or from another build.
-                try { Directory.Delete(target, recursive: true); }
-                catch (Exception error) when (error is IOException or UnauthorizedAccessException)
-                {
-                    throw new IOException("MegaGlass is running. Quit it (right-click its icon in the notification area > Quit), then start it again.", error);
-                }
+                throw new IOException("MegaGlass is running. Quit it (right-click its icon in the notification area > Quit), then start it again.");
             }
             Directory.Move(staging, target);
         }
@@ -102,18 +98,17 @@ internal static partial class Program
     }
 
     /// Older versions, and unpacking leftovers. A version that still runs stays until next time:
-    /// a partial delete would remove files that it still loads.
+    /// a partial delete would remove files that it still loads. RunningFolders can miss a process
+    /// (its path cannot always be read): TryRemoveApp checks again.
     private static void RemoveOtherVersions(string root, string target)
     {
         var running = RunningFolders();
-        foreach (var folder in Directory.EnumerateDirectories(root))
+        foreach (var folder in Directory.GetDirectories(root))
         {
             string name = Path.GetFileName(folder);
             if (string.Equals(folder, target, StringComparison.OrdinalIgnoreCase) || running.Contains(Path.GetFullPath(folder))) continue;
-            if (name.StartsWith("app-", StringComparison.OrdinalIgnoreCase) || name.StartsWith(".unpack-", StringComparison.Ordinal))
-            {
-                TryDelete(folder);
-            }
+            if (name.StartsWith("app-", StringComparison.OrdinalIgnoreCase)) TryRemoveApp(root, folder);
+            else if (name.StartsWith(".unpack-", StringComparison.Ordinal)) TryDelete(folder);
         }
     }
 
@@ -134,6 +129,27 @@ internal static partial class Program
             }
         }
         return folders;
+    }
+
+    /// Removes an app folder when no MegaGlass runs from it. Windows does not delete a running exe,
+    /// so the exe goes first: when that fails, nothing changes. Then the folder moves aside (as an
+    /// unpacking leftover, which the next start removes) and is deleted: a file that stays does
+    /// not block a new copy in its place.
+    private static bool TryRemoveApp(string root, string folder)
+    {
+        try
+        {
+            string exe = Path.Combine(folder, "MegaGlass.exe");
+            if (File.Exists(exe)) File.Delete(exe);
+            string aside = Path.Combine(root, ".unpack-" + Guid.NewGuid().ToString("N"));
+            Directory.Move(folder, aside);
+            TryDelete(aside);
+            return true;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
     }
 
     private static void TryDelete(string folder)
