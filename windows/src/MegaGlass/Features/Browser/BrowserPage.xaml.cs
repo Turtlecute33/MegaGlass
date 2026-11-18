@@ -1049,9 +1049,10 @@ public sealed partial class BrowserPage : UserControl
     {
         if (App.MainWindow is not { } window) return;
         var engine = model.Engine;
+        bool fromRubbish = model.IsRubbish;
         string title = handles.Count == 1 ? "Delete permanently?" : $"Delete {handles.Count} items permanently?";
         if (!await window.Confirm(title, "You cannot undo this.", "Delete", "Cancel", destructive: true)) return;
-        await app.DeletePermanently(handles, engine);
+        await app.DeletePermanently(handles, engine, fromRubbish);
     }
 
     private async Task ConfirmRemoveLinks(IReadOnlyList<ulong> handles)

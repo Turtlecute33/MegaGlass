@@ -475,9 +475,11 @@ public sealed partial class AppModel : ObservableObject
         Notify(handles.Count == 1 ? "Moved to Rubbish Bin" : $"Moved {handles.Count} items to Rubbish Bin", Glyphs.Delete);
     }
 
-    public async Task DeletePermanently(IReadOnlyList<ulong> handles, MegaEngine source)
+    /// `fromRubbish`: the items come from a Rubbish Bin listing, which can be old.
+    public async Task DeletePermanently(IReadOnlyList<ulong> handles, MegaEngine source, bool fromRubbish = false)
         => await Perform("The item was not deleted", async validate =>
         {
+            if (fromRubbish) await RequireInRubbish(handles, source);
             foreach (var handle in handles)
             {
                 await validate();
@@ -490,6 +492,7 @@ public sealed partial class AppModel : ObservableObject
     {
         bool succeeded = await Perform("The item was not restored", async validate =>
         {
+            await RequireInRubbish(items.Select(i => i.Id).ToList(), Engine);
             foreach (var item in items)
             {
                 ulong previous = item.RestoreHandle;
@@ -506,6 +509,14 @@ public sealed partial class AppModel : ObservableObject
             }
         });
         if (succeeded) Notify("Restored", Glyphs.Restore);
+    }
+
+    /// Another device can restore an item first. Then a permanent delete or a restore must not
+    /// act on the live item.
+    private static async Task RequireInRubbish(IReadOnlyList<ulong> handles, MegaEngine source)
+    {
+        bool all = await EngineQueue.Run<bool>(() => handles.All(source.IsInRubbishNow));
+        if (!all) throw new MegaFailure(MegaError.Args, "An item is no longer in the Rubbish Bin. Refresh and try again.");
     }
 
     public async Task<bool> Move(IReadOnlyList<ulong> handles, ulong folder, bool quiet = false)
