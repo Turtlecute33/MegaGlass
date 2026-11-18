@@ -7,7 +7,7 @@
 **Open-source MEGA cloud client for Windows.**<br>
 Native, fast and private, with a Fluent (WinUI 3) interface. No telemetry in the app.
 
-[![Windows 10 1809+ and 11](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4?logo=windows&logoColor=white)](#install)
+[![Windows 10 2004+ and 11](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4?logo=windows&logoColor=white)](#install)
 [![MEGA SDK](https://img.shields.io/badge/MEGA%20SDK-10.21.0-D21F24)](https://github.com/meganz/sdk)
 [![Release](https://img.shields.io/github/v/release/Turtlecute33/MegaGlass-Windows?include_prereleases&color=D21F24)](https://github.com/Turtlecute33/MegaGlass-Windows/releases)
 [![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-blue)](LICENSE)
@@ -18,7 +18,7 @@ Native, fast and private, with a Fluent (WinUI 3) interface. No telemetry in the
 
 ## About
 
-MegaGlass is an unofficial client for [MEGA](https://mega.io) cloud storage on Windows 10 (1809)
+MegaGlass is an unofficial client for [MEGA](https://mega.io) cloud storage on Windows 10 (2004)
 and Windows 11, x64. It uses the official MEGA C++ SDK, the same engine as the MEGA desktop and
 mobile apps, with desktop transfer settings. The interface is WinUI 3 with Mica, in C# on .NET 10.
 Chat and meetings are not included.
