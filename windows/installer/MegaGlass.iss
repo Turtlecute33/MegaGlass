@@ -89,6 +89,8 @@ const
   BrowserClass = 'Software\Classes\MegaGlassURL';
   RegisteredApps = 'Software\RegisteredApplications';
   RuntimeApps = 'Software\Microsoft\WindowsAppRuntimeApplications';
+  RunKey = 'Software\Microsoft\Windows\CurrentVersion\Run';
+  ApprovedKey = 'Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run';
 
 { A command that starts a MegaGlass from this folder: the installed one or one that the portable exe unpacked. }
 function IsOwnCommand(const Command: String): Boolean;
@@ -145,6 +147,17 @@ begin
     end;
 end;
 
+{ "Start MegaGlass when I sign in" (StartupRegistration), while it starts a MegaGlass of this folder:
+  the Run value and the mark that Task Manager adds when it turns the start off. }
+procedure RemoveStartAtLogin;
+var
+  Command: String;
+begin
+  if not RegQueryStringValue(HKCU, RunKey, 'MegaGlass', Command) or not IsOwnCommand(Command) then Exit;
+  RegDeleteValue(HKCU, RunKey, 'MegaGlass');
+  RegDeleteValue(HKCU, ApprovedKey, 'MegaGlass');
+end;
+
 { The session token and the Bypass API keys (CredentialStore): generic credentials app.megaglass.<service>/<account>.
   cmdkey lists them as "LegacyGeneric:target=<name>" in every language. }
 procedure RemoveCredentials;
@@ -178,6 +191,7 @@ begin
   if CurUninstallStep <> usUninstall then Exit;
   RemoveBrowserRegistration;
   RemoveLinkRegistrations;
+  RemoveStartAtLogin;
   RemoveUnpackedCopies;
   if SuppressibleMsgBox('Also delete your MegaGlass data on this PC: the saved login, the settings, the caches, '
       + 'and the state of transfers and syncs?' + #13#10#13#10
