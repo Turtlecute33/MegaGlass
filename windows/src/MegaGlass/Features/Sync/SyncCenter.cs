@@ -160,7 +160,8 @@ public sealed partial class SyncCenter : ObservableObject
     {
         if (engine is not { } source) return;
         var list = await source.FetchStalls();
-        if (stopped || global != revision || !IsStalled) return;
+        // A failed read keeps the last list: an empty list would show no problem to solve.
+        if (list is null || stopped || global != revision || !IsStalled) return;
         Stalls = list.Select(s => new SyncStallItem(s)).ToList();
     }
 

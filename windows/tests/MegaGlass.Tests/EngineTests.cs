@@ -255,6 +255,23 @@ public class EngineBoundaryTests
     }
 
     [Fact]
+    public async Task StallReadGivesAListOrNullWhenItFails()
+    {
+        using var root = new TempFolder();
+        var engine = MakeEngine(root, MegaEngine.EngineKind.Account);
+        try
+        {
+            // An engine with no syncs reads an empty list.
+            var list = await engine.FetchStalls().WaitAsync(TimeSpan.FromSeconds(20));
+            Assert.NotNull(list);
+            Assert.Empty(list);
+        }
+        finally { await engine.Destroy(); }
+        // After Destroy the read fails: it is not an empty list.
+        Assert.Null(await engine.FetchStalls());
+    }
+
+    [Fact]
     public async Task FailedRequestPropagatesSdkError()
     {
         using var root = new TempFolder();

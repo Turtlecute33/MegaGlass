@@ -852,15 +852,16 @@ public sealed unsafe partial class MegaEngine : ObservableObject
         => Request((e, cb, ctx) => Native.mg_set_sync_running(e, backupId, running ? 1 : 0, cb, ctx), preferEngineText: true);
     public void RescanSync(ulong backupId) => Use(e => Native.mg_rescan_sync(e, backupId));
 
-    public Task<List<SyncStall>> FetchStalls()
+    /// Null when the engine could not read the list.
+    public Task<List<SyncStall>?> FetchStalls()
     {
-        var source = new TaskCompletionSource<List<SyncStall>>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var source = new TaskCompletionSource<List<SyncStall>?>(TaskCreationOptions.RunContinuationsAsynchronously);
         using var hold = Hold();
         nint native = hold.Engine;
-        if (native == 0) { source.SetResult([]); return source.Task; }
+        if (native == 0) { source.SetResult(null); return source.Task; }
         var handle = GCHandle.Alloc(source);
         int code = Native.mg_fetch_stalls(native, (nint)(delegate* unmanaged<nint, nint, void>)&OnStalls, GCHandle.ToIntPtr(handle));
-        if (code != MegaError.Ok) { handle.Free(); source.SetResult([]); }
+        if (code != MegaError.Ok) { handle.Free(); source.SetResult(null); }
         return source.Task;
     }
 
@@ -868,8 +869,13 @@ public sealed unsafe partial class MegaEngine : ObservableObject
     private static void OnStalls(nint context, nint stalls)
     {
         var handle = GCHandle.FromIntPtr(context);
-        var source = (TaskCompletionSource<List<SyncStall>>)handle.Target!;
+        var source = (TaskCompletionSource<List<SyncStall>?>)handle.Target!;
         handle.Free();
+        if (stalls == 0)
+        {
+            source.SetResult(null);
+            return;
+        }
         var result = new List<SyncStall>();
         try
         {

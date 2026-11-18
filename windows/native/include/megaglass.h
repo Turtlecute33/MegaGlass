@@ -473,7 +473,7 @@ typedef struct mg_stall_info {
 } mg_stall_info;
 typedef struct mg_stalls mg_stalls;
 typedef void (*mg_stalls_callback)(void* context, const mg_stalls* stalls);
-/// The callback gets the list (valid during the call), also when it is empty.
+/// The callback gets the list (valid during the call), also when it is empty; NULL when the read failed.
 MG_API int32_t mg_fetch_stalls(mg_engine* engine, mg_stalls_callback callback, void* context);
 MG_API int32_t mg_stalls_count(const mg_stalls* stalls);
 MG_API void mg_stall_at(const mg_stalls* stalls, int32_t index, mg_stall_info* info);

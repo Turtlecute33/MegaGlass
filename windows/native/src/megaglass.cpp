@@ -1396,7 +1396,13 @@ struct mg_stalls {
 MG_API int32_t mg_fetch_stalls(mg_engine* engine, mg_stalls_callback callback, void* context)
 {
     if (!engine || !engine->api || !callback) return MG_EINTERNAL;
-    engine->api->getMegaSyncStallList(new FunctionListener([=](MegaRequest* request, MegaError*) {
+    engine->api->getMegaSyncStallList(new FunctionListener([=](MegaRequest* request, MegaError* error) {
+        // A failed read is not an empty list: the callback gets NULL.
+        if (error && error->getErrorCode() != MegaError::API_OK)
+        {
+            callback(context, nullptr);
+            return;
+        }
         mg_stalls result;
         if (MegaSyncStallList* list = request->getMegaSyncStallList())
         {
