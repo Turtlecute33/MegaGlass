@@ -91,9 +91,15 @@ public sealed partial class AppSettings : ObservableObject
     {
         this.file = persist ? (file ?? AppPaths.SettingsFile) : null;
         data = Load(this.file, out bool unreadable) ?? new SettingsData();
-        // The file can hold a logout (SessionRestoreDisabled): when it cannot be read, a saved
-        // session must not log in by itself.
-        if (unreadable) data.SessionRestoreDisabled = true;
+        // The file can hold a logout (SessionRestoreDisabled) and the Bypass services that you
+        // turned off: when it cannot be read, a saved session must not log in by itself, and no
+        // link goes to a third-party service until you turn it on again.
+        if (unreadable)
+        {
+            data.SessionRestoreDisabled = true;
+            data.BypassAutoOpen = false;
+            data.BypassDisabled = [.. BypassProvider.All.Select(p => p.Id)];
+        }
 
         DownloadFolder = data.DownloadFolder is { Length: > 0 } folder ? folder : KnownDownloadsFolder();
         AskWhereToDownload = data.AskWhereToDownload;

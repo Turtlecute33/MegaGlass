@@ -103,6 +103,18 @@ public sealed class SettingsTests : IDisposable
         Assert.True(settings.SessionRestoreDisabled);
         Assert.Equal("{ \"WorkerThreads\": ", File.ReadAllText(SettingsFile + ".bad"));
         Assert.True(new AppSettings(SettingsFile).SessionRestoreDisabled);
+        // No link goes to a Bypass service until you turn it on again.
+        Assert.False(settings.BypassAutoOpen);
+        Assert.All(MegaGlass.Features.Bypass.BypassProvider.All, p => Assert.Contains(p.Id, settings.BypassDisabled));
+    }
+
+    [Fact]
+    public void ReadablePreferencesKeepTheBypassChoices()
+    {
+        new AppSettings(SettingsFile) { BypassDisabled = ["izen-api"] };
+        var again = new AppSettings(SettingsFile);
+        Assert.True(again.BypassAutoOpen);
+        Assert.Equal(["izen-api"], again.BypassDisabled);
     }
 
     [Fact]
