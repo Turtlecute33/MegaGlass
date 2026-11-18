@@ -258,7 +258,7 @@ MG_API char* mg_node_path(mg_engine* engine, uint64_t handle);
 
 // Lists. `order`: MegaApi::ORDER_*. `folder_sizes`: compute the tree size of folders.
 MG_API mg_list* mg_children(mg_engine* engine, uint64_t parent, int32_t order, int32_t folder_sizes);
-/// Search. `parent` MG_INVALID_HANDLE: the Cloud Drive, Backups, Rubbish Bin and incoming shares.
+/// Search. `parent` MG_INVALID_HANDLE: the Cloud Drive, Backups and incoming shares (not the Rubbish Bin).
 MG_API mg_list* mg_search(mg_engine* engine, const char* term, uint64_t parent, int32_t order,
                           mg_cancel_token* token, int32_t folder_sizes);
 MG_API mg_list* mg_in_shares(mg_engine* engine, int32_t folder_sizes);

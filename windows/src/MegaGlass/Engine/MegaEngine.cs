@@ -486,7 +486,7 @@ public sealed unsafe partial class MegaEngine : ObservableObject
         return list == 0 ? null : NodeItem.ReadList(list);
     }
 
-    /// Search by name; `parent` null: the Cloud Drive, Backups, Rubbish Bin and incoming shares. Blocking.
+    /// Search by name; `parent` null: the Cloud Drive, Backups and incoming shares (not the Rubbish Bin). Blocking.
     public List<NodeItem> SearchNow(string term, ulong? parent, int order, CancelToken? token, bool folderSizes = true)
         => Use(e => NodeItem.ReadList(Native.mg_search(e, term, parent ?? Native.InvalidHandle, order,
                                                        token?.Handle ?? 0, folderSizes ? 1 : 0)), []);

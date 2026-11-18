@@ -435,7 +435,7 @@ public sealed partial class BrowserModel : ObservableObject
                 {
                     ulong? parent = folder;
                     if (parent is null && inFolderLink && source.RootHandleNow is var root && root != Native.InvalidHandle) parent = root;
-                    // No folder: the Cloud Drive, Backups, Rubbish Bin and incoming shares.
+                    // No folder: the Cloud Drive, Backups and incoming shares (not the Rubbish Bin).
                     var items = source.SearchNow(term, parent, order, token);
                     return key.SortsInApp() ? Sort(items, key, ascending) : items;
                 });

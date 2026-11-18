@@ -318,7 +318,7 @@ void mg_list::seal()
 
 namespace {
 
-mg_list* listOf(MegaApi* api, MegaNodeList* nodes, bool folderSizes)
+mg_list* listOf(MegaApi* api, MegaNodeList* nodes, bool folderSizes, bool skipRubbish = false)
 {
     std::unique_ptr<MegaNodeList> owned(nodes);
     auto* list = new mg_list();
@@ -327,7 +327,8 @@ mg_list* listOf(MegaApi* api, MegaNodeList* nodes, bool folderSizes)
         list->items.reserve(static_cast<size_t>(nodes->size()));
         for (int i = 0; i < nodes->size(); i++)
         {
-            if (MegaNode* node = nodes->get(i)) list->add(api, node, folderSizes);
+            MegaNode* node = nodes->get(i);
+            if (node && !(skipRubbish && api->isInRubbish(node))) list->add(api, node, folderSizes);
         }
     }
     list->seal();
@@ -597,7 +598,9 @@ MG_API mg_list* mg_search(mg_engine* engine, const char* term, uint64_t parent, 
     if (parent != MG_INVALID_HANDLE) filter->byLocationHandle(parent);
     else filter->byLocation(MegaApi::SEARCH_TARGET_ALL);
     MegaNodeList* result = engine->api->search(filter.get(), order, token ? token->token.get() : nullptr);
-    return listOf(engine->api.get(), result, folderSizes != 0);
+    // The search of all locations also finds the Rubbish Bin: its items are left out, because
+    // the results show the actions of live items (links, shares).
+    return listOf(engine->api.get(), result, folderSizes != 0, parent == MG_INVALID_HANDLE);
 }
 
 MG_API mg_list* mg_in_shares(mg_engine* engine, int32_t folderSizes)
