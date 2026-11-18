@@ -349,6 +349,7 @@ public sealed partial class AppModel : ObservableObject
         if (handles.Count == 0 || await DownloadFolder() is not { } folder) return;
         var generation = Session.Generation;
         bool account = source == Engine;
+        handles = await WithoutNested(handles, source);
         var nodes = await EngineQueue.Run(() => handles
             .Select(h => account ? source.NodeNow(h) : source.AuthorizedNodeNow(h))
             .OfType<NodeRef>().ToList());
@@ -473,6 +474,7 @@ public sealed partial class AppModel : ObservableObject
     public async Task MoveToRubbish(IReadOnlyList<ulong> handles)
     {
         if (await Engine.RubbishHandle() is not { } rubbish) return;
+        handles = await WithoutNested(handles, Engine);
         if (!await Move(handles, rubbish, quiet: true)) return;
         Notify(handles.Count == 1 ? "Moved to Rubbish Bin" : $"Moved {handles.Count} items to Rubbish Bin", Glyphs.Delete);
     }
@@ -482,7 +484,7 @@ public sealed partial class AppModel : ObservableObject
         => await Perform("The item was not deleted", async validate =>
         {
             if (fromRubbish) await RequireInRubbish(handles, source);
-            foreach (var handle in handles)
+            foreach (var handle in await WithoutNested(handles, source))
             {
                 await validate();
                 await source.Remove(handle);
@@ -494,8 +496,10 @@ public sealed partial class AppModel : ObservableObject
     {
         bool succeeded = await Perform("The item was not restored", async validate =>
         {
-            await RequireInRubbish(items.Select(i => i.Id).ToList(), Engine);
-            foreach (var item in items)
+            var ids = items.Select(i => i.Id).ToList();
+            await RequireInRubbish(ids, Engine);
+            var top = (await WithoutNested(ids, Engine)).ToHashSet();
+            foreach (var item in items.Where(i => top.Contains(i.Id)))
             {
                 ulong previous = item.RestoreHandle;
                 ulong? target = await EngineQueue.Run<ulong?>(() =>
@@ -521,6 +525,21 @@ public sealed partial class AppModel : ObservableObject
         if (!all) throw new MegaFailure(MegaError.Args, "An item is no longer in the Rubbish Bin. Refresh and try again.");
     }
 
+    /// The handles that have no ancestor in `handles`. A folder and an item in it can be selected
+    /// together (in search, Favourites, Links and shares): the action then goes to the folder only.
+    /// `parents`: the parent handles of a handle, up to its root.
+    public static List<ulong> WithoutNested(IReadOnlyList<ulong> handles, Func<ulong, IEnumerable<ulong>> parents)
+    {
+        var chosen = handles.ToHashSet();
+        return handles.Where(handle => !parents(handle).Any(chosen.Contains)).ToList();
+    }
+
+    private static async Task<IReadOnlyList<ulong>> WithoutNested(IReadOnlyList<ulong> handles, MegaEngine source)
+    {
+        if (handles.Count < 2) return handles;
+        return await EngineQueue.Run(() => WithoutNested(handles, handle => source.AncestorsNow(handle).Skip(1).Select(a => a.Id)));
+    }
+
     public async Task<bool> Move(IReadOnlyList<ulong> handles, ulong folder, bool quiet = false)
     {
         bool succeeded = await Perform("The item was not moved", async validate =>
@@ -539,6 +558,7 @@ public sealed partial class AppModel : ObservableObject
     public async Task Copy(IReadOnlyList<ulong> handles, MegaEngine source, ulong folder)
     {
         bool account = source == Engine;
+        handles = await WithoutNested(handles, source);
         bool succeeded = await Perform(account ? "The item was not copied" : "The item was not imported", async validate =>
         {
             foreach (var handle in handles)

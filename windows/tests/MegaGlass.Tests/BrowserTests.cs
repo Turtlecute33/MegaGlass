@@ -92,6 +92,21 @@ public class BrowserTests
     private static Task<Listing> Listed(Listing listing) => Task.FromResult(listing);
 
     [Fact]
+    public void ActionsSkipItemsInsideAnotherSelectedFolder()
+    {
+        // 1 (root) > 2 (folder) > 3 (folder) > 4 (file); 5 is in the root; 6 is in folder 3.
+        var parent = new Dictionary<ulong, ulong> { [2] = 1, [3] = 2, [4] = 3, [5] = 1, [6] = 3 };
+        IEnumerable<ulong> Parents(ulong handle)
+        {
+            while (parent.TryGetValue(handle, out handle)) yield return handle;
+        }
+        Assert.Equal([2UL, 5UL], MegaGlass.Model.AppModel.WithoutNested([4, 2, 6, 5], Parents));
+        Assert.Equal([3UL, 5UL], MegaGlass.Model.AppModel.WithoutNested([3, 4, 5, 6], Parents));
+        Assert.Equal([4UL, 6UL], MegaGlass.Model.AppModel.WithoutNested([4, 6], Parents));
+        Assert.Empty(MegaGlass.Model.AppModel.WithoutNested([], Parents));
+    }
+
+    [Fact]
     public void RapidNavigationRejectsLateListing() => UiThread.Run(async () =>
     {
         var source = new ControlledListings();
