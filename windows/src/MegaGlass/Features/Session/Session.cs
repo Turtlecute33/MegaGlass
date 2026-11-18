@@ -260,6 +260,9 @@ public sealed partial class Session : ObservableObject
         Generation = Guid.NewGuid(); // Invalidate profile, quota and progress callbacks immediately.
         try
         {
+            // Forget the saved session first: a quit during the server logout (up to 10 s) must not
+            // log in again at the next start.
+            try { credentials.Delete(); } catch (Exception error) { OnError?.Invoke(error); }
             bool local = message is not null;
             if (!local)
             {
@@ -275,7 +278,6 @@ public sealed partial class Session : ObservableObject
                     return;
                 }
             }
-            try { credentials.Delete(); } catch (Exception error) { OnError?.Invoke(error); }
             OnLoggedOut?.Invoke();
             if (local)
             {
