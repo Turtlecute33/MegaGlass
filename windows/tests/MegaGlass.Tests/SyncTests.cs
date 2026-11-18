@@ -79,7 +79,8 @@ public class SyncTests
             {
                 mklink!.WaitForExit();
             }
-            if (!Directory.Exists(link)) return;
+            // A test that cannot make its junction must fail, not pass with no checks.
+            Assert.True(Directory.Exists(link), "mklink /J did not make the junction.");
             // The temporary folder is in AppData: another home keeps that rule out of this test.
             string home = Path.Combine(root, "home");
             Assert.NotNull(SyncCenter.RootProblem(link, [], home: home, appFolders: [], systemFolders: [target]));
