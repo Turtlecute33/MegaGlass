@@ -140,7 +140,12 @@ internal sealed partial class LinkDialog : ContentDialog
     private void Copy(IReadOnlyList<string> text, string message)
     {
         if (text.Count == 0) return;
-        Pasteboard.Copy(string.Join("\r\n", text));
+        // The copy fails when another app holds the clipboard: then "Copied" would be false.
+        if (!Pasteboard.Copy(string.Join("\r\n", text)))
+        {
+            app.Notify("The clipboard is not available. Try again.", Glyphs.Warning);
+            return;
+        }
         app.Notify(message, Glyphs.Copy);
     }
 

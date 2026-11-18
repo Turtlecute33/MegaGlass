@@ -582,7 +582,12 @@ public sealed partial class AppModel : ObservableObject
             }
         });
         if (!succeeded || result.Count == 0) return;
-        Pasteboard.Copy(string.Join("\r\n", result));
+        // The copy fails when another app holds the clipboard: then "Link copied" would be false.
+        if (!Pasteboard.Copy(string.Join("\r\n", result)))
+        {
+            Notify("The clipboard is not available. Try again.", Glyphs.Warning);
+            return;
+        }
         Notify(result.Count == 1 ? "Link copied" : $"{result.Count} links copied", Glyphs.Link);
     }
 
