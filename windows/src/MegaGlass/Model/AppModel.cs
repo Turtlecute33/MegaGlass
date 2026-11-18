@@ -120,6 +120,8 @@ public sealed partial class AppModel : ObservableObject
         {
             Syncs.Reload();
             Transfers.Reset();
+            // Decoded thumbnails of the old account must not stay in memory.
+            MegaGlass.UI.ImageCache.Clear();
         };
         Session.OnLoggedOut = Settings.ClearFolderViews;
         Session.OnSessionEnded = ShowMainWindow;
