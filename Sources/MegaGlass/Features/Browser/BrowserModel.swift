@@ -94,6 +94,8 @@ final class BrowserModel {
     var selection: Set<UInt64> = []
     /// Set by the New Folder menu command.
     var newFolderRequested = false
+    /// Set by the Clean Up menu command.
+    var cleanupRequested = false
     private(set) var sortKey: SortKey = .name
     private(set) var ascending = true
     /// The view that the user chose for this place; nil shows the default view.
@@ -153,6 +155,8 @@ final class BrowserModel {
     var remembersViews: Bool { views != nil }
     /// Uploads and new folders: a writable account folder, not the Rubbish Bin or search results.
     var canUpload: Bool { engine.kind == .account && canWrite && !isRubbish && !isSearching }
+    /// Clean Up of the open folder: the same access as Move to Rubbish Bin.
+    var canCleanUp: Bool { engine.kind == .account && canModify && !isRubbish && !isSearching && currentFolder != nil }
 
     var title: String {
         if isSearching { return "Search" }

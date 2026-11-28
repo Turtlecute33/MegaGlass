@@ -34,7 +34,7 @@ nonisolated struct NodeItem: Identifiable, Hashable, Sendable {
     var isShared: Bool { isOutShare || isInShare }
 
     init(id: UInt64, name: String, isFolder: Bool = false, size: Int64 = 0,
-         modified: Date = .distantPast) {
+         modified: Date = .distantPast, duration: Int = 0) {
         self.id = id
         self.name = LocalFileSafety.displayName(name)
         self.isFolder = isFolder
@@ -54,7 +54,7 @@ nonisolated struct NodeItem: Identifiable, Hashable, Sendable {
         let ext = (self.name as NSString).pathExtension.lowercased()
         kind = isFolder ? .folder : FileKind(extension: ext)
         kindTitle = kind.title(extension: ext)
-        duration = 0
+        self.duration = kind.isStreamable ? max(0, duration) : 0
     }
 
     init(_ node: MEGANode, folderSize: Int64? = nil) {

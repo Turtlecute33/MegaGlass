@@ -532,6 +532,50 @@ final class AppModel {
         notify(handles.count == 1 ? "Moved to Rubbish Bin" : "Moved \(handles.count) items to Rubbish Bin", symbol: "trash")
     }
 
+    /// Moves the files that Clean Up found to the Rubbish Bin. The list can be older than the
+    /// cloud: a file that is gone or already in the Rubbish Bin is skipped, not an error.
+    /// Gives the number of files moved, and the error that stopped the rest (nil when the user stopped).
+    func moveFilesToRubbish(_ handles: [UInt64], progress: (Int, Int) -> Void) async -> (moved: Int, failure: String?) {
+        let sdk = engine.sdk
+        var moved = 0
+        return await OperationContext.$sessionGeneration.withValue(session.generation) {
+            do {
+                try validateOperation()
+                let (rubbish, nodes) = await EngineQueue.run { () -> (MEGANode?, [MEGANode]) in
+                    let nodes = handles.compactMap { sdk.node(forHandle: $0) }.filter { !sdk.isNode(inRubbish: $0) }
+                    return (sdk.rubbishNode, nodes)
+                }
+                guard let rubbish else {
+                    throw MegaFailure(code: -9, message: "The Rubbish Bin is not available. Refresh and try again.")
+                }
+                progress(0, nodes.count)
+                // A few requests at a time: the engine sends them together, and a large list
+                // does not start thousands of requests at once.
+                var start = 0
+                while start < nodes.count {
+                    try validateOperation()
+                    let batch = nodes[start..<min(start + 8, nodes.count)]
+                    try await withThrowingTaskGroup(of: Void.self) { group in
+                        for node in batch {
+                            group.addTask { _ = try await sdk.request { sdk.move(node, newParent: rubbish, delegate: $0) } }
+                        }
+                        for try await _ in group {
+                            moved += 1
+                            progress(moved, nodes.count)
+                        }
+                    }
+                    start += batch.count
+                }
+                try validateOperation()
+                return (moved, nil)
+            } catch is CancellationError {
+                return (moved, nil)
+            } catch {
+                return (moved, error.localizedDescription)
+            }
+        }
+    }
+
     func deletePermanently(_ handles: [UInt64], engine source: MegaEngine) async {
         await perform("The item was not deleted") {
             let sdk = source.sdk

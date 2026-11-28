@@ -181,6 +181,9 @@ struct AppCommands: Commands {
             // No shortcut: one stray key chord must not make public links.
             Button("Copy Link") { copyLinks() }
                 .disabled(!canCopyLinks)
+            Button("Clean Up This Folder…") { browser?.cleanupRequested = true }
+                .keyboardShortcut("k", modifiers: [.command, .shift])
+                .disabled(browser?.canCleanUp != true)
             Divider()
             Button("Open Links…") { app.showOpenLinks = true }
                 .keyboardShortcut("l")

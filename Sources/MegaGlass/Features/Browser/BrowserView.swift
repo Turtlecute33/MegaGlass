@@ -11,6 +11,7 @@ enum BrowserSheet: Identifiable {
     case share(NodeItem)
     case link([NodeItem])
     case versions(NodeItem)
+    case cleanup(folder: UInt64, title: String)
 
     var id: String {
         switch self {
@@ -22,6 +23,7 @@ enum BrowserSheet: Identifiable {
         case let .share(item): "share\(item.id)"
         case let .link(items): "link\(items.map(\.id))"
         case let .versions(item): "versions\(item.id)"
+        case let .cleanup(folder, _): "cleanup\(folder)"
         }
     }
 }
@@ -72,6 +74,11 @@ struct BrowserView: View {
                 guard requested else { return }
                 model.newFolderRequested = false
                 if canUpload { sheet = .newFolder }
+            }
+            .onChange(of: model.cleanupRequested) { _, requested in
+                guard requested else { return }
+                model.cleanupRequested = false
+                cleanUpCurrentFolder()
             }
             .onKeyPress(.space) {
                 guard let item = model.selectedItems.first, !item.isFolder else { return .ignored }
@@ -222,6 +229,10 @@ struct BrowserView: View {
                 }
                 .help("Upload")
             }
+            if model.canCleanUp {
+                Button { cleanUpCurrentFolder() } label: { Label("Clean Up", systemImage: "wand.and.sparkles") }
+                    .help("Clean Up This Folder")
+            }
             if model.isRubbish {
                 Button { confirmEmpty = true } label: { Label("Empty Rubbish Bin", systemImage: "trash.slash") }
                     .help("Empty Rubbish Bin")
@@ -268,6 +279,11 @@ struct BrowserView: View {
         let media = model.items.filter { $0.kind == .image || $0.kind.isStreamable }.map(\.id)
         openWindow(value: PreviewRequest(engineID: model.engine.id, handle: item.id,
                                          siblings: media.contains(item.id) ? media : []))
+    }
+
+    private func cleanUpCurrentFolder() {
+        guard model.canCleanUp, let folder = model.currentFolder else { return }
+        sheet = .cleanup(folder: folder, title: model.title)
     }
 
     private func upload(folders: Bool) {
@@ -326,6 +342,9 @@ struct BrowserView: View {
                 if owned {
                     Button("Move To…") { sheet = .move(handles) }
                 }
+                if single, first.isFolder, owned {
+                    Button("Clean Up…") { sheet = .cleanup(folder: first.id, title: first.name) }
+                }
                 Button("Copy To…") { sheet = .copy(handles) }
                 Menu("Label") {
                     ForEach(NodeLabel.allCases, id: \.self) { label in
@@ -357,10 +376,16 @@ struct BrowserView: View {
                     Button("Move to Rubbish Bin", role: .destructive) { Task { await app.moveToRubbish(handles) } }
                 }
             }
-        } else if canUpload {
-            Button("New Folder…") { sheet = .newFolder }
-            Button("Upload Files…") { upload(folders: false) }
-            Button("Upload Folder…") { upload(folders: true) }
+        } else {
+            if canUpload {
+                Button("New Folder…") { sheet = .newFolder }
+                Button("Upload Files…") { upload(folders: false) }
+                Button("Upload Folder…") { upload(folders: true) }
+            }
+            if model.canCleanUp {
+                Divider()
+                Button("Clean Up This Folder…") { cleanUpCurrentFolder() }
+            }
         }
     }
 
@@ -394,6 +419,8 @@ struct BrowserView: View {
             LinkSheet(items: items)
         case let .versions(item):
             VersionsSheet(item: item)
+        case let .cleanup(folder, title):
+            CleanupSheet(engine: model.engine, folder: folder, title: title)
         }
     }
 }
