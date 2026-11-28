@@ -231,10 +231,13 @@ typedef struct mg_node_info {
     int64_t size;                  // a file's size; a folder's tree size when the listing asked for it
     int64_t created;               // Unix time
     int64_t modified;              // Unix time
+    uint64_t fingerprint;          // FNV-1a 64 of the SDK fingerprint, 0 when the node has none
     int32_t type;                  // MG_TYPE_*
     int32_t flags;                 // MG_NODE_*
     int32_t label;
     int32_t duration;              // seconds, -1 unknown
+    int32_t width;                 // video pixels, -1 unknown
+    int32_t height;                // video pixels, -1 unknown
     const char* name;
 } mg_node_info;
 

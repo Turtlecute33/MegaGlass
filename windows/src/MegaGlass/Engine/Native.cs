@@ -91,10 +91,13 @@ internal struct MgNodeInfo
     public long Size;
     public long Created;
     public long Modified;
+    public ulong Fingerprint;
     public int Type;
     public int Flags;
     public int Label;
     public int Duration;
+    public int Width;
+    public int Height;
     public nint Name;
 }
 

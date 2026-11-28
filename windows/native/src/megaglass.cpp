@@ -231,6 +231,18 @@ void EngineListener::onSyncStatsUpdated(MegaApi*, MegaSyncStats* stats)
 
 // MARK: Snapshots
 
+/// FNV-1a 64 bit. Never 0: 0 means "no fingerprint".
+static uint64_t fnv1a64(const char* text)
+{
+    uint64_t hash = 14695981039346656037ULL;
+    for (; *text; ++text)
+    {
+        hash ^= static_cast<unsigned char>(*text);
+        hash *= 1099511628211ULL;
+    }
+    return hash ? hash : 1;
+}
+
 void snapshot(MegaApi* api, MegaNode* node, mg_node_info& info, bool folderSize)
 {
     info.handle = node->getHandle();
@@ -241,8 +253,12 @@ void snapshot(MegaApi* api, MegaNode* node, mg_node_info& info, bool folderSize)
     info.size = folder ? (folderSize && api ? api->getSize(node) : 0) : node->getSize();
     info.created = node->getCreationTime();
     info.modified = node->getModificationTime();
+    const char* fp = node->getFingerprint();  // the node keeps it
+    info.fingerprint = fp && *fp ? fnv1a64(fp) : 0;
     info.label = node->getLabel();
     info.duration = node->getDuration();
+    info.width = node->getWidth();
+    info.height = node->getHeight();
     int flags = folder ? MG_NODE_FOLDER : MG_NODE_FILE;
     if (node->hasThumbnail()) flags |= MG_NODE_HAS_THUMBNAIL;
     if (node->hasPreview()) flags |= MG_NODE_HAS_PREVIEW;

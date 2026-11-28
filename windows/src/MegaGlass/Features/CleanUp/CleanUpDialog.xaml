@@ -30,6 +30,7 @@
                     <Button Click="OnQuickClick" Content="Short videos" Tag="videos" />
                     <Button Click="OnQuickClick" Content="Large files" Tag="large" />
                     <Button Click="OnQuickClick" Content="Old files" Tag="old" />
+                    <Button Click="OnQuickClick" Content="Duplicates" Tag="duplicates" />
                 </StackPanel>
 
                 <Grid ColumnSpacing="12" RowSpacing="0">
@@ -68,7 +69,14 @@
                     <TextBox x:Name="NameBox" Grid.Row="1" Grid.Column="2" Header="Name contains" TextChanged="OnFilterText" />
                 </Grid>
 
-                <CheckBox x:Name="SubfoldersBox" Click="OnFilterClick" Content="Include subfolders" IsChecked="True" />
+                <StackPanel Orientation="Horizontal" Spacing="24">
+                    <CheckBox x:Name="SubfoldersBox" Click="OnFilterClick" Content="Include subfolders" IsChecked="True" />
+                    <CheckBox
+                        x:Name="DuplicatesBox"
+                        Click="OnFilterClick"
+                        Content="Only duplicates"
+                        ToolTipService.ToolTip="Files with the same content and date. The oldest copy of each file stays." />
+                </StackPanel>
             </StackPanel>
 
             <Grid ColumnSpacing="8">
@@ -124,6 +132,12 @@
                                         TextTrimming="CharacterEllipsis"
                                         TextWrapping="NoWrap"
                                         Visibility="{x:Bind FolderVisibility}" />
+                                    <TextBlock
+                                        Style="{StaticResource SecondaryTextStyle}"
+                                        Text="{x:Bind CopyText}"
+                                        TextTrimming="CharacterEllipsis"
+                                        TextWrapping="NoWrap"
+                                        Visibility="{x:Bind CopyVisibility}" />
                                 </StackPanel>
                                 <TextBlock
                                     Grid.Column="3"

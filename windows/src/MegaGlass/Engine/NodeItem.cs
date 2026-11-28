@@ -36,13 +36,19 @@ public sealed record NodeItem
     public string KindTitle { get; init; } = "";
     /// Length of a video or audio file in seconds; 0 when it is not known.
     public int Duration { get; init; }
+    /// Size of a video in pixels; 0 when it is not known.
+    public int Width { get; init; }
+    public int Height { get; init; }
+    /// A hash of the MEGA fingerprint (size, content samples, date). Equal: the same file. 0: none.
+    public ulong Fingerprint { get; init; }
 
     public string FileExtension => Path.GetExtension(Name).TrimStart('.').ToLowerInvariant();
     public bool IsShared => IsOutShare || IsInShare;
     public string SizeText => IsFolder && Size <= 0 ? "–" : Format.Bytes(Size);
     public string ModifiedText => Format.Date(Modified);
 
-    public static NodeItem Make(ulong id, string name, bool isFolder = false, long size = 0, DateTimeOffset? modified = null)
+    public static NodeItem Make(ulong id, string name, bool isFolder = false, long size = 0, DateTimeOffset? modified = null,
+                                ulong fingerprint = 0)
     {
         string clean = LocalFileSafety.DisplayName(name);
         string ext = Path.GetExtension(clean).TrimStart('.').ToLowerInvariant();
@@ -51,7 +57,7 @@ public sealed record NodeItem
         return new NodeItem
         {
             Id = id, Name = clean, IsFolder = isFolder, Size = size, Modified = date, Created = date,
-            Kind = kind, KindTitle = FileKinds.Title(kind, ext),
+            Kind = kind, KindTitle = FileKinds.Title(kind, ext), Fingerprint = fingerprint,
         };
     }
 
@@ -86,6 +92,9 @@ public sealed record NodeItem
             RestoreHandle = info.RestoreHandle,
             // From the file's media attributes, decrypted with its key: no download.
             Duration = kind.IsStreamable() ? Math.Max(0, info.Duration) : 0,
+            Width = kind == FileKind.Video ? Math.Max(0, info.Width) : 0,
+            Height = kind == FileKind.Video ? Math.Max(0, info.Height) : 0,
+            Fingerprint = folder ? 0 : info.Fingerprint,
         };
     }
 

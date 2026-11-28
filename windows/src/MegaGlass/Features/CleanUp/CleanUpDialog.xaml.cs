@@ -101,6 +101,7 @@ public sealed partial class CleanUpDialog : ContentDialog
         LongerThanSeconds = Number(LongerBox),
         NotChangedDays = Number(OlderBox) is { } days ? (int)Math.Clamp(Math.Ceiling(days), 1, 36500) : null,
         Name = NameBox.Text,
+        DuplicatesOnly = DuplicatesBox.IsChecked == true,
     };
 
     /// A number above zero, or null (no rule).
@@ -119,6 +120,7 @@ public sealed partial class CleanUpDialog : ContentDialog
         LongerBox.Text = NumberText(filter.LongerThanSeconds);
         OlderBox.Text = NumberText(filter.NotChangedDays);
         NameBox.Text = filter.Name;
+        DuplicatesBox.IsChecked = filter.DuplicatesOnly;
         applying = false;
         Refresh();
     }
@@ -134,6 +136,7 @@ public sealed partial class CleanUpDialog : ContentDialog
             "videos" => CleanUpFilter.ShortVideos,
             "large" => CleanUpFilter.LargeFiles,
             "old" => CleanUpFilter.OldFiles,
+            "duplicates" => CleanUpFilter.Duplicates,
             _ => new CleanUpFilter(),
         });
     }
@@ -153,8 +156,8 @@ public sealed partial class CleanUpDialog : ContentDialog
     {
         if (!scanned || step != Step.Review) return;
         var filter = ReadFilter();
-        var matches = CleanUpFilter.Apply(candidates, filter, DateTimeOffset.Now);
-        rows = matches.Select(m => new CleanUpRow(m)).ToList();
+        var result = CleanUpFilter.Find(candidates, filter, DateTimeOffset.Now);
+        rows = result.Matches.Select(m => new CleanUpRow(m, result.Originals.GetValueOrDefault(m.Handle))).ToList();
         foreach (var row in rows) row.PropertyChanged += OnRowChanged;
         ResultList.ItemsSource = rows;
         EmptyText.Text = filter.HasRule ? "No files match." : "Choose a filter to find files.";
