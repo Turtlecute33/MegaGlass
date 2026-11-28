@@ -25,6 +25,8 @@ Compose with Material 3 Expressive for the interface. Chat and calls are not inc
 ## Features
 
 - **Cloud drive**: browse, search, sort, label, move, copy and rename files and folders.
+- **Clean up**: find the files in a folder by type, size, video length, date and name (for
+  example, videos shorter than 30 seconds), then move them to the rubbish bin.
 - **Fast transfers**: 8 parallel connections in each direction and larger requests on devices
   with more RAM.
 - **Photos**: timeline, albums and camera uploads.

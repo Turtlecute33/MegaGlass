@@ -58,7 +58,7 @@ class NodeActionsTest {
             ),
             One(
                 "own folder", item(folder = true), NodeContext.CLOUD, 3,
-                listOf(INFO, FAVOURITE, DOWNLOAD, OFFLINE, GET_LINK, SHARE_FOLDER, RENAME, MOVE, COPY, HIDE, RUBBISH),
+                listOf(INFO, FAVOURITE, DOWNLOAD, OFFLINE, GET_LINK, SHARE_FOLDER, RENAME, MOVE, COPY, CLEAN_UP, HIDE, RUBBISH),
             ),
             One(
                 "own taken down file", item(exported = true, takenDown = true), NodeContext.CLOUD, 1,
@@ -78,11 +78,23 @@ class NodeActionsTest {
             ),
             One(
                 "full access share root", item(MegaShare.ACCESS_FULL, folder = true, shareRoot = true), NodeContext.INCOMING, 1,
-                listOf(INFO, DOWNLOAD, OFFLINE, RENAME, COPY, LEAVE_SHARE),
+                listOf(INFO, DOWNLOAD, OFFLINE, RENAME, COPY, CLEAN_UP, LEAVE_SHARE),
             ),
             One(
                 "read-only share root", item(MegaShare.ACCESS_READ, folder = true, shareRoot = true), NodeContext.INCOMING, 1,
                 listOf(INFO, DOWNLOAD, OFFLINE, COPY, LEAVE_SHARE),
+            ),
+            One(
+                "full access folder", item(MegaShare.ACCESS_FULL, folder = true), NodeContext.INCOMING, 1,
+                listOf(INFO, DOWNLOAD, OFFLINE, RENAME, COPY, CLEAN_UP, RUBBISH),
+            ),
+            One(
+                "read-write folder", item(MegaShare.ACCESS_READWRITE, folder = true), NodeContext.INCOMING, 1,
+                listOf(INFO, DOWNLOAD, OFFLINE, COPY),
+            ),
+            One(
+                "own folder in search", item(folder = true), NodeContext.SEARCH, 1,
+                listOf(INFO, FAVOURITE, DOWNLOAD, OFFLINE, GET_LINK, SHARE_FOLDER, RENAME, MOVE, COPY, HIDE, RUBBISH),
             ),
             One("rubbish bin file", item(exported = true), NodeContext.RUBBISH, 3, listOf(INFO, RESTORE, DELETE)),
             One("backups file", item(), NodeContext.BACKUPS, 3, listOf(INFO, DOWNLOAD, OFFLINE, COPY, SEND, OPEN_WITH)),

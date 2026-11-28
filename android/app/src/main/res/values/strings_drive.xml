@@ -187,4 +187,54 @@
     <string name="delete_previous_versions_text">Only the current version stays. You cannot undo this.</string>
     <string name="delete_version">Delete this version?</string>
     <string name="delete_version_text">The version does not go to the Rubbish bin. You cannot undo this.</string>
+    <string name="action_clean_up">Clean up…</string>
+    <string name="clean_up_this_folder">Clean up this folder…</string>
+    <string name="clean_up_title">Clean up</string>
+    <string name="clean_up_reading">Reading the folder… %1$d files</string>
+    <string name="clean_up_try_again">Try again</string>
+    <string name="clean_up_images">Images</string>
+    <string name="clean_up_short_videos">Short videos</string>
+    <string name="clean_up_large_files">Large files</string>
+    <string name="clean_up_old_files">Old files</string>
+    <string name="clean_up_file_types">File types</string>
+    <string name="clean_up_group_images">Images</string>
+    <string name="clean_up_group_videos">Videos</string>
+    <string name="clean_up_group_audio">Audio</string>
+    <string name="clean_up_group_documents">Documents</string>
+    <string name="clean_up_group_archives">Archives</string>
+    <string name="clean_up_group_other">Other</string>
+    <string name="clean_up_subfolders">Include subfolders</string>
+    <string name="clean_up_larger_than">Larger than (MB)</string>
+    <string name="clean_up_smaller_than">Smaller than (MB)</string>
+    <string name="clean_up_shorter_than">Shorter than (s)</string>
+    <string name="clean_up_longer_than">Longer than (s)</string>
+    <string name="clean_up_not_changed">Not changed in (days)</string>
+    <string name="clean_up_name_contains">Name contains</string>
+    <string name="clean_up_choose_filter">Choose a filter to find files.</string>
+    <string name="clean_up_no_match">No files match.</string>
+    <string name="clean_up_select_all">Select all</string>
+    <string name="clean_up_select_none">Select none</string>
+    <string name="clean_up_summary">%1$s · %2$s</string>
+    <string name="clean_up_move">Move to rubbish bin</string>
+    <string name="clean_up_moving">Moving %1$d of %2$d…</string>
+    <plurals name="clean_up_confirm_text">
+        <item quantity="one">It uses %2$s. You can restore it from the rubbish bin. To free the space, empty the rubbish bin.</item>
+        <item quantity="other">They use %2$s. You can restore them from the rubbish bin. To free the space, empty the rubbish bin.</item>
+    </plurals>
+    <plurals name="clean_up_n_files">
+        <item quantity="one">%d file</item>
+        <item quantity="other">%d files</item>
+    </plurals>
+    <plurals name="clean_up_confirm_title">
+        <item quantity="one">Move %d file to the rubbish bin?</item>
+        <item quantity="other">Move %d files to the rubbish bin?</item>
+    </plurals>
+    <plurals name="clean_up_done">
+        <item quantity="one">Moved %d file to the rubbish bin</item>
+        <item quantity="other">Moved %d files to the rubbish bin</item>
+    </plurals>
+    <plurals name="clean_up_moved_before_error">
+        <item quantity="one">%d file moved before the error.</item>
+        <item quantity="other">%d files moved before the error.</item>
+    </plurals>
 </resources>

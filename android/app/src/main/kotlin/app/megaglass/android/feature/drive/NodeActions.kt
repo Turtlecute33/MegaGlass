@@ -75,6 +75,7 @@ import app.megaglass.android.ui.components.rememberDialogAllowed
 import app.megaglass.android.ui.components.rememberStorageAccess
 import app.megaglass.android.ui.components.subtitle
 import app.megaglass.android.ui.nav.AppNavigator
+import app.megaglass.android.ui.nav.CleanUp
 import app.megaglass.android.ui.nav.LocalNavigator
 import app.megaglass.android.ui.nav.NodeInfo
 import app.megaglass.android.ui.nav.Versions
@@ -101,6 +102,7 @@ enum class NodeAction(@StringRes val label: Int, @DrawableRes val icon: Int, val
     MOVE(R.string.action_move, R.drawable.ic_drive_file_move),
     COPY(R.string.action_copy, R.drawable.ic_content_copy),
     VERSIONS(R.string.action_versions, R.drawable.ic_history),
+    CLEAN_UP(R.string.action_clean_up, R.drawable.ic_cleaning_services),
     FAVOURITE(R.string.action_favourite, R.drawable.ic_star),
     UNFAVOURITE(R.string.action_unfavourite, R.drawable.ic_star_fill),
     HIDE(R.string.action_hide, R.drawable.ic_visibility_off),
@@ -138,6 +140,7 @@ fun actionsFor(item: NodeItem, context: NodeContext, versions: Int): List<NodeAc
     if (own) list += NodeAction.MOVE
     list += NodeAction.COPY
     if (!item.isFolder && versions > 1) list += NodeAction.VERSIONS
+    if (item.isFolder && full && (context == NodeContext.CLOUD || context == NodeContext.INCOMING)) list += NodeAction.CLEAN_UP
     if (own) list += if (item.isSensitive) NodeAction.UNHIDE else NodeAction.HIDE
     if (item.isShareRoot) list += NodeAction.LEAVE_SHARE
     // The SDK cannot move the root of an incoming share; Leave share removes it.
@@ -198,6 +201,7 @@ class NodeActionsState internal constructor(
         when (action) {
             NodeAction.INFO -> navigator.navigate(NodeInfo(items.first().handle))
             NodeAction.VERSIONS -> navigator.navigate(Versions(items.first().handle))
+            NodeAction.CLEAN_UP -> navigator.navigate(CleanUp(items.first().handle))
             NodeAction.DOWNLOAD -> storage.ensure {
                 launch {
                     graph.transfers.download(nodes.topLevel(handles), graph.files.downloadDir(graph.settings.current))

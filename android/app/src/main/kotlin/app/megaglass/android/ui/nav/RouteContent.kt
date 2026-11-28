@@ -7,6 +7,7 @@ import app.megaglass.android.feature.contacts.ContactRequestsScreen
 import app.megaglass.android.feature.contacts.ContactsScreen
 import app.megaglass.android.feature.drive.BackupsScreen
 import app.megaglass.android.feature.drive.CategoryScreen
+import app.megaglass.android.feature.drive.CleanUpScreen
 import app.megaglass.android.feature.drive.FavouritesScreen
 import app.megaglass.android.feature.drive.FolderScreen
 import app.megaglass.android.feature.drive.NodeInfoScreen
@@ -59,6 +60,7 @@ fun RouteContent(route: Route) {
         Favourites -> FavouritesScreen()
         is NodeInfo -> NodeInfoScreen(route)
         is Versions -> VersionsScreen(route)
+        is CleanUp -> CleanUpScreen(route)
         Transfers -> TransfersScreen()
         Offline -> OfflineScreen(null)
         is OfflineFolder -> OfflineScreen(route.path)

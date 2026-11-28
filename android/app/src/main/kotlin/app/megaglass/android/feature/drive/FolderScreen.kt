@@ -60,6 +60,7 @@ import app.megaglass.android.ui.components.NodeCollection
 import app.megaglass.android.ui.components.TextInputDialog
 import app.megaglass.android.ui.components.invalidNameError
 import app.megaglass.android.ui.nav.Backups
+import app.megaglass.android.ui.nav.CleanUp
 import app.megaglass.android.ui.nav.Folder
 import app.megaglass.android.ui.nav.LocalNavigator
 import app.megaglass.android.ui.nav.MediaSource
@@ -105,6 +106,7 @@ private fun DriveFolder(mode: DriveMode, handle: Long) {
     val title = if (state.isRoot) rootTitle else state.title
     val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     val isTopLevelTab = mode == DriveMode.CLOUD && state.isRoot
+    val canCleanUp = mode == DriveMode.CLOUD && state.access >= nz.mega.sdk.MegaShare.ACCESS_FULL && state.items != null
 
     Scaffold(
         modifier = Modifier.nestedScroll(scroll.nestedScrollConnection),
@@ -132,16 +134,21 @@ private fun DriveFolder(mode: DriveMode, handle: Long) {
                             if (mode == DriveMode.RUBBISH && !state.items.isNullOrEmpty()) {
                                 IconAction(R.drawable.ic_delete_forever, stringResource(R.string.empty_rubbish), { confirmEmpty = true })
                             }
-                            if (isTopLevelTab) {
+                            if (isTopLevelTab || canCleanUp) {
                                 Box {
                                     IconAction(R.drawable.ic_more_vert, stringResource(R.string.more), { overflow = true })
                                     DropdownMenu(expanded = overflow, onDismissRequest = { overflow = false }) {
-                                        DropdownMenuItem(
+                                        if (canCleanUp) DropdownMenuItem(
+                                            text = { Text(stringResource(R.string.clean_up_this_folder)) },
+                                            leadingIcon = { Icon(painterResource(R.drawable.ic_cleaning_services), null) },
+                                            onClick = { overflow = false; nav.navigate(CleanUp(vm.rootHandle)) },
+                                        )
+                                        if (isTopLevelTab) DropdownMenuItem(
                                             text = { Text(stringResource(R.string.rubbish_bin)) },
                                             leadingIcon = { Icon(painterResource(R.drawable.ic_delete), null) },
                                             onClick = { overflow = false; nav.navigate(Rubbish()) },
                                         )
-                                        DropdownMenuItem(
+                                        if (isTopLevelTab) DropdownMenuItem(
                                             text = { Text(stringResource(R.string.backups)) },
                                             leadingIcon = { Icon(painterResource(R.drawable.ic_backup), null) },
                                             onClick = { overflow = false; nav.navigate(Backups()) },

@@ -5,12 +5,15 @@ import app.megaglass.android.core.storage.SortOrder
 import app.megaglass.android.core.storage.availableName
 import app.megaglass.android.core.storage.displayName
 import app.megaglass.android.core.storage.isOutdatedCopy
+import app.megaglass.android.core.util.FileType
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -181,9 +184,14 @@ class NodeRepository(private val mega: Mega) {
     }
 
     suspend fun moveToRubbish(handles: Collection<Long>) = io {
+        moveNodesToRubbish(topLevel(handles).map(::require))
+    }
+
+    /** Moves [nodes] to the Rubbish bin. [onMoved] gets the handle of each node after it moved. */
+    private suspend fun moveNodesToRubbish(nodes: List<MegaNode>, onMoved: (Long) -> Unit = {}) {
         val dest = require(rubbishHandle)
         val used = HashSet<String>()
-        val planned = topLevel(handles).map(::require).map { node ->
+        val planned = nodes.map { node ->
             // Across share boundaries the SDK uses copy-delete, which can overwrite a file in the
             // target. Preserve existing trash entries with a distinct target name. An ordinary
             // same-account move (null) retains the node and permits duplicate names.
@@ -194,7 +202,59 @@ class NodeRepository(private val mega: Mega) {
         }
         batched(planned) { (node, name) ->
             if (name != null) api.await { moveNode(node, dest, name, it) } else api.await { moveNode(node, dest, it) }
+            onMoved(node.handle)
         }
+    }
+
+    /**
+     * Clean Up: moves the files in [handles] to the Rubbish bin. A file that is gone or already in
+     * the Rubbish bin is skipped. [onMoved] gets the handle of each file after it moved. Returns
+     * the number of files that moved.
+     */
+    suspend fun cleanUpToRubbish(handles: Collection<Long>, onMoved: (Long) -> Unit): Int = io {
+        val live = handles.distinct().mapNotNull { api.getNodeByHandle(it) }
+            .filter { it.isFile && !api.isInRubbish(it) }
+        moveNodesToRubbish(live, onMoved)
+        live.size
+    }
+
+    /**
+     * Clean Up: every file in the tree of [folder], with the same hidden filter as [children].
+     * [onProgress] gets the number of files found so far. Stops when the coroutine is cancelled.
+     */
+    suspend fun cleanUpScan(folder: Long, showHidden: Boolean, onProgress: (Int) -> Unit): List<CleanUpFile> = io {
+        val start = require(folder)
+        val startInherited = folder != rootHandle && api.isSensitiveInherited(start)
+        val out = ArrayList<CleanUpFile>()
+        // Folder, its path from the start folder, and whether it is hidden by a parent.
+        val pending = ArrayDeque<Triple<MegaNode, List<String>, Boolean>>()
+        pending.add(Triple(start, emptyList(), startInherited))
+        while (pending.isNotEmpty()) {
+            currentCoroutineContext().ensureActive()
+            val (dir, names, inherited) = pending.removeLast()
+            val path = names.joinToString("/")
+            for (child in api.getChildren(dir, MegaApiJava.ORDER_NONE)) {
+                if (!showHidden && !inherited && child.isMarkedSensitive) continue
+                if (child.isFolder) {
+                    pending.add(Triple(child, names + displayName(child.name ?: ""), inherited))
+                } else if (child.isFile) {
+                    val name = displayName(child.name ?: "")
+                    out += CleanUpFile(
+                        handle = child.handle,
+                        name = name,
+                        kind = FileType.of(name),
+                        size = child.size,
+                        modified = child.modificationTime,
+                        duration = child.duration,
+                        path = path,
+                        depth = names.size,
+                        hasThumbnail = child.hasThumbnail(),
+                    )
+                }
+            }
+            onProgress(out.size)
+        }
+        out
     }
 
     suspend fun deletePermanently(handles: Collection<Long>) = forEach(handles) { node ->

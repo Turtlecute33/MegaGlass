@@ -44,6 +44,8 @@ data class Category(val category: Int) : Route
 data object Favourites : Route
 data class NodeInfo(val handle: Long) : Route
 data class Versions(val handle: Long) : Route
+/** Clean Up for the folder [handle]. */
+data class CleanUp(val handle: Long) : Route
 data object Transfers : Route
 data object Offline : Route
 /** A folder inside an offline folder. */
