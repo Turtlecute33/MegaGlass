@@ -30,6 +30,8 @@ public sealed class Listing
     public bool CanWrite { get; set; }
     public bool CanModify { get; set; }
     public bool IsRubbish { get; set; }
+    /// The folder is in the user's own Cloud Drive (not Backups, the Rubbish Bin or an incoming share).
+    public bool IsCloudDrive { get; set; }
     public bool Missing { get; set; }
     public string? ErrorMessage { get; set; }
 
@@ -87,6 +89,7 @@ public sealed partial class BrowserModel : ObservableObject
     [ObservableProperty] public partial bool IsMissing { get; private set; }
     [ObservableProperty, NotifyPropertyChangedFor(nameof(CanUpload))] public partial bool CanWrite { get; private set; }
     [ObservableProperty] public partial bool CanModify { get; private set; }
+    [ObservableProperty] public partial bool IsCloudDrive { get; private set; }
     [ObservableProperty, NotifyPropertyChangedFor(nameof(CanUpload))] public partial bool IsRubbish { get; private set; }
     [ObservableProperty, NotifyPropertyChangedFor(nameof(CanUpload), nameof(Title))] public partial bool IsSearching { get; private set; }
     [ObservableProperty] public partial IReadOnlySet<ulong> Selection { get; set; } = new HashSet<ulong>();
@@ -152,6 +155,9 @@ public sealed partial class BrowserModel : ObservableObject
     public bool CanGoUp => Crumbs.Count > 1;
     public bool IsFolderLink => kind == MegaEngine.EngineKind.FolderLink;
     public bool RemembersViews => views is not null;
+    /// Clean Up: your own Cloud Drive with full access, the same rule as "Move to Rubbish Bin".
+    public bool CanCleanUp => kind == MegaEngine.EngineKind.Account && CanModify && IsCloudDrive && !IsRubbish && !IsSearching && CurrentFolder is not null;
+
     /// Uploads and new folders: a writable account folder, not the Rubbish Bin or search results.
     public bool CanUpload => kind == MegaEngine.EngineKind.Account && CanWrite && !IsRubbish && !IsSearching && CurrentFolder is not null;
 
@@ -230,6 +236,7 @@ public sealed partial class BrowserModel : ObservableObject
         itemIds = [];
         Crumbs = [];
         CanWrite = false;
+        IsCloudDrive = false;
         CanModify = false;
         IsRubbish = false;
         IsMissing = false;
@@ -324,6 +331,7 @@ public sealed partial class BrowserModel : ObservableObject
         itemIds = listing.Items.Select(i => i.Id).ToHashSet();
         Crumbs = listing.Crumbs;
         CanWrite = listing.CanWrite;
+        IsCloudDrive = listing.IsCloudDrive;
         CanModify = listing.CanModify;
         IsRubbish = listing.IsRubbish;
         KeepSelectionOfItems();
@@ -524,6 +532,7 @@ public sealed partial class BrowserModel : ObservableObject
                 var ancestors = engine.AncestorsNow(folder.Handle);
                 listing.Crumbs = CrumbsOf(ancestors, engine.VaultHandleNow, rootTitle);
                 listing.SetAccess(engine.AccessLevelNow(folder.Handle));
+                listing.IsCloudDrive = ancestors.LastOrDefault()?.NodeType == Native.TypeRoot;
                 listing.IsRubbish = ancestors.FirstOrDefault()?.NodeType == Native.TypeRubbish || engine.IsInRubbishNow(folder.Handle);
                 break;
             case Location.IncomingShares:

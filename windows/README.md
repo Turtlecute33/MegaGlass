@@ -30,6 +30,9 @@ Also on macOS: [MegaGlass-macOS](https://github.com/Turtlecute33/MegaGlass-macOS
 
 - **Cloud Drive**: list and grid views, thumbnails, search, sort, labels, favourites, Recents,
   Backups, Rubbish Bin and file versions, with a details pane as in File Explorer.
+- **Clean Up**: find the files in a folder and its subfolders by type, size, video or audio
+  length, date and name (for example, videos shorter than 30 seconds). Check the list, then move
+  the files to the Rubbish Bin.
 - **Fast transfers**: 8 connections in each direction and hardware AES (AES-NI). Pause, resume,
   retry and move to top. Drag files and folders from File Explorer to upload them.
 - **Previews**: images, video and audio streaming, PDF and text, in their own windows.

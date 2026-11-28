@@ -2,6 +2,7 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
 using MegaGlass.Engine;
+using MegaGlass.Features.CleanUp;
 using MegaGlass.Features.Settings;
 using MegaGlass.Model;
 using MegaGlass.UI;
@@ -54,7 +55,7 @@ public sealed partial class BrowserPage : UserControl
         InitializeComponent();
         commands =
         [
-            NewFolderCommand, UploadCommand, EmptyRubbishCommand, DownloadAllCommand, ImportAllCommand,
+            NewFolderCommand, UploadCommand, CleanUpCommand, EmptyRubbishCommand, DownloadAllCommand, ImportAllCommand,
             SelectionSeparator, DownloadCommand, CopyLinkCommand, RenameCommand, RestoreCommand, DeleteCommand,
             ViewSeparator, SortCommand, ViewCommand, DetailsCommand,
         ];
@@ -151,7 +152,7 @@ public sealed partial class BrowserPage : UserControl
                 UpdateState();
                 break;
             case nameof(BrowserModel.CanWrite) or nameof(BrowserModel.CanModify) or nameof(BrowserModel.IsRubbish)
-                or nameof(BrowserModel.CanUpload):
+                or nameof(BrowserModel.CanUpload) or nameof(BrowserModel.IsCloudDrive):
                 UpdateSelectionViews();
                 UpdateState();
                 break;
@@ -573,6 +574,7 @@ public sealed partial class BrowserPage : UserControl
         ToolTipService.SetToolTip(DeleteCommand, model.IsRubbish ? "Delete permanently (Delete)" : "Move to Rubbish Bin (Delete)");
         ShowCommands(command =>
             ReferenceEquals(command, NewFolderCommand) || ReferenceEquals(command, UploadCommand) ? model.CanUpload
+            : ReferenceEquals(command, CleanUpCommand) ? model.CanCleanUp
             : ReferenceEquals(command, EmptyRubbishCommand) ? account && model.IsRubbish && !model.IsSearching
             : ReferenceEquals(command, DownloadAllCommand) ? !account
             : ReferenceEquals(command, ImportAllCommand) ? !account && app.Session.IsSignedIn
@@ -697,6 +699,7 @@ public sealed partial class BrowserPage : UserControl
         // As File Explorer: Ctrl+F and Ctrl+E go to the search box.
         Key(VirtualKey.F, VirtualKeyModifiers.Control, FocusSearch);
         Key(VirtualKey.E, VirtualKeyModifiers.Control, FocusSearch);
+        Key(VirtualKey.K, VirtualKeyModifiers.Control | VirtualKeyModifiers.Shift, OpenCleanUpForFolder);
     }
 
     private void FocusSearch()
@@ -864,6 +867,7 @@ public sealed partial class BrowserPage : UserControl
                     model.Selection = handles.ToHashSet();
                     settings.ShowInspector = true;
                 }, "Alt+Shift+P"));
+                if (folder && model.CanCleanUp) list.Add(Item("Clean Up…", Glyphs.Wand, () => OpenCleanUp(first.Id, first.Name)));
                 if (owned)
                 {
                     list.Add(new MenuFlyoutSeparator());
@@ -878,6 +882,11 @@ public sealed partial class BrowserPage : UserControl
                 list.Add(Item("New folder…", BrowserGlyphs.NewFolder, () => NewFolder().Forget(), "Ctrl+Shift+N"));
                 list.Add(Item("Upload files…", Glyphs.Upload, () => Upload(folders: false), "Ctrl+U"));
                 list.Add(Item("Upload folder…", Glyphs.Upload, () => Upload(folders: true), "Ctrl+Shift+U"));
+                list.Add(new MenuFlyoutSeparator());
+            }
+            if (model.CanCleanUp)
+            {
+                list.Add(Item("Clean Up This Folder…", Glyphs.Wand, OpenCleanUpForFolder, "Ctrl+Shift+K"));
                 list.Add(new MenuFlyoutSeparator());
             }
             // As the background menu of File Explorer.
@@ -993,6 +1002,18 @@ public sealed partial class BrowserPage : UserControl
         if (XamlRoot is { } root) Dialogs.Show(dialog, root).Forget();
     }
 
+    /// Clean Up for the folder that is open.
+    private void OpenCleanUpForFolder()
+    {
+        if (model.CurrentFolder is { } folder) OpenCleanUp(folder, model.Crumbs.LastOrDefault()?.Title ?? "this folder");
+    }
+
+    private void OpenCleanUp(ulong folder, string name)
+    {
+        if (!model.CanCleanUp) return;
+        ShowDialog(new CleanUpDialog(app, folder, name));
+    }
+
     private async Task NewFolder()
     {
         if (!model.CanUpload || XamlRoot is not { } root) return;
@@ -1081,6 +1102,7 @@ public sealed partial class BrowserPage : UserControl
     }
 
     private void OnNewFolderClick(object sender, RoutedEventArgs e) => NewFolder().Forget();
+    private void OnCleanUpClick(object sender, RoutedEventArgs e) => OpenCleanUpForFolder();
     private void OnUploadFilesClick(object sender, RoutedEventArgs e) => Upload(folders: false);
     private void OnUploadFolderClick(object sender, RoutedEventArgs e) => Upload(folders: true);
 

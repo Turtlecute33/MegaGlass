@@ -144,6 +144,15 @@
                     </MenuFlyout>
                 </AppBarButton.Flyout>
             </AppBarButton>
+            <AppBarButton
+                x:Name="CleanUpCommand"
+                Click="OnCleanUpClick"
+                Label="Clean Up This Folder…"
+                ToolTipService.ToolTip="Clean Up This Folder (Ctrl+Shift+K)">
+                <AppBarButton.Icon>
+                    <FontIcon Glyph="&#xE945;" />
+                </AppBarButton.Icon>
+            </AppBarButton>
             <AppBarButton x:Name="EmptyRubbishCommand" Click="OnEmptyRubbishClick" Label="Empty Rubbish Bin">
                 <AppBarButton.Icon>
                     <FontIcon Glyph="&#xE74D;" />
