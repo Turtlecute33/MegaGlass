@@ -19,7 +19,39 @@ class CleanUpFilterTest {
         modified: Long = now - 10 * day,
         duration: Int = -1,
         depth: Int = 0,
-    ) = CleanUpFile(nextHandle++, name, kind, size, modified, duration, path = "", depth = depth)
+        width: Int = 0,
+        height: Int = 0,
+    ) = CleanUpFile(nextHandle++, name, kind, size, modified, duration, path = "", depth = depth, width = width, height = height)
+
+    private val megabyte = 1_000_000L
+
+    private fun video(size: Long, duration: Int, width: Int = 0, height: Int = 0) =
+        file("v.mkv", FileType.VIDEO, size = size, duration = duration, width = width, height = height)
+
+    /** A 10-minute video that an uploader stored as 12 seconds (it read only the start). */
+    @Test fun lengthThatNoRealFileCanHaveIsNotKnown() {
+        val stored = video(400 * megabyte, 12, 1920, 1080)
+        val clip = video(25 * megabyte, 12, 1920, 1080)
+        val phone4k = video(140 * megabyte, 20, 3840, 2160)
+        assertEquals(listOf(null, 12, 20), listOf(stored, clip, phone4k).map { it.length })
+        val files = listOf(stored, clip, phone4k)
+        assertEquals(listOf(phone4k, clip), files.matching(CleanUpFilter(shorterThanSeconds = 30), now))
+        assertEquals(listOf(phone4k, clip), files.matching(CleanUpFilter(longerThanSeconds = 5), now))
+    }
+
+    @Test fun bitrateLimitDependsOnKindAndResolution() {
+        // No resolution: the limit of 4K video.
+        assertEquals(12, video(400 * megabyte, 12).length)
+        assertEquals(null, video(2_000 * megabyte, 12).length)
+        // A small video has a lower limit, but not below 4 Mbit/s.
+        assertEquals(5, video(2 * megabyte, 5, 320, 240).length)
+        assertEquals(null, video(40 * megabyte, 5, 640, 360).length)
+        // Audio: 20 Mbit/s at most.
+        assertEquals(180, file("song.mp3", FileType.AUDIO, size = 8 * megabyte, duration = 180).length)
+        assertEquals(null, file("podcast.mp3", FileType.AUDIO, size = 80 * megabyte, duration = 20).length)
+        // Other kinds have no length.
+        assertEquals(null, file("photo.jpg", FileType.IMAGE, size = 1, duration = 10).length)
+    }
 
     private fun CleanUpFilter.hits(f: CleanUpFile) = matches(f, now)
 

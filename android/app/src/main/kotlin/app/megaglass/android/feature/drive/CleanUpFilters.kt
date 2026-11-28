@@ -45,6 +45,7 @@ fun CleanUpFilters(filter: CleanUpFilter, enabled: Boolean, onChange: (CleanUpFi
             Quick(R.string.clean_up_short_videos, enabled) { onChange(CleanUpFilter.SHORT_VIDEOS) }
             Quick(R.string.clean_up_large_files, enabled) { onChange(CleanUpFilter.LARGE_FILES) }
             Quick(R.string.clean_up_old_files, enabled) { onChange(CleanUpFilter.OLD_FILES) }
+            Quick(R.string.clean_up_duplicates, enabled) { onChange(CleanUpFilter.DUPLICATES) }
         }
         Text(stringResource(R.string.clean_up_file_types), style = MaterialTheme.typography.labelLarge)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -60,6 +61,17 @@ fun CleanUpFilters(filter: CleanUpFilter, enabled: Boolean, onChange: (CleanUpFi
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(stringResource(R.string.clean_up_subfolders), Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
             Switch(filter.includeSubfolders, { onChange(filter.copy(includeSubfolders = it)) }, enabled = enabled)
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(stringResource(R.string.clean_up_only_duplicates), style = MaterialTheme.typography.bodyLarge)
+                Text(
+                    stringResource(R.string.clean_up_only_duplicates_hint),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Switch(filter.duplicatesOnly, { onChange(filter.copy(duplicatesOnly = it)) }, enabled = enabled)
         }
         NumberRow(R.string.clean_up_larger_than, filter.largerThanMb, R.string.clean_up_smaller_than, filter.smallerThanMb, enabled,
             { onChange(filter.copy(largerThanMb = it)) }, { onChange(filter.copy(smallerThanMb = it)) })

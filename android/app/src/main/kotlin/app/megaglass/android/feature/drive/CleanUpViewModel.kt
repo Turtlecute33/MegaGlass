@@ -6,7 +6,7 @@ import app.megaglass.android.MegaGlassApp
 import app.megaglass.android.R
 import app.megaglass.android.core.mega.CleanUpFile
 import app.megaglass.android.core.mega.CleanUpFilter
-import app.megaglass.android.core.mega.matching
+import app.megaglass.android.core.mega.cleanUp
 import app.megaglass.android.core.util.catching
 import app.megaglass.android.core.util.userMessage
 import kotlinx.coroutines.Job
@@ -26,6 +26,8 @@ data class CleanUpState(
     val filter: CleanUpFilter = CleanUpFilter(),
     /** The files that match [filter], largest first. */
     val matches: List<CleanUpFile> = emptyList(),
+    /** Copy handle to the file that stays, for the matches of the duplicates rule. */
+    val originals: Map<Long, CleanUpFile> = emptyMap(),
     /** Matches that the user cleared. A filter change clears this set. */
     val unchecked: Set<Long> = emptySet(),
     /** Files moved so far and the total, while the move runs. */
@@ -52,14 +54,17 @@ class CleanUpViewModel(private val folder: Long) : ViewModel() {
     /** The job stops when the user leaves the screen, because it runs in the scope of this ViewModel. */
     fun scan() {
         scanJob?.cancel()
-        _state.update { it.copy(files = null, scanned = 0, scanError = null, matches = emptyList(), unchecked = emptySet()) }
+        _state.update { it.copy(files = null, scanned = 0, scanError = null, matches = emptyList(), originals = emptyMap(), unchecked = emptySet()) }
         scanJob = viewModelScope.launch {
             catching {
                 val name = graph.nodes.item(folder)?.name.orEmpty()
                 _state.update { it.copy(folderName = name) }
                 graph.nodes.cleanUpScan(folder, graph.settings.current.showHidden) { n -> _state.update { it.copy(scanned = n) } }
             }.onSuccess { files ->
-                _state.update { it.copy(files = files, matches = files.matching(it.filter, now())) }
+                _state.update { st ->
+                    val r = files.cleanUp(st.filter, now())
+                    st.copy(files = files, matches = r.matches, originals = r.originals)
+                }
             }.onFailure { e ->
                 _state.update { it.copy(scanError = graph.context.resources.userMessage(e)) }
             }
@@ -67,7 +72,8 @@ class CleanUpViewModel(private val folder: Long) : ViewModel() {
     }
 
     fun setFilter(filter: CleanUpFilter) = _state.update { st ->
-        st.copy(filter = filter, matches = st.files.orEmpty().matching(filter, now()), unchecked = emptySet())
+        val r = st.files.orEmpty().cleanUp(filter, now())
+        st.copy(filter = filter, matches = r.matches, originals = r.originals, unchecked = emptySet())
     }
 
     fun toggle(file: CleanUpFile) = _state.update {
@@ -102,7 +108,8 @@ class CleanUpViewModel(private val folder: Long) : ViewModel() {
                     graph.context.resources.getQuantityString(R.plurals.clean_up_moved_before_error, done.size, done.size)
                 _state.update { cur ->
                     val files = cur.files.orEmpty().filter { it.handle !in done }
-                    cur.copy(files = files, matches = files.matching(cur.filter, now()), moving = null, moveError = text)
+                    val r = files.cleanUp(cur.filter, now())
+                    cur.copy(files = files, matches = r.matches, originals = r.originals, moving = null, moveError = text)
                 }
             }
         }

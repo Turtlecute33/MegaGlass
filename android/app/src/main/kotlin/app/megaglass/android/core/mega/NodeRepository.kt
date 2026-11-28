@@ -249,6 +249,10 @@ class NodeRepository(private val mega: Mega) {
                         path = path,
                         depth = names.size,
                         hasThumbnail = child.hasThumbnail(),
+                        width = child.width,
+                        height = child.height,
+                        fingerprint = child.fingerprint,
+                        created = child.creationTime,
                     )
                 }
             }

@@ -118,7 +118,7 @@ fun CleanUpScreen(route: CleanUp) {
                     }
                 }
                 items(state.matches, key = { it.handle }) { file ->
-                    FileRow(file, checked = file.handle !in state.unchecked, enabled = moving == null, onToggle = { vm.toggle(file) })
+                    FileRow(file, original = state.originals[file.handle], checked = file.handle !in state.unchecked, enabled = moving == null, onToggle = { vm.toggle(file) })
                 }
             }
         }
@@ -161,14 +161,13 @@ private fun SummaryRow(state: CleanUpState, enabled: Boolean, onAll: () -> Unit,
 }
 
 @Composable
-private fun FileRow(file: CleanUpFile, checked: Boolean, enabled: Boolean, onToggle: () -> Unit) {
+private fun FileRow(file: CleanUpFile, original: CleanUpFile?, checked: Boolean, enabled: Boolean, onToggle: () -> Unit) {
     val item = remember(file) { file.asItem() }
     val details = buildString {
         if (file.path.isNotEmpty()) append(file.path).append(" · ")
         append(Format.size(file.size))
-        if (file.duration > 0 && (file.kind == app.megaglass.android.core.util.FileType.VIDEO || file.kind == app.megaglass.android.core.util.FileType.AUDIO)) {
-            append(" · ").append(Format.duration(file.duration.toLong()))
-        }
+        file.length?.let { append(" · ").append(Format.duration(it.toLong())) }
+        if (original != null) append("\n").append(stringResource(R.string.clean_up_copy_of, original.fullPath))
     }
     ListItem(
         onClick = onToggle,
@@ -179,7 +178,7 @@ private fun FileRow(file: CleanUpFile, checked: Boolean, enabled: Boolean, onTog
                 NodeThumbnail(item, size = 44.dp)
             }
         },
-        supportingContent = { Text(details, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+        supportingContent = { Text(details, maxLines = if (original != null) 3 else 2, overflow = TextOverflow.Ellipsis) },
         colors = ListItemDefaults.colors(containerColor = Color.Transparent),
     ) {
         Text(file.name, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)

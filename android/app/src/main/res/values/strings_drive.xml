@@ -196,6 +196,10 @@
     <string name="clean_up_short_videos">Short videos</string>
     <string name="clean_up_large_files">Large files</string>
     <string name="clean_up_old_files">Old files</string>
+    <string name="clean_up_duplicates">Duplicates</string>
+    <string name="clean_up_only_duplicates">Only duplicates</string>
+    <string name="clean_up_only_duplicates_hint">Files with the same content and date. The oldest copy of each file stays.</string>
+    <string name="clean_up_copy_of">Copy of %1$s</string>
     <string name="clean_up_file_types">File types</string>
     <string name="clean_up_group_images">Images</string>
     <string name="clean_up_group_videos">Videos</string>
