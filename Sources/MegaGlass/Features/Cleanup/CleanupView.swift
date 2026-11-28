@@ -120,7 +120,16 @@ struct CleanupSheet: View {
             TableColumn("Name") { file in
                 HStack(spacing: 8) {
                     NodeIcon(item: file.item, store: model.engine.thumbnails, size: 22, cornerRadius: 4)
-                    Text(file.item.name).lineLimit(1).truncationMode(.middle)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(file.item.name).lineLimit(1).truncationMode(.middle)
+                        if let original = model.originals[file.id] {
+                            Text("Copy of \(original.relativePath)")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                                .truncationMode(.head)
+                        }
+                    }
                 }
             }
             .width(min: 180, ideal: 260)
@@ -136,7 +145,7 @@ struct CleanupSheet: View {
             }
             .width(min: 64, ideal: 76)
             TableColumn("Length") { file in
-                Text(file.item.duration > 0 ? Format.playtime(Double(file.item.duration)) : "")
+                Text(file.length.map { Format.playtime(Double($0)) } ?? "")
                     .monospacedDigit()
             }
             .width(min: 48, ideal: 56)
@@ -239,6 +248,7 @@ private struct CleanupFilters: View {
                 Grid(horizontalSpacing: 8, verticalSpacing: 8) {
                     GridRow { preset(.images); preset(.shortVideos) }
                     GridRow { preset(.largeFiles); preset(.oldFiles) }
+                    GridRow { preset(.duplicates).gridCellColumns(2) }
                 }
             }
             Section("File Types") {
@@ -248,6 +258,15 @@ private struct CleanupFilters: View {
                     GridRow { kind(.archives); kind(.other) }
                 }
                 Toggle("Include subfolders", isOn: $model.filter.includeSubfolders)
+            }
+            Section {
+                Toggle("Only duplicates", isOn: $model.filter.duplicatesOnly)
+            } header: {
+                Text("Duplicates")
+            } footer: {
+                Text("Files with the same content and date. The oldest copy of each file stays.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
             Section("Size") {
                 RuleRow(title: "Larger than", unit: "MB", rule: $model.filter.largerThan)

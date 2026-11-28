@@ -62,6 +62,8 @@ nonisolated struct CleanupFilter: Equatable, Sendable {
     /// Days.
     var unchangedFor = CleanupRule(value: 365)
     var nameContains = ""
+    /// Only the extra copies of files that are in the folder more than one time.
+    var duplicatesOnly = false
 
     static let megabyte = 1_000_000.0
 
@@ -70,7 +72,7 @@ nonisolated struct CleanupFilter: Equatable, Sendable {
     /// A filter with no rule matches no file: one click must not select the whole folder.
     var hasRule: Bool {
         !kinds.isEmpty || largerThan.isOn || smallerThan.isOn || shorterThan.isOn || longerThan.isOn
-            || unchangedFor.isOn || !nameTerm.isEmpty
+            || unchangedFor.isOn || !nameTerm.isEmpty || duplicatesOnly
     }
 
     func matches(_ file: CleanupFile, now: Date) -> Bool {
@@ -83,8 +85,8 @@ nonisolated struct CleanupFilter: Equatable, Sendable {
         if smallerThan.isOn, !(size < max(0, smallerThan.value) * Self.megabyte) { return false }
         if shorterThan.isOn || longerThan.isOn {
             // An unknown length is not "short": the file stays.
-            guard item.kind.isStreamable, item.duration > 0 else { return false }
-            let length = Double(item.duration)
+            guard let seconds = file.length else { return false }
+            let length = Double(seconds)
             if shorterThan.isOn, !(length < shorterThan.value) { return false }
             if longerThan.isOn, !(length > longerThan.value) { return false }
         }
@@ -102,13 +104,45 @@ nonisolated struct CleanupFilter: Equatable, Sendable {
 
     /// The files in `files` that match, in the order of `files`.
     func apply(to files: [CleanupFile], now: Date) -> [CleanupFile] {
-        guard hasRule else { return [] }
-        return files.filter { matches($0, now: now) }
+        result(for: files, now: now).matches
+    }
+
+    /// The matches, and for each duplicate the copy that stays. `matches(_:now:)` checks the rules
+    /// of one file; the duplicate rule needs all files, so it is applied here.
+    func result(for files: [CleanupFile], now: Date) -> CleanupResult {
+        guard hasRule else { return CleanupResult() }
+        guard duplicatesOnly else { return CleanupResult(matches: files.filter { matches($0, now: now) }) }
+        let originals = Self.originals(of: files.filter { includeSubfolders || $0.depth == 0 })
+        return CleanupResult(matches: files.filter { originals[$0.id] != nil && matches($0, now: now) },
+                             originals: originals)
+    }
+
+    /// Files with the same MEGA fingerprint are the same file: the engine also uses it to copy a
+    /// file instead of a new upload. In each group the oldest copy in MEGA stays. The result maps
+    /// each other copy to the one that stays.
+    static func originals(of files: [CleanupFile]) -> [UInt64: CleanupFile] {
+        var groups: [String: [CleanupFile]] = [:]
+        for file in files {
+            guard let fingerprint = file.item.fingerprint else { continue }
+            groups[fingerprint, default: []].append(file)
+        }
+        var originals: [UInt64: CleanupFile] = [:]
+        for group in groups.values where group.count > 1 {
+            guard let kept = group.min(by: CleanupFile.keptFirst) else { continue }
+            for file in group where file.id != kept.id { originals[file.id] = kept }
+        }
+        return originals
     }
 }
 
+nonisolated struct CleanupResult: Sendable {
+    var matches: [CleanupFile] = []
+    /// For each match that is a duplicate: the copy that stays.
+    var originals: [UInt64: CleanupFile] = [:]
+}
+
 nonisolated enum CleanupPreset: CaseIterable, Sendable {
-    case images, shortVideos, largeFiles, oldFiles
+    case images, shortVideos, largeFiles, oldFiles, duplicates
 
     var title: String {
         switch self {
@@ -116,6 +150,7 @@ nonisolated enum CleanupPreset: CaseIterable, Sendable {
         case .shortVideos: "Short Videos"
         case .largeFiles: "Large Files"
         case .oldFiles: "Old Files"
+        case .duplicates: "Duplicates"
         }
     }
 
@@ -125,6 +160,7 @@ nonisolated enum CleanupPreset: CaseIterable, Sendable {
         case .shortVideos: "film"
         case .largeFiles: "externaldrive"
         case .oldFiles: "clock"
+        case .duplicates: "doc.on.doc"
         }
     }
 
@@ -134,6 +170,7 @@ nonisolated enum CleanupPreset: CaseIterable, Sendable {
         case .shortVideos: "Videos shorter than 30 seconds"
         case .largeFiles: "Files larger than 100 MB"
         case .oldFiles: "Files not changed in one year"
+        case .duplicates: "Extra copies of the same file. The oldest copy stays."
         }
     }
 
@@ -146,6 +183,7 @@ nonisolated enum CleanupPreset: CaseIterable, Sendable {
             filter.shorterThan = .on(30)
         case .largeFiles: filter.largerThan = .on(100)
         case .oldFiles: filter.unchangedFor = .on(365)
+        case .duplicates: filter.duplicatesOnly = true
         }
         return filter
     }
@@ -161,6 +199,42 @@ nonisolated struct CleanupFile: Identifiable, Hashable, Sendable {
     let depth: Int
 
     var id: UInt64 { item.id }
+
+    /// "Photos/2023/IMG_1.jpg": the place of the file in the cleaned folder.
+    var relativePath: String { path.isEmpty ? item.name : path + "/" + item.name }
+
+    /// The copy of a duplicate that stays: the oldest in MEGA (an unknown date last), then the
+    /// one nearest to the top of the folder, then by path.
+    static func keptFirst(_ a: CleanupFile, _ b: CleanupFile) -> Bool {
+        let aKnown = a.item.created != .distantPast, bKnown = b.item.created != .distantPast
+        if aKnown != bKnown { return aKnown }
+        if a.item.created != b.item.created { return a.item.created < b.item.created }
+        if a.depth != b.depth { return a.depth < b.depth }
+        let paths = a.relativePath.localizedStandardCompare(b.relativePath)
+        if paths != .orderedSame { return paths == .orderedAscending }
+        return a.id < b.id
+    }
+
+    /// The length of a video or audio file in seconds, when it can be correct; nil when not known.
+    var length: Int? { Self.plausibleLength(of: item) }
+
+    /// The app that uploads a file stores its length. Some uploaders read only the start of a large
+    /// video (MEGA reads 10 MB at most), so for some formats the stored length is the length of that
+    /// start: a 10-minute video can show 12 seconds. Such a length gives a bitrate that no real file
+    /// has. Then the length is not known: no length rule can select the file.
+    static func plausibleLength(of item: NodeItem) -> Int? {
+        guard item.kind.isStreamable, item.duration > 0 else { return nil }
+        let bitrate = Double(item.size) * 8 / Double(item.duration)
+        return bitrate <= maxBitrate(of: item) ? item.duration : nil
+    }
+
+    /// Bits per second. Video: 60 bits for each pixel of a frame, each second (2 bits a pixel at
+    /// 30 frames a second), more than the H.264, HEVC, VP9 and AV1 video of cameras and phones.
+    static func maxBitrate(of item: NodeItem) -> Double {
+        if item.kind == .audio { return 20_000_000 }
+        let pixels = item.width > 0 && item.height > 0 ? item.width * item.height : 3840 * 2160
+        return max(4_000_000, Double(pixels) * 60)
+    }
 
     /// Largest first: these free the most space.
     static func largestFirst(_ a: CleanupFile, _ b: CleanupFile) -> Bool {
@@ -209,6 +283,8 @@ final class CleanupModel {
     private(set) var phase: Phase = .reading(0)
     private(set) var files: [CleanupFile] = []
     private(set) var matches: [CleanupFile] = []
+    /// For each duplicate in `matches`: the copy that stays.
+    private(set) var originals: [UInt64: CleanupFile] = [:]
     var checked: Set<UInt64> = []
     var filter = CleanupFilter() {
         didSet { if filter != oldValue { refresh() } }
@@ -235,6 +311,7 @@ final class CleanupModel {
         phase = .reading(0)
         files = []
         matches = []
+        originals = [:]
         checked = []
         let token = MEGACancelToken()
         scanToken = token
@@ -252,7 +329,7 @@ final class CleanupModel {
                 var reported = 0
                 return CleanupFile.walk(from: root, children: { handle in
                     guard let node = sdk.node(forHandle: handle) else { return [] }
-                    return sdk.nodes(sdk.children(forParent: node, order: 0)).map { NodeItem($0) }
+                    return sdk.nodes(sdk.children(forParent: node, order: 0)).map { NodeItem($0, withFingerprint: true) }
                 }, isCancelled: { token.isCancelled }, progress: { count in
                     // Not one update for each folder: a large tree has thousands.
                     guard count - reported >= 500 else { return }
@@ -296,13 +373,14 @@ final class CleanupModel {
         filterTask = Task { [weak self] in
             let found = await Self.match(files, filter: filter, now: Date())
             guard let self, !Task.isCancelled else { return }
-            matches = found
-            checked = Set(found.map(\.id))
+            matches = found.matches
+            originals = found.originals
+            checked = Set(found.matches.map(\.id))
         }
     }
 
-    @concurrent private nonisolated static func match(_ files: [CleanupFile], filter: CleanupFilter, now: Date) async -> [CleanupFile] {
-        filter.apply(to: files, now: now)
+    @concurrent private nonisolated static func match(_ files: [CleanupFile], filter: CleanupFilter, now: Date) async -> CleanupResult {
+        filter.result(for: files, now: now)
     }
 
     /// Moves the checked files to the Rubbish Bin. `done` gets the number of files moved

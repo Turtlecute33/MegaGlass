@@ -29,18 +29,25 @@ nonisolated struct NodeItem: Identifiable, Hashable, Sendable {
     let kindTitle: String
     /// Length of a video or audio file in seconds; 0 when it is not known.
     let duration: Int
+    /// Size of a video in pixels; 0 when it is not known.
+    let width: Int
+    let height: Int
+    /// The MEGA fingerprint of a file (size, content samples, modification date). Only Clean Up
+    /// reads it; other lists leave it nil.
+    let fingerprint: String?
 
     var fileExtension: String { (name as NSString).pathExtension.lowercased() }
     var isShared: Bool { isOutShare || isInShare }
 
     init(id: UInt64, name: String, isFolder: Bool = false, size: Int64 = 0,
-         modified: Date = .distantPast, duration: Int = 0) {
+         modified: Date = .distantPast, duration: Int = 0, width: Int = 0, height: Int = 0,
+         created: Date? = nil, fingerprint: String? = nil) {
         self.id = id
         self.name = LocalFileSafety.displayName(name)
         self.isFolder = isFolder
         self.size = size
         self.modified = modified
-        created = modified
+        self.created = created ?? modified
         hasThumbnail = false
         hasPreview = false
         label = 0
@@ -55,9 +62,12 @@ nonisolated struct NodeItem: Identifiable, Hashable, Sendable {
         kind = isFolder ? .folder : FileKind(extension: ext)
         kindTitle = kind.title(extension: ext)
         self.duration = kind.isStreamable ? max(0, duration) : 0
+        self.width = kind == .video ? max(0, width) : 0
+        self.height = kind == .video ? max(0, height) : 0
+        self.fingerprint = isFolder ? nil : fingerprint
     }
 
-    init(_ node: MEGANode, folderSize: Int64? = nil) {
+    init(_ node: MEGANode, folderSize: Int64? = nil, withFingerprint: Bool = false) {
         id = node.handle
         name = LocalFileSafety.displayName(node.name ?? "Untitled")
         isFolder = node.isFolder()
@@ -80,6 +90,9 @@ nonisolated struct NodeItem: Identifiable, Hashable, Sendable {
         restoreHandle = node.restoreHandle
         // From the file's media attributes, decrypted with its key: no download.
         duration = kind.isStreamable ? max(0, node.duration) : 0
+        width = kind == .video ? max(0, node.width) : 0
+        height = kind == .video ? max(0, node.height) : 0
+        fingerprint = withFingerprint && node.isFile() ? node.fingerprint.flatMap { $0.isEmpty ? nil : $0 } : nil
     }
 }
 

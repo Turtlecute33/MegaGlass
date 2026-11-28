@@ -29,8 +29,8 @@ Also on Android: [MegaGlass-Android](https://github.com/Turtlecute33/MegaGlass-A
 - **Cloud Drive**: list and grid views, thumbnails, search, sort, labels, favourites, Recents,
   Backups, Rubbish Bin and file versions.
 - **Clean Up**: find the files in a folder and its subfolders by type, size, video or audio
-  length, date and name (for example, videos shorter than 30 seconds). Check the list, then move
-  the files to the Rubbish Bin.
+  length, date and name (for example, videos shorter than 30 seconds), or find duplicate files.
+  Check the list, then move the files to the Rubbish Bin.
 - **Fast transfers**: 8 connections in each direction and hardware AES on all Apple Silicon
   chips. Pause, resume, retry and move to top.
 - **Previews**: Quick Look, and video and audio streaming.

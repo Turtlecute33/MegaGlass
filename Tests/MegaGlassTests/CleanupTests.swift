@@ -6,11 +6,16 @@ private let now = Date(timeIntervalSince1970: 1_800_000_000)
 private let day = 86_400.0
 
 private func file(_ id: UInt64, _ name: String, size: Int64 = 0, daysOld: Double? = nil, duration: Int = 0,
-                  path: String = "", depth: Int = 0) -> CleanupFile {
+                  width: Int = 0, height: Int = 0, path: String = "", depth: Int = 0,
+                  uploadedDaysAgo: Double? = nil, fingerprint: String? = nil) -> CleanupFile {
     let modified = daysOld.map { now.addingTimeInterval(-$0 * day) } ?? .distantPast
-    return CleanupFile(item: NodeItem(id: id, name: name, size: size, modified: modified, duration: duration),
+    let created = uploadedDaysAgo.map { now.addingTimeInterval(-$0 * day) } ?? .distantPast
+    return CleanupFile(item: NodeItem(id: id, name: name, size: size, modified: modified, duration: duration,
+                                      width: width, height: height, created: created, fingerprint: fingerprint),
                        path: path, depth: depth)
 }
+
+private let megabyte: Int64 = 1_000_000
 
 private func ids(_ files: [CleanupFile]) -> [UInt64] { files.map(\.id) }
 
@@ -68,6 +73,36 @@ struct CleanupFilterTests {
         filter = CleanupFilter()
         filter.longerThan = .on(600)
         #expect(ids(filter.apply(to: files, now: now)) == [3])
+    }
+
+    /// A 10-minute video that an uploader stored as 12 seconds (it read only the start).
+    @Test func aLengthThatNoRealFileCanHaveIsNotKnown() {
+        let files = [
+            file(1, "recording.mkv", size: 400 * megabyte, duration: 12, width: 1920, height: 1080),
+            file(2, "clip.mp4", size: 25 * megabyte, duration: 12, width: 1920, height: 1080),
+            file(3, "phone-4k.mov", size: 140 * megabyte, duration: 20, width: 3840, height: 2160),
+        ]
+        #expect(files.map(\.length) == [nil, 12, 20])
+        var filter = CleanupFilter()
+        filter.shorterThan = .on(30)
+        #expect(ids(filter.apply(to: files, now: now)) == [2, 3])
+        filter = CleanupFilter()
+        filter.longerThan = .on(5)
+        #expect(ids(filter.apply(to: files, now: now)) == [2, 3])
+    }
+
+    @Test func theBitrateLimitDependsOnTheKindAndTheResolution() {
+        // No resolution: the limit of 4K video.
+        #expect(file(1, "a.ts", size: 400 * megabyte, duration: 12).length == 12)
+        #expect(file(2, "b.ts", size: 2_000 * megabyte, duration: 12).length == nil)
+        // A small video has a lower limit, but not below 4 Mbit/s.
+        #expect(file(3, "c.avi", size: 2 * megabyte, duration: 5, width: 320, height: 240).length == 5)
+        #expect(file(4, "d.avi", size: 40 * megabyte, duration: 5, width: 640, height: 360).length == nil)
+        // Audio: 20 Mbit/s at most.
+        #expect(file(5, "song.mp3", size: 8 * megabyte, duration: 180).length == 180)
+        #expect(file(6, "podcast.mp3", size: 80 * megabyte, duration: 20).length == nil)
+        // Other kinds have no length.
+        #expect(file(7, "photo.jpg", size: 1, duration: 10).length == nil)
     }
 
     @Test func aFileWithNoDateNeverMatchesTheDateRule() {
@@ -128,6 +163,77 @@ struct CleanupFilterTests {
         #expect(ids(CleanupPreset.largeFiles.filter.apply(to: files, now: now)) == [3])
         #expect(ids(CleanupPreset.oldFiles.filter.apply(to: files, now: now)) == [4])
         for preset in CleanupPreset.allCases { #expect(preset.filter.includeSubfolders) }
+    }
+}
+
+struct CleanupDuplicateTests {
+    private func copy(_ id: UInt64, _ name: String, _ fingerprint: String?, uploadedDaysAgo: Double? = nil,
+                      path: String = "", depth: Int = 0) -> CleanupFile {
+        file(id, name, size: 10, path: path, depth: depth, uploadedDaysAgo: uploadedDaysAgo, fingerprint: fingerprint)
+    }
+
+    private func onlyDuplicates() -> CleanupFilter {
+        var filter = CleanupFilter()
+        filter.duplicatesOnly = true
+        return filter
+    }
+
+    @Test func theOldestCopyStaysAndTheOtherCopiesMatch() {
+        let files = [
+            copy(1, "a.jpg", "X", uploadedDaysAgo: 10), copy(2, "a (1).jpg", "X", uploadedDaysAgo: 300),
+            copy(3, "a (2).jpg", "X", uploadedDaysAgo: 20), copy(4, "b.jpg", "Y", uploadedDaysAgo: 5),
+        ]
+        let result = onlyDuplicates().result(for: files, now: now)
+        #expect(Set(ids(result.matches)) == [1, 3])
+        #expect(result.originals[1]?.id == 2 && result.originals[3]?.id == 2)
+        #expect(result.originals[2] == nil && result.originals[4] == nil)
+        #expect(CleanupPreset.duplicates.filter.hasRule)
+        #expect(Set(ids(CleanupPreset.duplicates.filter.apply(to: files, now: now))) == [1, 3])
+    }
+
+    @Test func aFileWithNoFingerprintIsNeverADuplicate() {
+        let files = [copy(1, "a.jpg", nil), copy(2, "a.jpg", nil), copy(3, "c.jpg", "Z")]
+        #expect(onlyDuplicates().apply(to: files, now: now).isEmpty)
+    }
+
+    @Test func aTieKeepsTheKnownDateThenTheTopFolderThenThePath() {
+        // An unknown upload date comes after a known one.
+        var result = onlyDuplicates().result(for: [copy(1, "a", "X"), copy(2, "a", "X", uploadedDaysAgo: 1)], now: now)
+        #expect(result.originals[1]?.id == 2)
+        // The same date: the copy nearest to the top of the folder stays.
+        result = onlyDuplicates().result(for: [copy(1, "a", "X", uploadedDaysAgo: 1, path: "Sub", depth: 1),
+                                               copy(2, "a", "X", uploadedDaysAgo: 1)], now: now)
+        #expect(result.originals[1]?.id == 2)
+        // The same depth: the first path stays.
+        result = onlyDuplicates().result(for: [copy(1, "b", "X", uploadedDaysAgo: 1), copy(2, "a", "X", uploadedDaysAgo: 1)], now: now)
+        #expect(result.originals[1]?.id == 2)
+        #expect(result.originals[1]?.relativePath == "a")
+    }
+
+    @Test func theCopyThatStaysNeverMatchesEvenWhenOtherRulesSelectIt() {
+        var filter = onlyDuplicates()
+        filter.nameContains = "photo"
+        let files = [copy(1, "photo.jpg", "X", uploadedDaysAgo: 2), copy(2, "photo copy.jpg", "X", uploadedDaysAgo: 1)]
+        #expect(ids(filter.apply(to: files, now: now)) == [2])
+    }
+
+    @Test func duplicatesCombineWithTheOtherRules() {
+        var filter = onlyDuplicates()
+        filter.kinds = [.videos]
+        let files = [
+            copy(1, "a.mp4", "V", uploadedDaysAgo: 2), copy(2, "b.mp4", "V", uploadedDaysAgo: 1),
+            copy(3, "a.jpg", "I", uploadedDaysAgo: 2), copy(4, "b.jpg", "I", uploadedDaysAgo: 1),
+        ]
+        #expect(ids(filter.apply(to: files, now: now)) == [2])
+    }
+
+    @Test func withoutSubfoldersOnlyTheFilesOfTheFolderFormGroups() {
+        var filter = onlyDuplicates()
+        filter.includeSubfolders = false
+        let files = [copy(1, "a.jpg", "X", uploadedDaysAgo: 2, path: "Sub", depth: 1), copy(2, "a.jpg", "X", uploadedDaysAgo: 1)]
+        #expect(filter.apply(to: files, now: now).isEmpty)
+        filter.includeSubfolders = true
+        #expect(ids(filter.apply(to: files, now: now)) == [2])
     }
 }
 
