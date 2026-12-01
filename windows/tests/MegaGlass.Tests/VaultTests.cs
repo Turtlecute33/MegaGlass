@@ -685,10 +685,30 @@ public sealed class DatabaseAccessTests
     /// The databases that the engine made ("*.db", and "metadata" of its streaming cache), each
     /// with its bytes on disk: the file and its write-ahead log.
     private static List<(string File, byte[] Bytes)> EngineDatabases(string folder)
-        => [.. Directory.EnumerateFiles(folder, "*", SearchOption.AllDirectories)
+        => [.. FilesBelow(folder)
             .Where(f => f.EndsWith(".db", StringComparison.OrdinalIgnoreCase) || Path.GetFileName(f) == "metadata")
             .Select(f => (File: f, Bytes: TestVaults.Join(ReadShared(f), ReadShared(f + "-wal"))))
             .Where(d => d.Bytes.Length > 0)];
+
+    /// The files below a folder. The running engine keeps some folders open with no sharing (the
+    /// streaming cache): those are skipped, not an error.
+    private static List<string> FilesBelow(string folder)
+    {
+        var files = new List<string>();
+        var pending = new Stack<string>([folder]);
+        while (pending.Count > 0)
+        {
+            string current = pending.Pop();
+            try
+            {
+                files.AddRange(Directory.GetFiles(current));
+                foreach (var child in Directory.GetDirectories(current)) pending.Push(child);
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+        return files;
+    }
 
     /// The engine keeps its databases open: read them as SQLite lets other readers do.
     private static byte[] ReadShared(string file)
@@ -733,6 +753,15 @@ public sealed class DatabaseAccessTests
             finally
             {
                 await engine.Destroy();
+            }
+            // Stopped, the engine releases all its folders: each database is checked, also the index
+            // of the streaming cache.
+            var stopped = EngineDatabases(keyed);
+            Assert.Contains(stopped, d => Path.GetFileName(d.File) == "metadata");
+            foreach (var (file, bytes) in stopped)
+            {
+                Assert.False(TestVaults.Has(bytes, ClearMark), $"{Path.GetFileName(file)} is clear text");
+                Assert.False(TestVaults.Has(bytes, Encoding.ASCII.GetBytes("CREATE TABLE")), $"{Path.GetFileName(file)} is clear text");
             }
 
             // Without the app lock, the same engine makes clear databases: the check above is real.

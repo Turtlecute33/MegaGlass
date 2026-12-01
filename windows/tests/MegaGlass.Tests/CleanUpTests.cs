@@ -225,7 +225,7 @@ public class CleanUpTests
     private static NodeItem Leaf(ulong id, string name) => NodeItem.Make(id, name, size: 10);
 
     [Fact]
-    public void WalkListsFilesWithPathAndDepthAndNeverFolders()
+    public async Task WalkListsFilesWithPathAndDepthAndNeverFolders()
     {
         var tree = new Dictionary<ulong, IReadOnlyList<NodeItem>>
         {
@@ -233,8 +233,7 @@ public class CleanUpTests
             [2] = [Leaf(11, "a.jpg"), Folder(3, "2023")],
             [3] = [Leaf(12, "b.jpg")],
         };
-        var found = Task.Run(() => CleanUpScan.Walk(h => Task.FromResult(tree.GetValueOrDefault(h)), 1,
-                                                    null, CancellationToken.None)).GetAwaiter().GetResult();
+        var found = await CleanUpScan.Walk(h => Task.FromResult(tree.GetValueOrDefault(h)), 1, null, CancellationToken.None);
         Assert.Equal(3, found.Count);
         var top = found.Single(f => f.Handle == 10);
         Assert.Equal(("", 0), (top.Folder, top.Depth));
@@ -246,22 +245,21 @@ public class CleanUpTests
     }
 
     [Fact]
-    public void WalkStopsWhenCancelledAndFailsForAMissingRoot()
+    public async Task WalkStopsWhenCancelledAndFailsForAMissingRoot()
     {
         var cancelled = new CancellationTokenSource();
         cancelled.Cancel();
-        Assert.ThrowsAny<OperationCanceledException>(() => Task.Run(() => CleanUpScan.Walk(
-            _ => Task.FromResult<IReadOnlyList<NodeItem>?>([]), 1, null, cancelled.Token)).GetAwaiter().GetResult());
-        Assert.Throws<MegaFailure>(() => Task.Run(() => CleanUpScan.Walk(
-            _ => Task.FromResult<IReadOnlyList<NodeItem>?>(null), 1, null, CancellationToken.None)).GetAwaiter().GetResult());
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => CleanUpScan.Walk(
+            _ => Task.FromResult<IReadOnlyList<NodeItem>?>([]), 1, null, cancelled.Token));
+        await Assert.ThrowsAsync<MegaFailure>(() => CleanUpScan.Walk(
+            _ => Task.FromResult<IReadOnlyList<NodeItem>?>(null), 1, null, CancellationToken.None));
     }
 
     [Fact]
-    public void WalkSkipsAFolderThatVanishes()
+    public async Task WalkSkipsAFolderThatVanishes()
     {
         var tree = new Dictionary<ulong, IReadOnlyList<NodeItem>> { [1] = [Folder(2, "Gone"), Leaf(10, "a.jpg")] };
-        var found = Task.Run(() => CleanUpScan.Walk(h => Task.FromResult(tree.GetValueOrDefault(h)), 1, null, CancellationToken.None))
-                        .GetAwaiter().GetResult();
+        var found = await CleanUpScan.Walk(h => Task.FromResult(tree.GetValueOrDefault(h)), 1, null, CancellationToken.None);
         Assert.Single(found);
     }
 
