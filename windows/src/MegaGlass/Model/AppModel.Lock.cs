@@ -32,6 +32,9 @@ public sealed partial class AppModel
             AppPaths.RemoveClearData();
             return;
         }
+        // The decrypted content of the last run (previews, streamed media, web view data) goes
+        // without the app lock too.
+        AppPaths.RemoveClearCaches();
         // Without the app lock, the encrypted databases and the sealed thumbnails of a lock that
         // was turned off cannot be used: they go.
         DatabaseSweep.Run([Path.Combine(AppPaths.Support, "engine"), Path.Combine(AppPaths.Caches, "links")], encrypted: false);

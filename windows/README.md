@@ -129,6 +129,11 @@ With the portable exe, do step 3 by hand:
   never a copy that a password manager marks as secret.
 - **Downloads** get the Mark of the Web, as browser downloads do: SmartScreen and Office check
   them before they run or open.
+- **No logs, no crash dumps**: the app writes no log file, and it turns off the crash dumps of
+  Windows Error Reporting for its process (a dump is a copy of the memory, with the session and
+  the file names). At each start it removes the crash dumps and error reports that Windows kept
+  of older versions. The preview files, the streamed parts of videos and the Bypass web view data
+  are removed at each start and quit, also without the app lock.
 - **App lock**: it is off until you turn it on. It protects the data when somebody has your PC or
   a copy of its disk, and the app is locked or not running.
   - What it encrypts: the session token, the API keys, the settings, the list of open links, the
@@ -146,9 +151,7 @@ With the portable exe, do step 3 by hand:
   - What it does not encrypt: your downloaded and synced files (they are your files, in your
     folders), and some preferences that the locked app must read: the notification-area icon,
     the start at sign-in, the encryption threads, the browser for other links, and the count of
-    wrong passwords. `crash.log` in `%LOCALAPPDATA%\MegaGlass` stays in clear text, and an error
-    in it can contain a file path. Windows keeps the last folders of the file dialogs in its own
-    records.
+    wrong passwords. Windows keeps the last folders of the file dialogs in its own records.
   - Clear text for a short time: a file that you preview, the parts of a video or audio file that
     you play, the data of the Bypass web views, and a thumbnail while the engine writes it. They
     are in the private folders of the app. The app removes them when you close the preview, and
@@ -193,8 +196,7 @@ then uses about 2 GB. For development, build and run the app with
 
 `scripts\make-icon.py` draws the icons from `docs\logo.svg` (needs Pillow), and
 `scripts\make-notices.py` writes `THIRD-PARTY-NOTICES.txt` from the license files of the
-dependencies. If MegaGlass stops unexpectedly, `%LOCALAPPDATA%\MegaGlass\crash.log` has the error
-for a bug report (it stays on your PC).
+dependencies.
 
 <details>
 <summary><b>Tests and benchmark</b></summary>

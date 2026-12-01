@@ -73,6 +73,34 @@ public static class AppPaths
         catch (UnauthorizedAccessException) { }
     }
 
+    /// Removes what tells about past runs: the log file of versions before 0.2.0, and the crash
+    /// dumps and error reports that Windows Error Reporting kept of MegaGlass (a dump is a copy of
+    /// the memory: the session, keys and file names). The app now runs with no crash dumps.
+    public static void RemoveDiagnostics()
+    {
+        RemoveAll(Path.Combine(Support, "crash.log"));
+        string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        try
+        {
+            string dumps = Path.Combine(local, "CrashDumps");
+            if (Directory.Exists(dumps))
+            {
+                foreach (var dump in Directory.EnumerateFiles(dumps, "MegaGlass.exe.*.dmp").ToList()) RemoveAll(dump);
+            }
+            foreach (var folder in (string[])["ReportArchive", "ReportQueue", "Temp"])
+            {
+                string reports = Path.Combine(local, "Microsoft", "Windows", "WER", folder);
+                if (!Directory.Exists(reports)) continue;
+                foreach (var report in Directory.EnumerateDirectories(reports).ToList())
+                {
+                    if (Path.GetFileName(report).Contains("_MegaGlass.exe_", StringComparison.OrdinalIgnoreCase)) RemoveAll(report);
+                }
+            }
+        }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+    }
+
     /// With the app lock on: removes all the clear-text data of the app, also the data from
     /// before the lock was turned on (databases, thumbnails of all the caches, also of links
     /// that are not open). It needs no key: it runs when the app starts locked, too, so the

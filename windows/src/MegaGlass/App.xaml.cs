@@ -48,6 +48,9 @@ public partial class App : Application
     protected override void OnLaunched(Microsoft.UI.Xaml.LaunchActivatedEventArgs args)
     {
         MainThread.Initialize(DispatcherQueue.GetForCurrentThread());
+        // Before anything else: the log file of older versions and the crash dumps and reports
+        // that Windows kept of MegaGlass.
+        AppPaths.RemoveDiagnostics();
         // The files and folders inside a folder download get clean names, as single downloads do.
         FolderDownloadNames.Register();
         var current = AppInstance.GetCurrent();
@@ -309,6 +312,9 @@ public partial class App : Application
             // This is also the end of the run that turned the lock on: its databases and thumbnails
             // were clear text.
             if (Vault.Shared.State == VaultState.Unlocked) AppPaths.RemoveClearData();
+            // Without the app lock too: the preview files and the streamed media are decrypted
+            // content, and they are not needed in the next run.
+            else AppPaths.RemoveClearCaches();
         }
         catch (Exception error)
         {
@@ -348,20 +354,10 @@ internal static unsafe class FolderDownloadNames
 }
 
 /// The last crashes, for a bug report: in the app data folder, on this PC only. Nothing is sent.
+/// Errors go to the debugger only. The app writes no log file: an error text can hold file
+/// names, paths and links, and a log tells when the app ran.
 internal static class CrashLog
 {
     public static void Write(string source, string? message, Exception? error)
-    {
-        try
-        {
-            string path = Path.Combine(AppPaths.Ensure(AppPaths.Support), "crash.log");
-            // Keeps the file small: a new log starts when it passes 256 KB.
-            if (File.Exists(path) && new FileInfo(path).Length > 256 * 1024) File.Delete(path);
-            File.AppendAllText(path, $"[{DateTimeOffset.Now:u}] {source}: {message}\r\n{error}\r\n\r\n");
-        }
-        catch (Exception)
-        {
-        }
-        System.Diagnostics.Debug.WriteLine($"{source}: {message} {error}");
-    }
+        => System.Diagnostics.Debug.WriteLine($"{source}: {message} {error}");
 }

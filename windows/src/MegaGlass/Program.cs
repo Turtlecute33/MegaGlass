@@ -17,6 +17,10 @@ public static partial class Program
     [STAThread]
     public static int Main(string[] args)
     {
+        // A crash must not leave a copy of the memory on disk: a Windows crash dump (LocalDumps)
+        // holds the session, the keys of the app lock and the file names. Windows makes no dump
+        // and shows no error dialog for a process with this mode.
+        SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
         WinRT.ComWrappersSupport.InitializeComWrappers();
         if (!ClaimInstance(relaunch: args.Contains(Features.Security.Relaunch.Argument))) return 0;
         Application.Start(callback =>
@@ -85,6 +89,11 @@ public static partial class Program
         CoWaitForMultipleObjects(0 /* CWMO_DEFAULT */, 0xFFFFFFFF, 1, [done], out _);
         CloseHandle(done);
     }
+
+    private const uint SEM_FAILCRITICALERRORS = 0x0001, SEM_NOGPFAULTERRORBOX = 0x0002;
+
+    [LibraryImport("kernel32.dll")]
+    private static partial uint SetErrorMode(uint mode);
 
     [LibraryImport("kernel32.dll")]
     private static partial nint CreateEventW(nint attributes, int manualReset, int initialState, nint name);
