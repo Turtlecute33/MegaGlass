@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 #
-# Fetches the MEGA SDK at a pinned commit and applies patches/.
+# Fetches the MEGA SDK at a pinned commit and applies patches/, and fetches the pinned source of
+# SQLite3 Multiple Ciphers.
 # The work tree must be the pinned commit with exactly these patches: an old patch or a local
 # edit is reset, and the edits go to the git stash of the SDK first.
 
@@ -65,4 +66,35 @@ if ($work -ne $expected) {
     Write-Host "MEGA SDK reset to $($sdkCommit.Substring(0, 10)) with patches\"
 }
 
-Write-Host "Vendor ready: MEGA SDK $($sdkCommit.Substring(0, 10)), $($patches.Count) patches" -ForegroundColor Green
+# SQLite3 Multiple Ciphers: SQLite with page encryption. The app lock encrypts the SDK databases
+# with it. The release file is pinned by its SHA-256; native/CMakeLists.txt builds the one C file.
+$mcVersion = "2.7.1"
+$mcSqlite = "3.54.1"
+$mcSha256 = "d6bc59678e015c5ac6d3ec5d7b657c351230b36c8052b185e446c9d52ba01af0" # as MegaGlass for macOS
+$mcDir = Join-Path $vendor "sqlite3mc"
+$mcPin = Join-Path $mcDir "PIN"
+if (-not (Test-Path $mcPin) -or ((Get-Content $mcPin -Raw).Trim() -ne $mcSha256)) {
+    Write-Host "Fetching SQLite3 Multiple Ciphers $mcVersion"
+    $mcTemp = Join-Path $vendor "sqlite3mc-download"
+    Remove-Item $mcTemp -Recurse -Force -ErrorAction SilentlyContinue
+    New-Item -ItemType Directory -Force $mcTemp | Out-Null
+    try {
+        $mcZip = Join-Path $mcTemp "sqlite3mc.zip"
+        $mcUrl = "https://github.com/utelle/SQLite3MultipleCiphers/releases/download/v$mcVersion/sqlite3mc-$mcVersion-sqlite-$mcSqlite-amalgamation.zip"
+        [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+        Invoke-WebRequest -Uri $mcUrl -OutFile $mcZip -UseBasicParsing
+        if ((Get-FileHash $mcZip -Algorithm SHA256).Hash.ToLowerInvariant() -ne $mcSha256) {
+            throw "SQLite3 Multiple Ciphers ${mcVersion}: the download does not match the pinned SHA-256."
+        }
+        Expand-Archive -Path $mcZip -DestinationPath (Join-Path $mcTemp "files")
+        Remove-Item $mcDir -Recurse -Force -ErrorAction SilentlyContinue
+        New-Item -ItemType Directory -Force (Join-Path $mcDir "include") | Out-Null
+        Move-Item (Join-Path $mcTemp "files\sqlite3mc_amalgamation.c") $mcDir
+        Move-Item (Join-Path $mcTemp "files\sqlite3.h") (Join-Path $mcDir "include")
+        Set-Content -Path $mcPin -Value $mcSha256 -NoNewline -Encoding ascii
+    } finally {
+        Remove-Item $mcTemp -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
+
+Write-Host "Vendor ready: MEGA SDK $($sdkCommit.Substring(0, 10)), $($patches.Count) patches, SQLite3 Multiple Ciphers $mcVersion" -ForegroundColor Green

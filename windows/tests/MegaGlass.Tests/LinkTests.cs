@@ -280,12 +280,20 @@ internal static class TestData
 #pragma warning restore CA2255
     internal static void Initialize()
     {
-        if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("MEGAGLASS_TEST_DATA"))) return;
-        string folder = Path.Combine(Path.GetTempPath(), "megaglass-test-data-" + Environment.ProcessId);
-        Environment.SetEnvironmentVariable("MEGAGLASS_TEST_DATA", folder);
-        AppDomain.CurrentDomain.ProcessExit += (_, _) =>
+        if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("MEGAGLASS_TEST_DATA")))
         {
-            try { Directory.Delete(folder, recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
-        };
+            string folder = Path.Combine(Path.GetTempPath(), "megaglass-test-data-" + Environment.ProcessId);
+            Environment.SetEnvironmentVariable("MEGAGLASS_TEST_DATA", folder);
+            AppDomain.CurrentDomain.ProcessExit += (_, _) =>
+            {
+                try { Directory.Delete(folder, recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            };
+        }
+        // The native library refuses every database until the app lock sets the access, as the
+        // app does before its first engine. The vault of the test data is off: clear databases.
+        // The tests outside the Engine category run without the native library.
+        try { Vault.Shared.ApplyDatabaseAccess(); }
+        catch (DllNotFoundException) { }
+        catch (EntryPointNotFoundException) { }
     }
 }

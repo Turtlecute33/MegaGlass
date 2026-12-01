@@ -232,7 +232,7 @@ internal sealed partial class DetailsPane : UserControl
             {
                 string? file = await engine.Thumbnails.Preview(handle, cancellation: token);
                 if (file is null || token.IsCancellationRequested) return;
-                var image = await ImageCache.DecodeOnce(file, 640);
+                var image = await ImageCache.DecodeOnce(engine.Thumbnails, file, 640);
                 if (image is null || token.IsCancellationRequested) return;
                 previewImage = image;
                 Rerender();

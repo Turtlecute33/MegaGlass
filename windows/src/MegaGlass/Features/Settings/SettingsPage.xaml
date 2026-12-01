@@ -132,6 +132,13 @@
                 HorizontalContentAlignment="Stretch"
                 IsTabStop="False" />
 
+            <!-- Security: the app lock (its own feature). -->
+            <TextBlock Style="{StaticResource SectionHeaderStyle}" Text="Security" />
+            <ContentControl
+                x:Name="SecurityHost"
+                HorizontalContentAlignment="Stretch"
+                IsTabStop="False" />
+
             <!-- Privacy -->
             <TextBlock Style="{StaticResource SectionHeaderStyle}" Text="Privacy" />
             <Expander
@@ -165,7 +172,7 @@
                     </TextBlock>
                     <TextBlock Style="{StaticResource NoteStyle}">
                         <Run FontWeight="SemiBold" Text="Credentials." />
-                        <Run Text="The session token and the API keys are in the Windows Credential Manager, for this PC only: they do not roam with your profile. MegaGlass never stores your password." />
+                        <Run Text="The session token and the API keys are in the Windows Credential Manager, for this PC only: they do not roam with your profile. With the app lock on, they are in its sealed file instead. MegaGlass never stores your password." />
                     </TextBlock>
                     <TextBlock Style="{StaticResource NoteStyle}">
                         <Run FontWeight="SemiBold" Text="Copied links." />
@@ -185,7 +192,7 @@
                     </TextBlock>
                     <TextBlock Style="{StaticResource NoteStyle}">
                         <Run FontWeight="SemiBold" Text="Caches." />
-                        <Run Text="Thumbnails and previews are in %LOCALAPPDATA%\MegaGlass\Cache, which only your user can read. MegaGlass removes preview files when you close the preview, and leftovers after a crash at the next start." />
+                        <Run Text="Thumbnails and previews are in %LOCALAPPDATA%\MegaGlass\Cache, which only your user can read. MegaGlass removes preview files when you close the preview, and leftovers after a crash at the next start. With the app lock on, the thumbnails there are sealed." />
                     </TextBlock>
                 </StackPanel>
             </Expander>

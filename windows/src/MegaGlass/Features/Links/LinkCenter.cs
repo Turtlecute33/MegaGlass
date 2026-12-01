@@ -55,13 +55,14 @@ public sealed partial class LinkCenter : ObservableObject
     /// Links that start the app come before the saved list is read: they must not replace it.
     private bool isRestored;
     /// The links as you opened them. They hold their keys: the file stays in the local app data
-    /// of this user and out of the search index.
-    private readonly string savedFile;
+    /// of this user, out of the search index, and sealed with the app lock.
+    public static SealedFile SavedFile => new(Path.Combine(AppPaths.Support, "open-links.json"), "open-links");
+    private readonly SealedFile savedFile;
 
     /// `savedFile`: the list of open links (tests use their own).
     public LinkCenter(string? savedFile = null)
     {
-        this.savedFile = savedFile ?? Path.Combine(AppPaths.Support, "open-links.json");
+        this.savedFile = savedFile is null ? SavedFile : new SealedFile(savedFile, "open-links");
         sessions.CollectionChanged += (_, _) => { if (isRestored) Save(); };
     }
 
@@ -70,25 +71,23 @@ public sealed partial class LinkCenter : ObservableObject
         var saved = sessions.Select(s => new SavedLink(s.Id, s.Link)).ToList();
         try
         {
-            AppPaths.Ensure(Path.GetDirectoryName(savedFile)!);
-            string temporary = savedFile + ".tmp";
-            File.WriteAllText(temporary, JsonSerializer.Serialize(saved, LinkJson.Default.ListSavedLink));
-            File.SetAttributes(temporary, FileAttributes.NotContentIndexed);
-            File.Move(temporary, savedFile, overwrite: true);
+            savedFile.Write(JsonSerializer.SerializeToUtf8Bytes(saved, LinkJson.Default.ListSavedLink));
         }
         catch (IOException) { }
         catch (UnauthorizedAccessException) { }
+        catch (VaultException) { }
     }
 
     private List<SavedLink> Load()
     {
         try
         {
-            if (!File.Exists(savedFile)) return [];
-            return JsonSerializer.Deserialize(File.ReadAllText(savedFile), LinkJson.Default.ListSavedLink)?
+            if (savedFile.Read() is not { } data) return [];
+            return JsonSerializer.Deserialize(data.AsSpan(), LinkJson.Default.ListSavedLink)?
                 .Where(s => s is { Link: not null }).ToList() ?? [];
         }
-        catch (Exception error) when (error is JsonException or IOException or UnauthorizedAccessException or NotSupportedException)
+        catch (Exception error) when (error is JsonException or IOException or UnauthorizedAccessException or NotSupportedException
+                                          or VaultException)
         {
             return [];
         }

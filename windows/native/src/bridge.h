@@ -16,6 +16,11 @@
 
 namespace megaglass {
 
+/// Installs the database key hook of the app lock (vault.cpp). Each engine calls it before it
+/// exists, so that no engine opens a database without the app lock decision.
+void prepareVault();
+
+
 /// Copies a string into the heap of this DLL; the caller frees it with mg_free.
 char* duplicate(const char* value);
 /// Takes a string that the SDK allocated with new[] and copies it into this DLL's heap.

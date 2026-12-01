@@ -275,7 +275,7 @@ public sealed partial class PreviewWindow : Window
         if (viewer == PreviewRules.Viewer.Picture && item.HasPreview
             && await source.Thumbnails.Preview(item.Id, source.FileNode, token) is { } previewFile && !Stale(token))
         {
-            var preview = await DecodePicture(previewFile, PreviewRules.MaxPicturePixels);
+            var preview = await DecodePicture(source.Thumbnails, previewFile, PreviewRules.MaxPicturePixels);
             if (Stale(token)) return;
             if (preview is not null)
             {
@@ -670,11 +670,18 @@ public sealed partial class PreviewWindow : Window
 
     /// Decodes a picture with its orientation, in sRGB, with the longest side at most
     /// `maxPixelSize`. An animated GIF plays. Null when Windows cannot decode it.
-    private static async Task<PictureData?> DecodePicture(string path, uint maxPixelSize)
+    private static Task<PictureData?> DecodePicture(string path, uint maxPixelSize)
+        => DecodePicture(() => FileRandomAccessStream.OpenAsync(path, FileAccessMode.Read).AsTask(), maxPixelSize);
+
+    /// A picture of the thumbnail cache: with the app lock on, the store opens it in memory.
+    private static Task<PictureData?> DecodePicture(ThumbnailStore store, string file, uint maxPixelSize)
+        => DecodePicture(() => store.OpenImage(file), maxPixelSize);
+
+    private static async Task<PictureData?> DecodePicture(Func<Task<IRandomAccessStream>> open, uint maxPixelSize)
     {
         try
         {
-            using var stream = await FileRandomAccessStream.OpenAsync(path, FileAccessMode.Read);
+            using var stream = await open();
             var decoder = await BitmapDecoder.CreateAsync(stream);
             uint width = decoder.PixelWidth, height = decoder.PixelHeight;
             if (width == 0 || height == 0) return null;

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
+using MegaGlass.Engine;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
-using Windows.Storage;
 using Windows.Storage.Streams;
 
 namespace MegaGlass.UI;
@@ -35,17 +35,17 @@ public static class ImageCache
         return node.Value.Image;
     }
 
-    /// Decodes the image file at `path` to `width` pixels (the height follows), and keeps it.
-    /// Null when the file is not an image. A cancelled caller stops waiting; the decode goes on
-    /// for the others. UI thread.
-    public static async Task<ImageSource?> Load(object scope, ulong handle, int width, string path,
+    /// Decodes the image file at `path` of `store` to `width` pixels (the height follows), and
+    /// keeps it. Null when the file is not an image. A cancelled caller stops waiting; the decode
+    /// goes on for the others. UI thread.
+    public static async Task<ImageSource?> Load(ThumbnailStore store, ulong handle, int width, string path,
                                                 CancellationToken cancellation = default)
     {
-        var key = new Key(scope, handle, width);
-        if (Get(scope, handle, width) is { } cached) return cached;
+        var key = new Key(store, handle, width);
+        if (Get(store, handle, width) is { } cached) return cached;
         if (!loading.TryGetValue(key, out var task))
         {
-            task = Decode(key, path);
+            task = Decode(key, store, path);
             // A decode that failed at once has already left the table.
             if (!task.IsCompleted) loading[key] = task;
         }
@@ -59,13 +59,14 @@ public static class ImageCache
         }
     }
 
-    /// Decodes an image file once, without keeping it (the large preview of the details pane).
-    public static async Task<ImageSource?> DecodeOnce(string path, int width)
+    /// Decodes an image file of `store` once, without keeping it (the large preview of the details
+    /// pane). With the app lock on, the store opens the sealed file in memory.
+    public static async Task<ImageSource?> DecodeOnce(ThumbnailStore store, string path, int width)
     {
         try
         {
             var bitmap = new BitmapImage { DecodePixelWidth = Math.Max(0, width) };
-            using IRandomAccessStream stream = await FileRandomAccessStream.OpenAsync(path, FileAccessMode.Read);
+            using IRandomAccessStream stream = await store.OpenImage(path);
             await bitmap.SetSourceAsync(stream);
             return bitmap;
         }
@@ -85,12 +86,12 @@ public static class ImageCache
         used = 0;
     }
 
-    private static async Task<ImageSource?> Decode(Key key, string path)
+    private static async Task<ImageSource?> Decode(Key key, ThumbnailStore store, string path)
     {
         int started = generation;
         try
         {
-            var image = await DecodeOnce(path, key.Width);
+            var image = await DecodeOnce(store, path, key.Width);
             if (image is not null && started == generation) Add(key, image);
             return image;
         }

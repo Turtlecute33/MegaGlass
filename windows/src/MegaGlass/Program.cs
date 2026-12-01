@@ -18,7 +18,7 @@ public static partial class Program
     public static int Main(string[] args)
     {
         WinRT.ComWrappersSupport.InitializeComWrappers();
-        if (!ClaimInstance()) return 0;
+        if (!ClaimInstance(relaunch: args.Contains(Features.Security.Relaunch.Argument))) return 0;
         Application.Start(callback =>
         {
             var context = new DispatcherQueueSynchronizationContext(DispatcherQueue.GetForCurrentThread());
@@ -28,11 +28,21 @@ public static partial class Program
         return 0;
     }
 
-    private static bool ClaimInstance()
+    /// `relaunch`: the app lock started this copy while the old copy quits. This copy waits for
+    /// the old one (up to 15 s) and does not give it the launch: the old copy must end, so that its
+    /// keys leave the memory. When it does not end in time, this copy ends.
+    private static bool ClaimInstance(bool relaunch)
     {
+        long deadline = Environment.TickCount64 + 15_000;
         var key = AppInstance.FindOrRegisterForKey(InstanceKey);
+        while (relaunch && !key.IsCurrent && Environment.TickCount64 < deadline)
+        {
+            Thread.Sleep(100);
+            key = AppInstance.FindOrRegisterForKey(InstanceKey);
+        }
         if (!key.IsCurrent)
         {
+            if (relaunch) return false;
             // The running copy comes to the front with the links of this launch.
             AllowSetForegroundWindow(key.ProcessId);
             Redirect(key, AppInstance.GetCurrent().GetActivatedEventArgs());
@@ -41,6 +51,18 @@ public static partial class Program
         // A copy from another folder has another app identity: the mutex finds it.
         instanceMutex = new Mutex(true, @"Local\app.megaglass.instance", out bool created);
         if (created) return true;
+        if (relaunch)
+        {
+            try
+            {
+                return instanceMutex.WaitOne(TimeSpan.FromMilliseconds(Math.Max(0, deadline - Environment.TickCount64)));
+            }
+            catch (AbandonedMutexException)
+            {
+                // The old copy ended without a release: the mutex is ours now.
+                return true;
+            }
+        }
         foreach (var process in Process.GetProcessesByName("MegaGlass"))
         {
             if (process.Id == Environment.ProcessId || process.MainWindowHandle == 0) continue;

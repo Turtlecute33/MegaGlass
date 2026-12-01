@@ -10,6 +10,9 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SHARE = os.path.join(ROOT, "Vendor", "vcpkg", "installed", "x64-windows-megaglass", "share")
 SDK = os.path.join(ROOT, "Vendor", "mega-sdk")
 RULE = "=" * 78
+# The versions of scripts/bootstrap.ps1.
+SQLITE3MC_VERSION = "2.7.1"
+SQLITE_VERSION = "3.54.1"
 
 
 def read(*parts):
@@ -68,7 +71,6 @@ def main():
         ("libsodium", "libsodium", "ISC License"),
         ("libuv", "libuv", "MIT License"),
         ("icu", "ICU", "Unicode License V3"),
-        ("sqlite3", "SQLite", "public domain"),
         ("zstd", "Zstandard", "BSD License; dual-licensed BSD or GPLv2, used under the BSD License"),
         ("zlib", "zlib", "zlib License"),
     ]
@@ -78,8 +80,6 @@ def main():
             print(f"warning: {port} is not installed", file=sys.stderr)
             continue
         text = read(copyright_file)
-        if port == "sqlite3" and len(text) < 40:
-            text = "The author disclaims copyright to this source code. SQLite is in the public domain."
         out.append(section(f"{name} {port_version(port)} ({license_name})", text))
 
     mit = (
@@ -96,6 +96,16 @@ def main():
         "OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN\n"
         "CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE."
     )
+    # Not a vcpkg port: scripts/bootstrap.ps1 fetches it, native/CMakeLists.txt builds it.
+    out.append(section(
+        f"SQLite3 Multiple Ciphers {SQLITE3MC_VERSION} (MIT License), with SQLite {SQLITE_VERSION} (public domain)\n"
+        "https://github.com/utelle/SQLite3MultipleCiphers",
+        "The app lock encrypts the engine databases with this library. MegaGlass builds only its\n"
+        "ChaCha20-Poly1305 cipher. That cipher code comes from libsodium (ISC License, above) and from\n"
+        "the sqleet project (public domain). SQLite is in the public domain:\n"
+        "https://sqlite.org/copyright.html\n\n"
+        f"MIT License\n\nCopyright (c) 2019-2026 Ulrich Telle\n\n{mit}"))
+
     for title, holder in [
         (".NET runtime (MIT License)\nhttps://github.com/dotnet/runtime", "Copyright (c) .NET Foundation and Contributors"),
         ("Windows App SDK and WinUI 3 (MIT License)\nhttps://github.com/microsoft/WindowsAppSDK", "Copyright (c) Microsoft Corporation."),

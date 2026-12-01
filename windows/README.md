@@ -48,6 +48,8 @@ Also on macOS: [MegaGlass-macOS](https://github.com/Turtlecute33/MegaGlass-macOS
 - **Account**: storage and transfer quota, two-factor authentication and password change.
 - **Notification area**: transfer and sync status. Transfers and syncs continue when you close
   the window.
+- **App lock**: an app password encrypts all the data that MegaGlass keeps on this PC. The app
+  asks for it at each start, and it can lock when the PC sleeps or the session locks.
 
 ## Install
 
@@ -87,7 +89,8 @@ With the portable exe, do step 3 by hand:
   `%LOCALAPPDATA%\Programs\MegaGlass` (the app) and the exe that you downloaded.
 - Delete `%LOCALAPPDATA%\MegaGlass` (the engine data and caches).
 - In Credential Manager (Windows credentials), remove the items that start with
-  `app.megaglass.session` and `app.megaglass.bypass`.
+  `app.megaglass.session` and `app.megaglass.bypass`. With the app lock on, the token and the keys
+  are in `%LOCALAPPDATA%\MegaGlass`, which you deleted in the step before.
 - If you turned them on: Settings > Apps > Default apps no longer lists MegaGlass once you delete
   `HKEY_CURRENT_USER\Software\Clients\StartMenuInternet\MegaGlass`; the `mega` link handler is
   `HKEY_CURRENT_USER\Software\Classes\mega`.
@@ -105,6 +108,8 @@ With the portable exe, do step 3 by hand:
 - Your files are encrypted on your PC before upload.
 - The session token and the API keys are in the Windows Credential Manager, for this PC only (they
   do not roam with your profile). The app never stores your password.
+- With the app lock on (Settings > Security), the data of MegaGlass on this PC is encrypted with a
+  key from your app password, and the Credential Manager has no copy of the token and the keys.
 - Copied MEGA links stay on this PC: they are kept out of the clipboard history, the cloud
   clipboard and clipboard managers.
 - Bypass sends protector links only to the services that you enable. It never sends your MEGA
@@ -124,11 +129,43 @@ With the portable exe, do step 3 by hand:
   never a copy that a password manager marks as secret.
 - **Downloads** get the Mark of the Web, as browser downloads do: SmartScreen and Office check
   them before they run or open.
+- **App lock**: it is off until you turn it on. It protects the data when somebody has your PC or
+  a copy of its disk, and the app is locked or not running.
+  - What it encrypts: the session token, the API keys, the settings, the list of open links, the
+    engine databases (they contain your file names) and the thumbnail cache.
+  - How: your password makes a key with Argon2id (256 MiB of memory, 4 passes, a random salt).
+    That key wraps a random 256-bit master key with AES-256-GCM. Files are sealed with
+    AES-256-GCM, each with its own key (HKDF-SHA256), and padded to hide their exact size. The
+    databases use SQLite3 Multiple Ciphers (ChaCha20-Poly1305 for each page), also in the
+    write-ahead log. The password and the keys are never written to disk by the app. The format
+    is the same as in MegaGlass for macOS.
+  - To lock, the app starts again: the keys, the file names and the images leave the memory.
+    Transfers and syncs stop while the app is locked.
+  - There is no way to get a forgotten app password back. "Forgot the Password" erases the data
+    of MegaGlass on this PC; then you log in to MEGA again.
+  - What it does not encrypt: your downloaded and synced files (they are your files, in your
+    folders), and some preferences that the locked app must read: the notification-area icon,
+    the start at sign-in, the encryption threads, the browser for other links, and the count of
+    wrong passwords. `crash.log` in `%LOCALAPPDATA%\MegaGlass` stays in clear text, and an error
+    in it can contain a file path. Windows keeps the last folders of the file dialogs in its own
+    records.
+  - Clear text for a short time: a file that you preview, the parts of a video or audio file that
+    you play, the data of the Bypass web views, and a thumbnail while the engine writes it. They
+    are in the private folders of the app. The app removes them when you close the preview, and
+    at each start, lock and quit. After a crash or a loss of power they stay until the next start.
+  - When you turn the app lock on or off, the app removes the engine databases of the other kind,
+    and the engine loads the account again from MEGA. Data that was on the disk in clear text
+    before that can stay in free disk space.
+  - The strength depends on your password: use a long one. Keep BitLocker (or Device encryption)
+    on, too: it encrypts the full disk, also the data that the app lock does not cover, and the
+    page file and the hibernation file, where Windows can write the memory of the app.
 - **Logout without network**: the app logs out on this PC and deletes the local cache. The session
   stays active on the MEGA server until it expires, or until you close it in MEGA on the web.
 - **Caches**: thumbnails and previews are in `%LOCALAPPDATA%\MegaGlass\Cache`. A preview becomes
   viewable only after the SDK completes it. The app removes preview files when you close the
-  preview, and removes leftovers from a crash at the next start.
+  preview, and removes leftovers from a crash at the next start. The engine keeps the parts of the
+  media that you play in a cache in its data folder, in clear text. Without the app lock, it keeps
+  them for some days; with the app lock, the app removes them at each start, lock and quit.
 - **Dependencies**: built from source at pinned versions with vcpkg (curl with OpenSSL for TLS,
   HTTP and WebSocket only). The SDK authenticates the MEGA API by its pinned public key
   (`CURLOPT_PINNEDPUBLICKEY`). Transfer connections carry end-to-end encrypted data. The pins do
@@ -143,8 +180,8 @@ Requirements: Windows 10 or 11 x64, Visual Studio 2022 or its Build Tools with t
 SDK, and git. The setup also needs Inno Setup 6 (`winget install JRSoftware.InnoSetup`).
 
 ```powershell
-.\scripts\bootstrap.ps1      # MEGA SDK (pinned) with patches\
-.\scripts\build-deps.ps1     # curl, OpenSSL, Crypto++, libsodium, libuv, ICU, SQLite from source (long, once)
+.\scripts\bootstrap.ps1      # MEGA SDK (pinned) with patches\, and SQLite3 Multiple Ciphers (pinned)
+.\scripts\build-deps.ps1     # curl, OpenSSL, Crypto++, libsodium, libuv, ICU from source (long, once)
 .\scripts\build-native.ps1   # build\native\MegaGlass.Native.dll: the SDK and the C interface for the app
 .\scripts\build-app.ps1      # dist\win-x64\MegaGlass.exe, Native AOT, self-contained (-Setup builds the setup, -Exe the portable exe, -Run starts it)
 ```
@@ -216,9 +253,9 @@ release (a pre-release while MegaGlass is alpha).
 
 | Path | Contents |
 |---|---|
-| `native/` | MegaGlass.Native.dll: the flat C interface (`include/megaglass.h`), thumbnails with WIC, Media Foundation and Windows.Data.Pdf |
-| `src/MegaGlass/Engine` | P/Invoke layer, engine wrapper, async requests, node snapshots, thumbnails, Credential Manager |
-| `src/MegaGlass/Features` | Browser, transfers, sync, links, bypass, contacts, account, settings, preview, tray |
+| `native/` | MegaGlass.Native.dll: the flat C interface (`include/megaglass.h`), thumbnails with WIC, Media Foundation and Windows.Data.Pdf, Argon2id and the database key of the app lock |
+| `src/MegaGlass/Engine` | P/Invoke layer, engine wrapper, async requests, node snapshots, thumbnails, Credential Manager, the vault of the app lock |
+| `src/MegaGlass/Features` | Browser, transfers, sync, links, bypass, contacts, account, settings, preview, tray, security (app lock) |
 | `src/MegaGlass/UI` | Window shell (sidebar), styles, platform helpers |
 | `patches/` | SDK patches: local names in folder downloads; faster stream jumps; UTF-8 paths for the thumbnail processor (the SDK gives UTF-16 bytes on Windows); the toolset for Ninja and Visual Studio 2022 builds; no diagnostic events, journey ID or analytics tag; a new key for a resumed upload of a changed file; no CORS header on the local stream server |
 | `scripts/` | Bootstrap, dependency build, native build, app build, icon, notices |

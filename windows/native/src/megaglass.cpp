@@ -381,6 +381,7 @@ MG_API const char* mg_thumbnail_extensions(void) { return GfxProcessor::imageFor
 MG_API mg_engine* mg_engine_create(const char* userAgent, const char* basePath, int32_t workerThreads,
                                    int32_t makeThumbnails, mg_event_callback callback, void* context)
 {
+    megaglass::prepareVault();
     auto engine = std::make_unique<mg_engine>();
     engine->callback = callback;
     engine->context = context;

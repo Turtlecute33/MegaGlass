@@ -78,9 +78,13 @@ public sealed partial class AppModel : ObservableObject
     private CancellationTokenSource? schemeTimer;
     private bool started;
 
+    /// With the app lock on, the vault must be unlocked: the model reads the sealed data.
     public AppModel(AppSettings? settings = null)
     {
-        Settings = settings ?? new AppSettings();
+        var vault = Vault.Shared;
+        if (vault.State == VaultState.Locked) throw new VaultException(VaultError.Locked);
+        Settings = settings ?? AppSettings.ForApp();
+        PrepareEngineData(vault);
         Engine = new MegaEngine(MegaEngine.EngineKind.Account, "account", AppPaths.AccountEngine, Settings.WorkerThreads);
         Session = new Session(Engine, new CredentialSessionCredentials(Settings), localCache: AppPaths.AccountEngine);
         Transfers = new TransferCenter(Engine);
@@ -146,6 +150,7 @@ public sealed partial class AppModel : ObservableObject
         };
         Transfers.PropertyChanged += (_, _) => TrackActivity();
         Syncs.PropertyChanged += (_, _) => TrackActivity();
+        Settings.OnSaveError = error => Show(error, "The settings were not saved");
     }
 
     /// Transfers and syncs go on when the window is closed or in the background: Windows must
@@ -156,6 +161,7 @@ public sealed partial class AppModel : ObservableObject
     {
         if (started) return;
         started = true;
+        if (Settings.SealedError is { } settingsError) Show(settingsError, "The settings could not be read");
         // Recover plaintext cache leftovers from a crash before starting any writers.
         AppPaths.RemoveAll(AppPaths.Previews);
         // The login first: the engine ends the requests that wait when a login starts ("You do

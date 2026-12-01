@@ -3,6 +3,7 @@ using System.Security;
 using MegaGlass.Engine;
 using MegaGlass.Features.Bypass;
 using MegaGlass.Features.Links;
+using MegaGlass.Features.Security;
 using MegaGlass.Model;
 using MegaGlass.UI;
 using Microsoft.UI.Xaml;
@@ -11,7 +12,7 @@ using Microsoft.UI.Xaml.Media;
 
 namespace MegaGlass.Features.Settings;
 
-/// General, transfers, links, Bypass, privacy and about, on one page.
+/// General, transfers, links, Bypass, security, privacy and about, on one page.
 public sealed partial class SettingsPage : UserControl
 {
     /// About 10 GB/s: more than any connection, and far from an overflow in bytes per second.
@@ -29,6 +30,7 @@ public sealed partial class SettingsPage : UserControl
         InitializeComponent();
         LinksHost.Content = new LinkSettingsSection(app);
         BypassHost.Content = new BypassSettingsSection(app);
+        SecurityHost.Content = new LockSettingsSection(app);
 
         updating = true;
         DownloadFolderCard.Description = Settings.DownloadFolder;

@@ -23,6 +23,13 @@ not been checked on a running app yet.
 | `mega://` and default-browser routing (Launch Services) | `ActivationRegistrationManager` for `mega:`, HKCU browser registration for Default apps |
 | App Nap prevention while busy | Power throttling (EcoQoS) off while transfers or syncs run |
 | `flock` single instance | `AppInstance` key with activation redirection, plus a named mutex |
+| App lock: `Vault`, `SealedFile`, `Secrets`, `DatabaseSweep` (CryptoKit) | `Engine/Vault.cs` (`AesGcm`, `HKDF`, `RandomNumberGenerator`); the same `vault.json` and `MGS1` formats |
+| `MGVault` (Argon2id of libsodium, SQLite3 Multiple Ciphers key) | `mg_vault_argon2id`, `mg_vault_set_database_access` in MegaGlass.Native.dll (`native/src/vault.cpp`) |
+| Keychain items with the app lock on: `secrets.sealed` | Credential Manager items with the app lock on: `secrets.sealed` |
+| UserDefaults start keys + `SealedSettings` (binary plist) | `settings.json` with the start fields only + `settings.sealed` (JSON of `SettingsData`) |
+| `AppShell` + `UnlockView` (no model before the unlock) | `App.OnLaunched` + `Features/Security/UnlockWindow` (no model, main window or tray icon before the unlock) |
+| Lock on sleep, screen lock, user switch (NSWorkspace); idle time (`CGEventSource`) | `WM_POWERBROADCAST` (`PBT_APMSUSPEND`), `WTSRegisterSessionNotification` (lock, disconnect) on a hidden window; `GetLastInputInfo` every 30 s |
+| `Relaunch` (`NSWorkspace.openApplication`, `--relaunch`) | `Process.Start(<exe>, --relaunch)`; the new copy waits up to 15 s for the old one to release the instance key and the mutex |
 
 ## SDK patches (patches/)
 
@@ -91,6 +98,23 @@ fixes) do not apply to the Windows code of the SDK.
 **Account and settings**
 - Start at sign-in uses the HKCU Run key and shows what Windows will do (also "turned off in Task
   Manager"); the entry follows the app if its folder moves.
+
+**App lock**
+- The start fields in clear text are the notification-area icon, the encryption threads, the start
+  at sign-in, the two browsers, the session-restore guard and the count of wrong passwords (macOS:
+  the menu bar item, the threads, the two browsers; the count is in UserDefaults too).
+- While the app is locked there is no notification-area icon (macOS shows a locked menu bar
+  icon); only the unlock window shows, also at a start with `--background`. Closing it quits.
+- The views get thumbnails as file paths. With the app lock on, these are sealed files, and the
+  views open them through `ThumbnailStore.OpenImage` (in memory); macOS decodes in the store.
+- The data folder of the Bypass web views is also removed at each start, lock and quit.
+- Automatic lock: also when the session disconnects (another user takes the screen), as macOS.
+  The lock asks nothing about running transfers: they continue after the unlock.
+- `Vault` does not set the database access when it is made (macOS does it in `init`): the app sets
+  it in the `AppModel` constructor, before the first engine. So the tests that do not need the
+  native library can use the vault. The native default refuses all databases.
+- The JSON text of `vault.json` can differ in its escapes (macOS writes `\/`); the values are the
+  same.
 - The two-factor QR code comes from the app's own encoder (`Features/Account/QrCode.cs`), checked
   against reference encoders in the tests.
 
@@ -117,6 +141,13 @@ fixes) do not apply to the Windows code of the SDK.
   mode, a link from another launch while the login page shows, and quit with no tray icon.
 
 ## Not checked yet (needs an account or manual use)
+
+- The app lock was written on a Mac, with no Windows build: it has not been compiled or run yet.
+  To check: `VaultTests.cs` (also the `Engine` category: the Argon2id vector, the database
+  access, and the databases of a real engine), the unlock window, turn on and off, change of
+  password, Lock Now and the tray item, the automatic lock (Win+L, sleep, idle time), the wait of
+  the new copy after a lock, "Forgot the Password", links that come while the app is locked, and
+  sealed thumbnails in the list, the details pane and the preview window.
 
 - Login, two-factor login, account load and logout; the Account and Contacts pages with data;
   uploads (and their thumbnails from video files); sync and backup end to end.

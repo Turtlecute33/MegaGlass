@@ -481,6 +481,26 @@ MG_API int32_t mg_fetch_stalls(mg_engine* engine, mg_stalls_callback callback, v
 MG_API int32_t mg_stalls_count(const mg_stalls* stalls);
 MG_API void mg_stall_at(const mg_stalls* stalls, int32_t index, mg_stall_info* info);
 
+// MARK: App lock
+
+/// What the engines can do with their databases. The app lock sets it.
+enum {
+    MG_DATABASE_PLAIN = 0,   // no app lock: the databases have no encryption
+    MG_DATABASE_REFUSED = 1, // the app lock is on and locked: no database opens (the state at start)
+    MG_DATABASE_KEYED = 2,   // each database is encrypted with the key (ChaCha20-Poly1305 for each page)
+};
+
+/// Argon2id version 1.3 (libsodium). Writes `key_length` (16-64) key bytes to `key`. The salt
+/// has 16 bytes. 1 when done; 0 when a parameter is out of range or the memory is not
+/// available. Blocking, and slow by design: not on the UI thread.
+MG_API int32_t mg_vault_argon2id(uint8_t* key, int32_t key_length, const uint8_t* password, int32_t password_length,
+                                 const uint8_t* salt, uint64_t operations, uint64_t memory_bytes);
+/// Applies to each database that an engine opens after the call. `key` has 32 bytes and is
+/// used only with MG_DATABASE_KEYED; the library keeps its own copy in locked memory. 1 when
+/// done; 0 (and all databases are refused) when the key or the access value is not correct.
+MG_API int32_t mg_vault_set_database_access(int32_t access, const uint8_t* key, int32_t key_length);
+MG_API int32_t mg_vault_database_access(void);
+
 // MARK: Diagnostics
 
 /// Makes the 240 px thumbnail (or the 1000 px preview) of a local file as an upload would, with

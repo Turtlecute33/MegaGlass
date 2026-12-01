@@ -21,7 +21,8 @@ $triplet = "x64-windows-megaglass"
 # The triplet turns off the non-HTTP protocols of curl. curl uses OpenSSL for TLS, as on macOS.
 # The SDK authenticates the MEGA API by its pinned public key (CURLOPT_PINNEDPUBLICKEY); transfer
 # connections carry end-to-end encrypted data and are not certificate-checked.
-$packages = @("cryptopp", "curl[core,openssl,websockets,zstd]", "icu", "libsodium", "libuv", "openssl", "sqlite3")
+# SQLite is not a vcpkg package: native/CMakeLists.txt builds SQLite3 Multiple Ciphers (Vendor/sqlite3mc).
+$packages = @("cryptopp", "curl[core,openssl,websockets,zstd]", "icu", "libsodium", "libuv", "openssl")
 
 $env:VCPKG_DISABLE_METRICS = "1"
 # Sources and tools that vcpkg downloads stay inside Vendor, not in the user profile.

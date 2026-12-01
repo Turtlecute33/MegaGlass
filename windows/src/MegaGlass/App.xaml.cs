@@ -3,6 +3,8 @@ using System.Runtime.InteropServices;
 using MegaGlass.Engine;
 using MegaGlass.Features.Links;
 using MegaGlass.Features.Preview;
+using MegaGlass.Features.Security;
+using MegaGlass.Features.Settings;
 using MegaGlass.Features.Tray;
 using MegaGlass.Model;
 using MegaGlass.UI;
@@ -22,7 +24,15 @@ public partial class App : Application
     public static MainWindow? MainWindow { get; private set; }
 
     private TrayIcon? tray;
+    private AutoLock? autoLock;
     private bool quitting;
+    /// The model and the main window exist: with the app lock on, after the password is correct.
+    private bool started;
+    private UnlockWindow? unlockWindow;
+    /// Locked: the start fields of the settings (the browsers, the count of wrong passwords).
+    private AppSettings? startSettings;
+    /// Links from other apps that came while the app was locked.
+    private readonly List<Uri> waiting = [];
 
     public App()
     {
@@ -40,7 +50,25 @@ public partial class App : Application
         MainThread.Initialize(DispatcherQueue.GetForCurrentThread());
         // The files and folders inside a folder download get clean names, as single downloads do.
         FolderDownloadNames.Register();
+        var current = AppInstance.GetCurrent();
+        var urls = UrlsOf(current.GetActivatedEventArgs());
+        current.Activated += (_, e) => MainThread.Post(() => Receive(UrlsOf(e), fromOtherLaunch: true));
+        if (Vault.Shared.State == VaultState.Locked)
+        {
+            // With the app lock on, nothing of the account exists before the password is correct:
+            // the engine opens its databases as soon as it is made. Also at a start with no window.
+            ShowUnlockWindow();
+            Receive(urls, fromOtherLaunch: false);
+            return;
+        }
+        Start(urls, background: Environment.GetCommandLineArgs().Contains(BackgroundArgument));
+    }
+
+    /// Makes the model, the main window and the notification icon, and starts the session.
+    private void Start(List<Uri> urls, bool background)
+    {
         Model = new AppModel();
+        started = true;
         // "Start MegaGlass when I sign in" follows the app when its folder moved.
         try { Features.Settings.StartupRegistration.ForThisApp()?.Synchronize(Model.Settings); }
         catch (Exception error) when (error is UnauthorizedAccessException or System.Security.SecurityException or IOException) { }
@@ -50,7 +78,13 @@ public partial class App : Application
 
         MainWindow = new MainWindow(Model);
         WindowAttention.MainWindow = MainWindow.Handle;
-        tray = new TrayIcon(Model, ShowMainWindow, () => Quit().Forget());
+        Action? lockNow = null;
+        if (Vault.Shared.State == VaultState.Unlocked)
+        {
+            lockNow = Restart;
+            autoLock = new AutoLock(Model.Settings, Restart);
+        }
+        tray = new TrayIcon(Model, ShowMainWindow, () => Quit().Forget(), lockNow);
         tray.SetVisible(Model.Settings.ShowTrayIcon);
         Model.Settings.PropertyChanged += (_, e) =>
         {
@@ -62,19 +96,48 @@ public partial class App : Application
         // default browser before it.
         Task.Run(BrowserRouter.Register).Forget();
         BrowserRouter.RememberDefault(Model.Settings);
-        var current = AppInstance.GetCurrent();
-        var activation = current.GetActivatedEventArgs();
-        current.Activated += (_, e) => MainThread.Post(() => Receive(e, fromOtherLaunch: true));
-        bool background = Environment.GetCommandLineArgs().Contains(BackgroundArgument) && Model.Settings.ShowTrayIcon;
-        if (!background) MainWindow.Activate();
-        Receive(activation, fromOtherLaunch: false);
+        if (!(background && Model.Settings.ShowTrayIcon)) MainWindow.Activate();
+        Receive(urls, fromOtherLaunch: false);
         Model.StartOnce().Forget();
     }
 
-    /// Links from other apps and the browser router: mega:// links (like magnet links for a
-    /// torrent app), and http(s) links when MegaGlass is the default browser: MEGA and protector
-    /// links stay here, every other link goes on to the real browser.
-    private void Receive(AppActivationArguments activation, bool fromOtherLaunch)
+    private void ShowUnlockWindow()
+    {
+        var settings = startSettings = AppSettings.ForApp();
+        var window = unlockWindow = new UnlockWindow(new AppLock(Vault.Shared, settings));
+        window.Unlocked += OnUnlocked;
+        window.EraseConfirmed += () => EraseLocalData(settings);
+        // Nothing else runs yet: no window, no app.
+        window.Closed += (_, _) =>
+        {
+            if (started || quitting) return;
+            quitting = true;
+            Exit();
+        };
+        window.Activate();
+    }
+
+    private void OnUnlocked()
+    {
+        var urls = waiting.ToList();
+        waiting.Clear();
+        Start(urls, background: false);
+        var window = unlockWindow;
+        unlockWindow = null;
+        window?.Close();
+    }
+
+    /// For a forgotten app password: the data of MegaGlass on this PC goes, and the app starts
+    /// again with no app lock.
+    private void EraseLocalData(AppSettings settings)
+    {
+        if (started) return;
+        AppModel.EraseLocalData(settings);
+        Restart();
+    }
+
+    /// The URLs of a launch or of a link from another app.
+    private static List<Uri> UrlsOf(AppActivationArguments activation)
     {
         var urls = new List<Uri>();
         switch (activation.Kind)
@@ -85,6 +148,19 @@ public partial class App : Application
             case ExtendedActivationKind.Launch when activation.Data is ILaunchActivatedEventArgs launch:
                 urls.AddRange(UrlsIn(launch.Arguments));
                 break;
+        }
+        return urls;
+    }
+
+    /// Links from other apps and the browser router: mega:// links (like magnet links for a
+    /// torrent app), and http(s) links when MegaGlass is the default browser: MEGA and protector
+    /// links stay here, every other link goes on to the real browser.
+    private void Receive(List<Uri> urls, bool fromOtherLaunch)
+    {
+        if (!started)
+        {
+            ReceiveLocked(urls, fromOtherLaunch);
+            return;
         }
         if (urls.Count == 0)
         {
@@ -117,6 +193,23 @@ public partial class App : Application
         }
         if (!incoming.IsEmpty || empty) Model.ReceiveFromOtherApp(incoming);
         if (forward.Count > 0) BrowserRouter.Forward(forward, Model.Settings);
+    }
+
+    /// Locked: your list of protector hosts is sealed, so the default list decides. Links for
+    /// MegaGlass wait for the password; all other links go on to the real browser now.
+    private void ReceiveLocked(List<Uri> urls, bool fromOtherLaunch)
+    {
+        var hosts = LinkSorter.DefaultProtectorHosts.ToHashSet();
+        var forward = new List<Uri>();
+        foreach (var url in urls)
+        {
+            string scheme = url.Scheme.ToLowerInvariant();
+            bool forApp = scheme == "mega" || ((scheme == "http" || scheme == "https") && !LinkSorter.Incoming(url, hosts).IsEmpty);
+            if (forApp) waiting.Add(url);
+            else forward.Add(url);
+        }
+        if (forward.Count > 0 && startSettings is not null) BrowserRouter.Forward(forward, startSettings);
+        if (fromOtherLaunch && (urls.Count == 0 || forward.Count < urls.Count)) unlockWindow?.BringToFront();
     }
 
     /// The URLs in a command line: each argument that is a mega:, http: or https: address.
@@ -168,11 +261,29 @@ public partial class App : Application
         MainWindow.BringToFront();
     }
 
-    /// Quits after a question when transfers or syncs run: they stop when MegaGlass quits.
+    /// Starts MegaGlass again and quits with no question. This is how the app locks: the keys,
+    /// the file names and the images leave the memory with the process, also inside the engine.
+    public void Restart()
+    {
+        if (Relaunch.IsRunning) return;
+        Relaunch.Start();
+        if (started)
+        {
+            Quit().Forget();
+            return;
+        }
+        // Locked: no engine runs, so there is nothing to save.
+        quitting = true;
+        unlockWindow?.Close();
+        Exit();
+    }
+
+    /// Quits after a question when transfers or syncs run: they stop when MegaGlass quits. A lock
+    /// asks nothing: they continue after the unlock.
     public async Task Quit()
     {
         if (quitting || MainWindow is null) return;
-        if (Model.Transfers.HasActivity || Model.Syncs.IsSyncing)
+        if (!Relaunch.IsRunning && (Model.Transfers.HasActivity || Model.Syncs.IsSyncing))
         {
             ShowMainWindow();
             bool quit = await MainWindow.Confirm("Quit with active transfers or syncs?",
@@ -182,6 +293,7 @@ public partial class App : Application
         quitting = true;
         try
         {
+            autoLock?.Dispose();
             tray?.Dispose();
             PreviewWindow.CloseAll();
             // The open folder links keep their caches for the next start (a Close would delete them).
@@ -190,6 +302,9 @@ public partial class App : Application
             MainWindow.CloseForQuit();
             // The engines write their state and stop their threads; they get a few seconds.
             await Task.WhenAny(Task.WhenAll(Model.Engine.Destroy(), links), Task.Delay(TimeSpan.FromSeconds(5)));
+            // With the app lock on, no clear text stays after a quit or a lock: the preview files
+            // and the streamed media. (A file that a writer still has open goes at the next start.)
+            if (Vault.Shared.State == VaultState.Unlocked) AppPaths.RemoveClearCaches();
         }
         catch (Exception error)
         {

@@ -7,6 +7,9 @@ namespace MegaGlass.Engine;
 /// Thumbnails (240 px) and previews (1000 px) that MEGA stores encrypted next to each file.
 /// Decrypted JPEG and PNG files stay in a disk cache; requests for the same image share one
 /// download. The views keep the decoded images (UI/ImageCache).
+/// With the app lock on, the files on disk are sealed, and the views open them with OpenImage.
+/// The engine writes each image to a file first: that file is sealed and removed as soon as the
+/// engine completes it.
 public sealed class ThumbnailStore
 {
     private sealed class Generation
@@ -50,16 +53,22 @@ public sealed class ThumbnailStore
     private readonly MegaEngine? engine;
     private readonly Func<ulong, bool, string, CancellationToken, Task>? fetchAttribute;
     private readonly string directory;
+    private readonly Vault vault;
+    /// The cache folder name: part of the name of each sealed image.
+    private readonly string scope;
     private readonly Lock gate = new();
     private readonly Dictionary<string, Entry> inflight = [];
     private Generation generation;
 
     /// `fetchAttribute` replaces the engine download (tests): (handle, preview, path, cancellation).
-    public ThumbnailStore(MegaEngine? engine, string directory, Func<ulong, bool, string, CancellationToken, Task>? fetchAttribute = null)
+    public ThumbnailStore(MegaEngine? engine, string directory, Func<ulong, bool, string, CancellationToken, Task>? fetchAttribute = null,
+                          Vault? vault = null)
     {
         this.engine = engine;
         this.fetchAttribute = fetchAttribute;
+        this.vault = vault ?? Vault.Shared;
         this.directory = AppPaths.Ensure(directory);
+        scope = Path.GetFileName(Path.TrimEndingDirectorySeparator(directory));
         string marker = Path.Combine(directory, "generation");
         Guid id = Guid.TryParse(TryRead(marker), out var saved) ? saved : Guid.NewGuid();
         generation = new Generation(directory, id);
@@ -71,14 +80,35 @@ public sealed class ThumbnailStore
             string name = Path.GetFileName(entry);
             if (name != id.ToString() && name != "generation") AppPaths.RemoveAll(entry);
         }
+        // Also the images of the other kind: clear files with the app lock on, sealed files
+        // (which cannot open) with it off.
+        string stale = this.vault.State == VaultState.Off ? ".sealed" : ".img";
         foreach (var file in SafeEntries(generation.Directory))
         {
-            if (file.EndsWith(".partial", StringComparison.OrdinalIgnoreCase)) AppPaths.RemoveAll(file);
+            if (file.EndsWith(".partial", StringComparison.OrdinalIgnoreCase) || file.EndsWith(stale, StringComparison.OrdinalIgnoreCase))
+                AppPaths.RemoveAll(file);
         }
     }
 
-    /// The thumbnail file, or null. `node`: a node that the engine cannot look up by handle
-    /// (a file link).
+    /// The extension of the cache files: sealed with the app lock on.
+    private string Extension => vault.State == VaultState.Off ? ".img" : ".sealed";
+
+    /// The name binds a sealed image to its place: it does not open as another image.
+    private string SealName(string key) => $"thumbnail/{scope}/{key}";
+
+    /// Opens a file of this cache for a decoder. A sealed file opens in memory: no clear copy
+    /// goes to the disk.
+    public async Task<IRandomAccessStream> OpenImage(string file)
+    {
+        if (!file.EndsWith(".sealed", StringComparison.OrdinalIgnoreCase))
+            return await FileRandomAccessStream.OpenAsync(file, Windows.Storage.FileAccessMode.Read);
+        byte[] sealedData = await File.ReadAllBytesAsync(file);
+        byte[] data = vault.Open(sealedData, SealName(Path.GetFileNameWithoutExtension(file)));
+        return await InMemory(data);
+    }
+
+    /// The thumbnail file (open it with OpenImage), or null. `node`: a node that the engine cannot
+    /// look up by handle (a file link).
     public Task<string?> Thumbnail(ulong handle, NodeRef? node = null, CancellationToken cancellation = default)
         => Load(handle, node, preview: false, cancellation);
 
@@ -88,7 +118,7 @@ public sealed class ThumbnailStore
     /// A file of the disk cache that is ready now, with no download.
     public string? CachedThumbnail(ulong handle)
     {
-        string file = Path.Combine(generation.Directory, $"t{handle:x}.img");
+        string file = Path.Combine(generation.Directory, $"t{handle:x}" + Extension);
         return File.Exists(file) ? file : null;
     }
 
@@ -185,10 +215,15 @@ public sealed class ThumbnailStore
 
     private async Task<string?> Fetch(ulong handle, string key, NodeRef? node, bool preview, Generation current, CancellationToken cancellation)
     {
-        string file = Path.Combine(current.Directory, key + ".img");
+        // Locked: no image opens, and none is written. (The app starts again to lock, so this is
+        // only a short time before the end of the process.)
+        var state = vault.State;
+        if (state == VaultState.Locked) return null;
+        string? sealName = state == VaultState.Off ? null : SealName(key);
+        string file = Path.Combine(current.Directory, key + (sealName is null ? ".img" : ".sealed"));
         if (File.Exists(file))
         {
-            if (await IsValidAttribute(file, preview).ConfigureAwait(false)) return file;
+            if (await IsValidCacheFile(file, sealName, preview).ConfigureAwait(false)) return file;
             AppPaths.RemoveAll(file);
         }
         string staging = Path.Combine(current.Directory, Guid.NewGuid().ToString("N") + ".partial");
@@ -228,6 +263,7 @@ public sealed class ThumbnailStore
             // A stopped download that ended anyway does not publish: a newer download of the same
             // image can read or move that file at the same time.
             cancellation.ThrowIfCancellationRequested();
+            if (sealName is not null) return await PublishSealed(staging, file, sealName, preview, current).ConfigureAwait(false);
             File.Move(staging, file, overwrite: true);
         }
         catch (Exception)
@@ -243,6 +279,44 @@ public sealed class ThumbnailStore
         return file;
     }
 
+    /// App lock on: the file of the engine is read, checked, sealed and removed at once.
+    private async Task<string?> PublishSealed(string staging, string file, string sealName, bool preview, Generation current)
+    {
+        byte[] data;
+        try { data = await File.ReadAllBytesAsync(staging).ConfigureAwait(false); }
+        finally { AppPaths.RemoveAll(staging); }
+        if (!await IsValidAttribute(data, preview).ConfigureAwait(false)) return null;
+        // A name of its own: a stopped download of the same image can end at the same time.
+        string temporary = Path.Combine(current.Directory, Guid.NewGuid().ToString("N") + ".partial");
+        try
+        {
+            byte[] sealedData = vault.Seal(data, sealName);
+            await File.WriteAllBytesAsync(temporary, sealedData).ConfigureAwait(false);
+            File.Move(temporary, file, overwrite: true);
+            return file;
+        }
+        finally
+        {
+            AppPaths.RemoveAll(temporary);
+        }
+    }
+
+    private async Task<bool> IsValidCacheFile(string file, string? sealName, bool preview)
+    {
+        if (sealName is null) return await IsValidAttribute(file, preview).ConfigureAwait(false);
+        try
+        {
+            byte[] sealedData = await File.ReadAllBytesAsync(file).ConfigureAwait(false);
+            byte[] data = vault.Open(sealedData, sealName);
+            return await IsValidAttribute(data, preview).ConfigureAwait(false);
+        }
+        catch (Exception)
+        {
+            // Changed, sealed with another key, or the image of another file.
+            return false;
+        }
+    }
+
     /// The uploader of a file sets its thumbnail and preview, so these files can come from
     /// anybody. Only the types that MEGA apps write (JPEG and PNG) are used, and the size is
     /// checked before any view decodes the pixels.
@@ -251,16 +325,48 @@ public sealed class ThumbnailStore
         try
         {
             using var stream = await FileRandomAccessStream.OpenAsync(file, Windows.Storage.FileAccessMode.Read);
-            var decoder = await BitmapDecoder.CreateAsync(stream);
-            var codec = decoder.DecoderInformation.CodecId;
-            if (codec != BitmapDecoder.JpegDecoderId && codec != BitmapDecoder.PngDecoderId) return false;
-            uint width = decoder.PixelWidth, height = decoder.PixelHeight;
-            return width > 0 && height > 0 && Math.Max(width, height) <= (preview ? 4096u : 1024u);
+            return await IsValidImage(stream, preview);
         }
         catch (Exception)
         {
             return false;
         }
+    }
+
+    /// The same check for an image in memory (a sealed cache file).
+    public static async Task<bool> IsValidAttribute(byte[] data, bool preview)
+    {
+        try
+        {
+            using var stream = await InMemory(data);
+            return await IsValidImage(stream, preview);
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+    }
+
+    private static async Task<bool> IsValidImage(IRandomAccessStream stream, bool preview)
+    {
+        var decoder = await BitmapDecoder.CreateAsync(stream);
+        var codec = decoder.DecoderInformation.CodecId;
+        if (codec != BitmapDecoder.JpegDecoderId && codec != BitmapDecoder.PngDecoderId) return false;
+        uint width = decoder.PixelWidth, height = decoder.PixelHeight;
+        return width > 0 && height > 0 && Math.Max(width, height) <= (preview ? 4096u : 1024u);
+    }
+
+    private static async Task<InMemoryRandomAccessStream> InMemory(byte[] data)
+    {
+        var stream = new InMemoryRandomAccessStream();
+        using (var writer = new DataWriter(stream))
+        {
+            writer.WriteBytes(data);
+            await writer.StoreAsync();
+            writer.DetachStream();
+        }
+        stream.Seek(0);
+        return stream;
     }
 
     private static string? TryRead(string path)

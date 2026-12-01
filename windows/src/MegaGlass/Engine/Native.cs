@@ -380,4 +380,11 @@ internal static unsafe partial class Native
     [LibraryImport(Lib)] public static partial int mg_has_hardware_aes();
     [LibraryImport(Lib)] public static partial double mg_aes_ctr_throughput(int megabytes);
     [LibraryImport(Lib)] public static partial double mg_cbc_mac_throughput(int megabytes);
+
+    // App lock (vault.cpp). 1 = success, 0 = failure. Access: 0 plain, 1 refused, 2 keyed.
+    [LibraryImport(Lib)]
+    public static partial int mg_vault_argon2id(byte* key, int keyLength, byte* password, int passwordLength, byte* salt,
+                                                ulong operations, ulong memoryBytes);
+    [LibraryImport(Lib)] public static partial int mg_vault_set_database_access(int access, byte* key, int keyLength);
+    [LibraryImport(Lib)] public static partial int mg_vault_database_access();
 }

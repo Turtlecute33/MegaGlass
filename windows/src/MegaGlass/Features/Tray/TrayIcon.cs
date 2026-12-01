@@ -19,13 +19,15 @@ public sealed unsafe class TrayIcon : IDisposable
     private const string ClassName = "MegaGlass.NotificationIcon";
     private const uint CallbackMessage = WM_APP + 1;
     private const uint IconId = 1;
-    private const int CommandOpen = 1, CommandPause = 2, CommandQuit = 3;
+    private const int CommandOpen = 1, CommandPause = 2, CommandQuit = 3, CommandLock = 4;
     /// A click that hides the flyout (by taking its focus) must not open it again.
     private const long ReopenDelay = 400;
 
     private readonly AppModel app;
     private readonly Action showWindow;
     private readonly Action quit;
+    /// With the app lock on: locks the app (it starts again).
+    private readonly Action? lockNow;
     private readonly TrayStatus status;
     private readonly uint taskbarCreated;
     private GCHandle self;
@@ -38,11 +40,12 @@ public sealed unsafe class TrayIcon : IDisposable
     private long lastDoubleClick = long.MinValue / 2, lastKeySelect = long.MinValue / 2;
     private int addAttempts;
 
-    public TrayIcon(AppModel app, Action showWindow, Action quit)
+    public TrayIcon(AppModel app, Action showWindow, Action quit, Action? lockNow = null)
     {
         this.app = app;
         this.showWindow = showWindow;
         this.quit = quit;
+        this.lockNow = lockNow;
         status = new TrayStatus(app);
         status.PropertyChanged += OnStatusChanged;
         taskbarCreated = RegisterWindowMessageW("TaskbarCreated");
@@ -305,6 +308,7 @@ public sealed unsafe class TrayIcon : IDisposable
             AppendMenuW(menu, MF_STRING, CommandOpen, "Open MegaGlass");
             uint pauseFlags = MF_STRING | (transfers.HasActivity || transfers.IsPaused ? 0 : MF_GRAYED);
             AppendMenuW(menu, pauseFlags, CommandPause, transfers.IsPaused ? "Resume all transfers" : "Pause all transfers");
+            if (lockNow is not null) AppendMenuW(menu, MF_STRING, CommandLock, "Lock MegaGlass");
             AppendMenuW(menu, MF_SEPARATOR, 0, null);
             AppendMenuW(menu, MF_STRING, CommandQuit, "Quit MegaGlass");
             // In bold: what a double click does.
@@ -319,6 +323,7 @@ public sealed unsafe class TrayIcon : IDisposable
             {
                 case CommandOpen: OpenMain(); break;
                 case CommandPause: transfers.TogglePauseAll(); break;
+                case CommandLock: lockNow?.Invoke(); break;
                 case CommandQuit: Quit(); break;
             }
         }

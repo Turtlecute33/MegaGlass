@@ -470,7 +470,7 @@ public sealed partial class PreviewWindow
         string? file = item.HasPreview ? await source.Thumbnails.Preview(item.Id, source.FileNode, token) : null;
         if (file is null && item.HasThumbnail && !Stale(token)) file = await source.Thumbnails.Thumbnail(item.Id, source.FileNode, token);
         if (file is null || Stale(token)) return;
-        var picture = await DecodePicture(file, 1024);
+        var picture = await DecodePicture(source.Thumbnails, file, 1024);
         if (picture is null || Stale(token)) return;
         if (item.Kind == FileKind.Audio) CoverImage.Source = picture.Source;
         else PlayerElement.PosterSource = picture.Source;

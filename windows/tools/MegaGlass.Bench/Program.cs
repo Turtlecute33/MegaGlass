@@ -23,6 +23,9 @@ try
     Console.WriteLine($"AES-128 CBC-MAC: {Diagnostics.CbcMacThroughput(1024):F0} MB/s");
 
     Console.WriteLine($"\n== File link download ({connections} connections)");
+    // The bench has no app lock: its temporary databases have no encryption. Without this call,
+    // the native library refuses all databases.
+    new Vault(work, controlsDatabases: true).ApplyDatabaseAccess();
     var engine = new MegaEngine(MegaEngine.EngineKind.FolderLink, "bench", AppPaths.Ensure(Path.Combine(work, "engine")), 4);
     await EngineQueue.Run(() => engine.SetLimitsNow(connections, 8, 0, 0));
     var request = await engine.PublicNode(fileLink);

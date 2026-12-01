@@ -58,13 +58,13 @@ public interface ISessionCredentials
     void Delete();
 }
 
-/// The session token in the Windows Credential Manager.
+/// The session token in the Windows Credential Manager, or in the sealed file of the app lock.
 public sealed class CredentialSessionCredentials(AppSettings settings, Func<string?>? load = null,
                                                  Action<string>? save = null, Action? remove = null) : ISessionCredentials
 {
-    private readonly Func<string?> loadToken = load ?? (() => CredentialStore.Load("session"));
-    private readonly Action<string> saveToken = save ?? (token => CredentialStore.Save(token, "session"));
-    private readonly Action removeToken = remove ?? (() => CredentialStore.Delete("session"));
+    private readonly Func<string?> loadToken = load ?? (() => Secrets.Shared.Load("session", CredentialStore.SessionService));
+    private readonly Action<string> saveToken = save ?? (token => Secrets.Shared.Save(token, "session", CredentialStore.SessionService));
+    private readonly Action removeToken = remove ?? (() => Secrets.Shared.Delete("session", CredentialStore.SessionService));
 
     public string? Read() => settings.SessionRestoreDisabled ? null : loadToken();
 
@@ -80,7 +80,7 @@ public sealed class CredentialSessionCredentials(AppSettings settings, Func<stri
     public void Delete()
     {
         // A denied delete must not turn a local logout into an auto-login on relaunch. This is
-        // a nonsensitive flag; tokens stay only in the Credential Manager.
+        // a nonsensitive flag; tokens stay only in the Credential Manager or the app lock.
         settings.SessionRestoreDisabled = true;
         removeToken();
     }

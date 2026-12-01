@@ -50,6 +50,24 @@ public static class AppPaths
         if (!Directory.Exists(path)) return;
         foreach (var entry in Directory.EnumerateFileSystemEntries(path)) RemoveAll(entry);
     }
+
+    /// Removes the clear-text files that the engines and the web views keep for a short time: the
+    /// files of open previews, the parts of media that the engines streamed, and the web view
+    /// data. With the app lock on, they go at each start, lock and quit.
+    public static void RemoveClearCaches()
+    {
+        RemoveAll(Path.Combine(Caches, "previews"));
+        RemoveAll(Path.Combine(Support, "engine", "file-service"));
+        RemoveAll(Path.Combine(Caches, "webview"));
+        string links = Path.Combine(Caches, "links");
+        try
+        {
+            if (!Directory.Exists(links)) return;
+            foreach (var link in Directory.EnumerateDirectories(links).ToList()) RemoveAll(Path.Combine(link, "file-service"));
+        }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+    }
 }
 
 /// Stores secrets (the session token, the Bypass API keys) in the Windows Credential Manager,

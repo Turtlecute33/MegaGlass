@@ -282,11 +282,12 @@ public sealed partial class BypassCenter : ObservableObject
         return key;
     }
 
-    /// Reads the Credential Manager. Throws when it refuses the read; null when there is no key.
+    /// Reads the Credential Manager, or the sealed file of the app lock. Throws when the read is
+    /// refused; null when there is no key.
     public string? LoadKey(BypassProvider provider)
     {
         if (keyLookup is not null) return keyLookup(provider.Id);
-        string? key = CredentialStore.Load(provider.Id, CredentialStore.BypassService);
+        string? key = Secrets.Shared.Load(provider.Id, CredentialStore.BypassService);
         keys[provider.Id] = key;
         return key;
     }
@@ -297,12 +298,12 @@ public sealed partial class BypassCenter : ObservableObject
         {
             if (!string.IsNullOrEmpty(key))
             {
-                CredentialStore.Save(key, provider.Id, CredentialStore.BypassService);
+                Secrets.Shared.Save(key, provider.Id, CredentialStore.BypassService);
                 keys[provider.Id] = key;
             }
             else
             {
-                CredentialStore.Delete(provider.Id, CredentialStore.BypassService);
+                Secrets.Shared.Delete(provider.Id, CredentialStore.BypassService);
                 keys[provider.Id] = null;
             }
             OnPropertyChanged(nameof(Providers));
