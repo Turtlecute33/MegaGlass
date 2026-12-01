@@ -382,9 +382,12 @@ final class AppModel {
 
     /// Entry point for links from outside: MEGA links open, protector links go to Bypass.
     /// `forceBypass` sends every non-MEGA web link to Bypass (explicit requests).
-    func handleIncoming(_ text: String, source: LinkSource, forceBypass: Bool = false) {
-        handleIncoming(LinkSorter.sort(text, protectorHosts: Set(settings.protectorHosts), allWebLinks: forceBypass),
-                       source: source)
+    /// - Returns: false when the text has no link to open or to bypass.
+    @discardableResult
+    func handleIncoming(_ text: String, source: LinkSource, forceBypass: Bool = false) -> Bool {
+        let sorted = LinkSorter.sort(text, protectorHosts: Set(settings.protectorHosts), allWebLinks: forceBypass)
+        handleIncoming(sorted, source: source)
+        return !sorted.isEmpty
     }
 
     /// `confirmed`: you said yes to many links from a copy or from another app.
@@ -529,8 +532,13 @@ final class AppModel {
         }
         let sdk = engine.sdk
         let paths = urls.map(\.path)
+        let generation = session.generation
         Task {
-            guard let parent = await sdk.loadNode(folder) else {
+            let parent = await sdk.loadNode(folder)
+            // A sign-out can start while the folder loads: the upload is for the old session.
+            guard generation == session.generation, !session.isSigningOut, session.phase != .signedOut else { return }
+            guard session.isSignedIn else { show(AccountReloading(), title: "The upload did not start"); return }
+            guard let parent else {
                 show(MegaFailure(code: -9, message: "The folder is no longer available. Refresh and try again."),
                      title: "The upload did not start")
                 return
@@ -542,7 +550,7 @@ final class AppModel {
                     sdk.startUpload(withLocalPath: path, parent: parent, cancelToken: nil, options: MEGAUploadOptions())
                 }
             }
-            notify(urls.count == 1 ? "Uploading \(urls[0].lastPathComponent)" : "Uploading \(urls.count) items",
+            notify(urls.count == 1 ? "Uploading \(LocalFileSafety.displayName(urls[0].lastPathComponent))" : "Uploading \(urls.count) items",
                    symbol: "arrow.up.circle")
         }
     }
@@ -588,7 +596,9 @@ final class AppModel {
     /// Moves the files that Clean Up found to the Rubbish Bin. The list can be older than the
     /// cloud: a file that is gone or already in the Rubbish Bin is skipped, not an error.
     /// Gives the number of files moved, and the error that stopped the rest (nil when the user stopped).
-    func moveFilesToRubbish(_ handles: [UInt64], progress: (Int, Int) -> Void) async -> (moved: Int, failure: String?) {
+    /// When `shouldStop` becomes true, the requests already sent finish and count; no new batch starts.
+    func moveFilesToRubbish(_ handles: [UInt64], shouldStop: () -> Bool = { false },
+                            progress: (Int, Int) -> Void) async -> (moved: Int, failure: String?) {
         let sdk = engine.sdk
         var moved = 0
         return await OperationContext.$sessionGeneration.withValue(session.generation) {
@@ -605,7 +615,7 @@ final class AppModel {
                 // A few requests at a time: the engine sends them together, and a large list
                 // does not start thousands of requests at once.
                 var start = 0
-                while start < nodes.count {
+                while start < nodes.count, !shouldStop() {
                     try validateOperation()
                     let batch = nodes[start..<min(start + 8, nodes.count)]
                     try await withThrowingTaskGroup(of: Void.self) { group in
@@ -650,6 +660,18 @@ final class AppModel {
             try validateOperation()
             _ = try await sdk.request { sdk.removeVersionNode(node, delegate: $0) }
         }
+    }
+
+    /// Makes an older version of a file the current one.
+    @discardableResult
+    func restoreVersion(_ handle: UInt64) async -> Bool {
+        let sdk = engine.sdk
+        let succeeded = await perform("The version was not restored") {
+            let node = try await requiredNode(handle, in: engine)
+            _ = try await sdk.request { sdk.restoreVersionNode(node, delegate: $0) }
+        }
+        if succeeded { notify("Version restored", symbol: "clock.arrow.circlepath") }
+        return succeeded
     }
 
     /// Moves items from the Rubbish Bin back to where they were.
@@ -764,9 +786,10 @@ final class AppModel {
         notify("Link removed", symbol: "link.badge.plus")
     }
 
-    func share(_ folder: UInt64, with email: String, access: MEGAShareType) async {
+    @discardableResult
+    func share(_ folder: UInt64, with email: String, access: MEGAShareType) async -> Bool {
         let sdk = engine.sdk
-        await perform("The folder was not shared") {
+        return await perform("The folder was not shared") {
             let node = try await requiredNode(folder, in: engine)
             try validateOperation()
             if access != .accessUnknown {

@@ -39,7 +39,7 @@ struct LoginView: View {
                             .multilineTextAlignment(.center)
                             .focused($focus, equals: .code)
                             .onChange(of: code) { _, value in
-                                code = String(value.filter(\.isNumber).prefix(6))
+                                code = PinCode.digits(value)
                                 if code.count == 6 { submit() }
                             }
                     } else {

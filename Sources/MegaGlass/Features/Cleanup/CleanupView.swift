@@ -110,9 +110,12 @@ struct CleanupSheet: View {
     private var table: some View {
         Table(model.matches, selection: $selection) {
             TableColumn("") { file in
-                Toggle("Move to Rubbish Bin", isOn: Binding(
+                // The hidden label names the file for VoiceOver (the path: copies have the same name).
+                Toggle(isOn: Binding(
                     get: { model.checked.contains(file.id) },
-                    set: { if $0 { model.checked.insert(file.id) } else { model.checked.remove(file.id) } }))
+                    set: { if $0 { model.checked.insert(file.id) } else { model.checked.remove(file.id) } })) {
+                    Text(verbatim: "Move \(file.relativePath) to the Rubbish Bin")
+                }
                     .toggleStyle(.checkbox)
                     .labelsHidden()
             }
@@ -187,7 +190,8 @@ struct CleanupSheet: View {
             }
             Spacer()
             if model.isMoving {
-                Button("Stop") { model.stopMoving() }
+                // "Stop Now" does not wait for the requests already sent (a request with no answer).
+                Button(model.isStopping ? "Stop Now" : "Stop") { model.stopMoving() }
                     .keyboardShortcut(.cancelAction)
             } else {
                 Button("Cancel", role: .cancel) { dismiss() }
@@ -195,7 +199,7 @@ struct CleanupSheet: View {
                 Button("Move to Rubbish Bin", role: .destructive) { confirmMove = true }
                     .keyboardShortcut(.defaultAction)
                     .buttonStyle(.glassProminent)
-                    .disabled(model.phase != .ready || model.checkedFiles.isEmpty)
+                    .disabled(model.phase != .ready || model.isFiltering || model.checkedFiles.isEmpty)
             }
         }
         .padding(.horizontal, 16)
@@ -216,7 +220,7 @@ struct CleanupSheet: View {
     }
 
     private func move() {
-        model.moveToRubbish(app: app) { moved, failure in
+        model.moveToRubbish(app: app) { moved, failure, stopped in
             if let failure {
                 let before = moved == 1 ? "1 file was" : "\(moved.formatted()) files were"
                 self.failure = moved > 0 ? "\(failure)\n\n\(before) moved to the Rubbish Bin before the error." : failure
@@ -226,7 +230,8 @@ struct CleanupSheet: View {
                 app.notify(moved == 1 ? "Moved 1 file to the Rubbish Bin" : "Moved \(moved.formatted()) files to the Rubbish Bin",
                            symbol: "trash")
             }
-            dismiss()
+            // After Stop the sheet stays and shows the files that are left.
+            if !stopped { dismiss() }
         }
     }
 

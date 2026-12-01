@@ -404,7 +404,11 @@ final class BypassCenter {
 
     private func run(_ job: BypassJob) async {
         // The local-address rules must be ready before the first web view of the job.
-        if usesWebViews { _ = await AdBlocker.loadLocalRules() }
+        // Without them, a page could send requests to this Mac or the local network.
+        if usesWebViews, await AdBlocker.loadLocalRules() == nil {
+            job.status = .failed("WebKit did not load the block list for local-network addresses. Try again.")
+            return
+        }
         var assist: [BypassProvider] = []
         var links = await automatic(job.link, job: job, depth: 0, assist: &assist)
         job.releaseBrowser()
@@ -653,6 +657,11 @@ final class BypassCenter {
         if !direct.isEmpty {
             job.attempts.append("MEGA link in the address")
             return direct
+        }
+        // A link to this Mac or the local network never goes to a page request or a service.
+        guard PublicAddress.allows(url) else {
+            job.attempts.append("\(url.host() ?? "The result"): an address on this Mac or the local network, not followed")
+            return []
         }
         guard depth <= Self.maxDepth, !Task.isCancelled else { return [] }
         if isProtector(url) {
@@ -1158,8 +1167,8 @@ final class BypassCenter {
 }
 
 /// The redirects of Bypass requests: never to this Mac or the local network, plain HTTP
-/// goes over HTTPS, and an API key stays on the host of the API (a redirect to another
-/// host, or to plain HTTP, goes on without the key).
+/// goes over HTTPS, and an API key stays on the host and port of the API (a redirect to
+/// another host or port, or to plain HTTP, goes on without the key).
 nonisolated final class RedirectGuard: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
     let keyHeader: String?
     private let lock = NSLock()
@@ -1184,7 +1193,8 @@ nonisolated final class RedirectGuard: NSObject, URLSessionTaskDelegate, @unchec
         }
         var request = request
         request.url = PublicAddress.secure(next)
-        guard let keyHeader, next.host() != original?.host() || next.scheme?.lowercased() != "https" else { return request }
+        let samePort = (next.port ?? 443) == (original?.port ?? 443)
+        guard let keyHeader, next.host() != original?.host() || next.scheme?.lowercased() != "https" || !samePort else { return request }
         request.setValue(nil, forHTTPHeaderField: keyHeader)
         return request
     }

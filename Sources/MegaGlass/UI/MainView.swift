@@ -35,14 +35,7 @@ struct MainView: View {
         .onChange(of: app.session.isSignedIn) { prepare() }
         .onChange(of: selection) { _, item in route(item) }
         .onChange(of: app.revealRequest) { _, handle in
-            guard let handle, let browser else { return }
-            if selection == .cloudDrive {
-                browser.go(to: .folder(handle))
-            } else {
-                pendingReveal = handle
-                selection = .cloudDrive
-            }
-            app.revealRequest = nil
+            if let handle { reveal(handle) }
         }
         // Requests can come before this window opens (a link from another app while the
         // window is closed, or while the account loads): they apply when it appears.
@@ -131,8 +124,24 @@ struct MainView: View {
             guard browser == nil, app.session.isSignedIn, generation == app.session.generation, let root else { return }
             browser = BrowserModel(engine: app.engine, start: .folder(root), views: app.settings)
             if selection == nil { selection = .cloudDrive }
+            // A section chosen while the browser was prepared (the browser starts at the root).
+            else if selection != .cloudDrive { route(selection) }
+            // A "Show in MEGA" that came before the browser.
+            if let handle = app.revealRequest { reveal(handle) }
         }
         #endif
+    }
+
+    /// Opens a folder for "Show in MEGA". With no browser yet, the request waits for it.
+    private func reveal(_ handle: UInt64) {
+        guard let browser else { return }
+        if selection == .cloudDrive {
+            browser.go(to: .folder(handle))
+        } else {
+            pendingReveal = handle
+            selection = .cloudDrive
+        }
+        app.revealRequest = nil
     }
 
     private func route(_ item: SidebarItem?) {

@@ -128,7 +128,8 @@ struct PreviewView: View {
         }
         if let item, let engine = request.flatMap({ app.engine(id: $0.engineID) }) {
             ToolbarItem(placement: .primaryAction) {
-                Button { app.download([item.id], from: engine) } label: { Label("Download", systemImage: "arrow.down.circle") }
+                // The file the window goes to: `item` stays the previous file while the next one loads.
+                Button { app.download([shown ?? item.id], from: engine) } label: { Label("Download", systemImage: "arrow.down.circle") }
                     .help("Download")
             }
         }
@@ -536,7 +537,10 @@ struct PreviewView: View {
             isStreaming = true
             app.streamingClients += 1
         }
-        return await StreamServer.link(route.node, sdk: route.engine.sdk)
+        let url = await StreamServer.link(route.node, sdk: route.engine.sdk)
+        // The window can close, or go to another file, while the server starts.
+        guard !Task.isCancelled, !invalidated else { return nil }
+        return url
     }
 
     /// The first route that gives data, or why none does.
@@ -581,12 +585,15 @@ struct PreviewView: View {
         return " The player keeps the stream address, with the key of this file, in its history."
     }
 
-    /// .ts and .mts are also TypeScript. A video starts with the MPEG-TS sync byte 0x47, or
-    /// has it after a 4-byte time code (AVCHD).
+    /// .ts and .mts are also TypeScript. A video has the MPEG-TS sync byte 0x47 at the start of
+    /// two packets in a row: 188-byte packets from byte 0, or 192-byte packets after a 4-byte
+    /// time code (M2TS, AVCHD). One 0x47 alone can be a "G" in source text.
     private func isTypeScript(_ item: NodeItem, routes: [StreamRoute]) async -> Bool {
         guard ["ts", "mts"].contains(item.fileExtension), let route = routes.first,
-              let url = await address(route), let head = await Self.read(url, bytes: 5).data else { return false }
-        return head.first != 0x47 && head.dropFirst(4).first != 0x47
+              let url = await address(route), let data = await Self.read(url, bytes: 197).data else { return false }
+        let head = [UInt8](data)
+        func sync(_ i: Int) -> Bool { i < head.count && head[i] == 0x47 }
+        return !((sync(0) && sync(188)) || (sync(4) && sync(196)))
     }
 
     private static let probeSession = URLSession(configuration: .ephemeral)

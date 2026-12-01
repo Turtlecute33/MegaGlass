@@ -19,7 +19,6 @@ nonisolated enum EngineEvent: Sendable {
     case nodes(parents: Set<UInt64>, handles: Set<UInt64>, full: Bool)
     case users
     case contactRequests
-    case account
     case reloadNeeded
     /// MEGA ended the session (with the reason to show, when there is one).
     case sessionExpired(String?)
@@ -50,7 +49,6 @@ final class MegaEngine {
 
     private(set) var nodeChange = NodeChange()
     private(set) var contactsRevision = 0
-    private(set) var accountRevision = 0
     @ObservationIgnored var onSessionExpired: ((String?) -> Void)?
     @ObservationIgnored var onAccountNotice: ((String?) -> Void)?
     @ObservationIgnored var onReloadNeeded: (() -> Void)?
@@ -110,8 +108,6 @@ final class MegaEngine {
             nodeChange = NodeChange(serial: nodeChange.serial + 1, parents: parents, handles: handles, isFullReload: full)
         case .users, .contactRequests:
             contactsRevision += 1
-        case .account:
-            accountRevision += 1
         case .reloadNeeded:
             onReloadNeeded?()
         case let .sessionExpired(reason):
@@ -169,6 +165,5 @@ nonisolated private final class EngineEvents: NSObject, MEGAGlobalDelegate, MEGA
 
     func onUsersUpdate(_ api: MEGASdk, userList: MEGAUserList?) { deliver?(.users) }
     func onContactRequestsUpdate(_ api: MEGASdk, contactRequestList: MEGAContactRequestList?) { deliver?(.contactRequests) }
-    func onAccountUpdate(_ api: MEGASdk) { deliver?(.account) }
     func onReloadNeeded(_ api: MEGASdk) { deliver?(.reloadNeeded) }
 }

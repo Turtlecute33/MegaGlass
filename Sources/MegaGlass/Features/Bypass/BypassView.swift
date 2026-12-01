@@ -30,7 +30,9 @@ struct BypassView: View {
             }
         }
         .dropDestination(for: URL.self) { urls, _ in
-            app.handleIncoming(urls.map(\.absoluteString).joined(separator: "\n"), source: .drop, forceBypass: true)
+            let web = urls.filter { !$0.isFileURL }
+            guard !web.isEmpty else { return false }
+            app.handleIncoming(web.map(\.absoluteString).joined(separator: "\n"), source: .drop, forceBypass: true)
             return true
         }
     }
@@ -55,8 +57,8 @@ struct BypassView: View {
                 PasteLinesButton(text: $text)
                 Spacer()
                 Button {
-                    app.handleIncoming(text, source: .paste, forceBypass: true)
-                    text = ""
+                    // With no link found, the text stays for a correction.
+                    if app.handleIncoming(text, source: .paste, forceBypass: true) { text = "" }
                 } label: {
                     Label("Resolve", systemImage: "wand.and.sparkles")
                 }

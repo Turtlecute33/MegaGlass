@@ -30,7 +30,8 @@ nonisolated enum LinkSorter {
             let link = String(text[range]).trimmingCharacters(in: CharacterSet(charactersIn: ".,;)]}>"))
             guard let url = URL(string: link), let host = url.host()?.lowercased(), !isMega(host),
                   seen.insert(link).inserted else { continue }
-            if allWebLinks || (matches(host, protectorHosts) && isLocker(url)) {
+            // Bypass never takes an address on this Mac or the local network (BypassCenter.enqueue).
+            if PublicAddress.allows(url), allWebLinks || (matches(host, protectorHosts) && isLocker(url)) {
                 result.protected.append(link)
             }
         }
@@ -124,8 +125,9 @@ final class ClipboardWatcher {
     @ObservationIgnored private var lastCount = NSPasteboard.general.changeCount
     /// The read in progress. macOS can hold a read until you answer its alert: one at a time.
     @ObservationIgnored private var check: Task<Void, Never>?
-    /// The same text again soon after is the same copy (some apps write it twice).
-    @ObservationIgnored private var last: (text: String, time: ContinuousClock.Instant)?
+    /// The same text again soon after is the same copy (some apps write it twice). Only a hash
+    /// of the text stays in memory, not the copy.
+    @ObservationIgnored private var last: (hash: Int, time: ContinuousClock.Instant)?
     @ObservationIgnored private var toldDenied = false
     @ObservationIgnored var onText: ((String) -> Void)?
     /// Once for each run: a copy came while macOS denies access to the clipboard.
@@ -170,8 +172,9 @@ final class ClipboardWatcher {
             guard let text = await Self.copiedText(changeCount: count), !Task.isCancelled,
                   pasteboard.changeCount == count else { return }
             let now = ContinuousClock.now
-            if let last, last.text == text, now - last.time < .seconds(2) { return }
-            last = (text, now)
+            let hash = text.hashValue
+            if let last, last.hash == hash, now - last.time < .seconds(2) { return }
+            last = (hash, now)
             onText?(text)
         }
     }

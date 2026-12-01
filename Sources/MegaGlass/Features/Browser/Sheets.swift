@@ -78,6 +78,11 @@ struct FolderPicker: View {
     /// path does not show.
     private var stale: Bool { loadedParent != current }
 
+    private func open(_ id: UInt64) {
+        guard !stale, !exclude.contains(id), let folder = folders.first(where: { $0.id == id }) else { return }
+        path.append(folder)
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text(title).font(.headline)
@@ -104,10 +109,17 @@ struct FolderPicker: View {
                 }
                 .tag(folder.id)
                 .disabled(exclude.contains(folder.id))
-                .onTapGesture(count: 2) {
-                    guard !exclude.contains(folder.id) else { return }
-                    path.append(folder)
-                }
+                .onTapGesture(count: 2) { open(folder.id) }
+                // VoiceOver users cannot double-click.
+                .accessibilityAction(named: "Open") { open(folder.id) }
+            }
+            // Return stays on the default button (choose). Right Arrow or Command-Down opens the
+            // selected folder, as in Finder.
+            .onKeyPress(keys: [.rightArrow, .downArrow]) { press in
+                guard press.key == .rightArrow || press.modifiers.contains(.command),
+                      let selection, folders.contains(where: { $0.id == selection }) else { return .ignored }
+                open(selection)
+                return .handled
             }
             .frame(width: 440, height: 300)
             .disabled(stale)
@@ -198,8 +210,8 @@ struct ShareSheet: View {
                 Button("Share") {
                     let address = email.trimmingCharacters(in: .whitespaces)
                     Task {
-                        await app.share(item.id, with: address, access: access)
-                        email = ""
+                        // Keep the address when the share failed, so the user can fix it.
+                        if await app.share(item.id, with: address, access: access) { email = "" }
                         await load()
                     }
                 }
@@ -286,6 +298,8 @@ struct LinkSheet: View {
     @State private var exporting = false
     @State private var exportRevision = 0
     @State private var busy = false
+    /// The expiry of an existing link is known.
+    @State private var ready = false
 
     private var isPaid: Bool { app.session.account?.isPaid == true }
 
@@ -296,7 +310,7 @@ struct LinkSheet: View {
 
             GroupBox {
                 VStack(alignment: .leading, spacing: 8) {
-                    if busy {
+                    if busy || !ready {
                         ProgressView().controlSize(.small)
                     }
                     // Not selectable: only the Copy buttons keep the keys on this Mac and out of
@@ -314,10 +328,15 @@ struct LinkSheet: View {
 
             Toggle("Send the decryption key separately", isOn: $separateKey)
                 .disabled(usePassword)
+            // A free account can turn off an expiry that was set with Pro (an expired link does not export).
             Toggle("Expiry date", isOn: $useExpiry)
-                .disabled(!isPaid)
+                .disabled(!ready || (!isPaid && !useExpiry))
             if useExpiry {
                 DatePicker("Expires", selection: $expiry, in: Date()..., displayedComponents: .date)
+                if expiry <= Date() {
+                    Text("The link expired on \(Format.date(expiry)). Choose a new date, or turn off the expiry date.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
             }
             Toggle("Password protection", isOn: $usePassword)
                 .disabled(!isPaid)
@@ -360,8 +379,11 @@ struct LinkSheet: View {
         .padding(22)
         .frame(width: 520)
         .task {
-            // Start from the expiry of an existing link: an export without a date makes it permanent.
-            if let date = await existingExpiry() { expiry = date; useExpiry = true }
+            // Start from the expiry of an existing link, also an expired one: an export without a date makes the link permanent.
+            let found = await existingExpiry()
+            guard !Task.isCancelled else { return } // The sheet closed before it made the link.
+            if let found { expiry = found; useExpiry = true }
+            ready = true
             requestExport()
         }
         .onChange(of: useExpiry) { requestExport() }
@@ -379,16 +401,14 @@ struct LinkSheet: View {
         app.notify(message, symbol: "doc.on.doc")
     }
 
-    /// The earliest expiry of the existing links that did not expire yet.
+    /// The earliest expiry of the existing links, also a past one.
     private func existingExpiry() async -> Date? {
         let sdk = app.engine.sdk
-        var dates: [Date] = []
-        for item in items {
-            guard let node = await sdk.loadNode(item.id), node.expirationTime > 0 else { continue }
-            let date = Date(timeIntervalSince1970: TimeInterval(node.expirationTime))
-            if date > Date() { dates.append(date) }
+        let handles = items.map(\.id)
+        let earliest = await EngineQueue.run {
+            handles.compactMap { sdk.node(forHandle: $0)?.expirationTime }.filter { $0 > 0 }.min()
         }
-        return dates.min()
+        return earliest.map { Date(timeIntervalSince1970: TimeInterval($0)) }
     }
 
     private func requestExport() {
@@ -410,12 +430,15 @@ struct LinkSheet: View {
         while app.session.generation == generation, app.session.isSignedIn, !app.session.isSigningOut {
             let revision = exportRevision
             let date = useExpiry ? expiry : nil
+            // An expired date never exports: the user must pick a new date or turn expiry off.
+            if let date, date <= Date() { return }
             var result: [String] = []
             do {
                 for item in items {
                     guard let node = await sdk.loadNode(item.id) else {
                         throw MegaFailure(code: -9, message: "The item is no longer available.")
                     }
+                    guard app.session.generation == generation, app.session.isSignedIn, !app.session.isSigningOut else { return }
                     let request = try await sdk.request { delegate in
                         if let date { sdk.export(node, expireTime: date, delegate: delegate) }
                         else { sdk.export(node, delegate: delegate) }
@@ -528,15 +551,7 @@ struct VersionsSheet: View {
     }
 
     private func restore(_ version: NodeItem) async {
-        let sdk = app.engine.sdk
-        guard let node = await sdk.loadNode(version.id) else { return }
-        do {
-            _ = try await sdk.request { sdk.restoreVersionNode(node, delegate: $0) }
-            app.notify("Version restored", symbol: "clock.arrow.circlepath")
-            dismiss()
-        } catch {
-            app.show(error, title: "The version was not restored")
-        }
+        if await app.restoreVersion(version.id) { dismiss() } else { await load() }
     }
 
     private func delete(_ version: NodeItem) async {

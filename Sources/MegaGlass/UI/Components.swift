@@ -42,7 +42,8 @@ struct NodeIcon: View {
             }
         }
         .frame(width: size, height: size)
-        .task(id: item.id) {
+        // Also run again when the thumbnail appears after the row was first shown.
+        .task(id: [item.id, item.hasThumbnail ? 1 : 0]) {
             thumbnail = item.hasThumbnail ? store.cached(item.id) : nil
             guard item.hasThumbnail, thumbnail == nil else { return }
             let image = await store.thumbnail(item.id, node: node)
@@ -76,6 +77,20 @@ struct NodeBadges: View {
         }
         .imageScale(.small)
         .font(.caption)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Self.summary(item))
+        .accessibilityHidden(Self.summary(item).isEmpty)
+    }
+
+    /// The badges as text, for VoiceOver.
+    static func summary(_ item: NodeItem) -> String {
+        var parts: [String] = []
+        if item.isExported { parts.append("Public link") }
+        if item.isShared { parts.append("Shared") }
+        if item.isFavourite { parts.append("Favourite") }
+        if item.isTakenDown { parts.append("Taken down") }
+        if let label = NodeLabel(rawValue: item.label), label != .none { parts.append("\(label.title) label") }
+        return parts.joined(separator: ", ")
     }
 }
 
@@ -154,6 +169,8 @@ struct TransferPill: View {
             .buttonStyle(.plain)
             .glassEffect(.regular.interactive(), in: .capsule)
             .help("Show transfers")
+            .accessibilityLabel("Show Transfers")
+            .accessibilityValue("\(transfers.activeCount) active")
         }
     }
 }

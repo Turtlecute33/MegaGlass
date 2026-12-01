@@ -961,6 +961,9 @@ struct PlatformTests {
         #expect(try redirect(to: "https://other.example/collect")?.value(forHTTPHeaderField: "x-api-key") == nil)
         #expect(try redirect(to: "https://other.example/collect") != nil)
         #expect(try redirect(to: "http://api.bypass.tools/insecure")?.value(forHTTPHeaderField: "x-api-key") == nil)
+        // Another port of the same host is another server.
+        #expect(try redirect(to: "https://api.bypass.tools:8443/x")?.value(forHTTPHeaderField: "x-api-key") == nil)
+        #expect(try redirect(to: "https://api.bypass.tools:443/x")?.value(forHTTPHeaderField: "x-api-key") == "fixture-key")
         #expect(try redirect(to: "http://192.168.1.1/") == nil)
         // Page reads have no key, but the same local-network rule.
         #expect(RedirectGuard().redirect(URLRequest(url: try #require(URL(string: "http://127.0.0.1/"))), from: api) == nil)
@@ -1097,6 +1100,16 @@ struct PlatformTests {
         #expect(try incoming("https://lootdest.org/s?abc").protected == ["https://lootdest.org/s?abc"])
         let copied = LinkSorter.sort("https://work.ink/login https://ouo.io/AbCdE", protectorHosts: hosts)
         #expect(copied.protected == ["https://ouo.io/AbCdE"])
+        // An explicit bypass request never takes an address on this Mac or the local network.
+        let forced = LinkSorter.sort("http://127.0.0.1/x http://192.168.1.1/admin https://ouo.io/AbCdE", protectorHosts: [], allWebLinks: true)
+        #expect(forced.protected == ["https://ouo.io/AbCdE"])
+    }
+
+    @Test func twoFactorCodesAreSixASCIIDigits() {
+        #expect(PinCode.digits("12a3 45-6789") == "123456")
+        #expect(PinCode.digits("۱۲۳۴۵۶") == "123456")
+        #expect(PinCode.digits("abcdef") == "")
+        #expect(PinCode.digits("½⅓") == "")
     }
 
     @Test func fatalEngineErrorsExplainTheRestart() {

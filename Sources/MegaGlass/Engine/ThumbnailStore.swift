@@ -45,12 +45,14 @@ nonisolated final class ThumbnailStore: @unchecked Sendable {
         var left = false
     }
     /// The engine cancel stops every fetch of the image, also a newer one for the same cell.
-    /// Only a fetch that started its request sends it, and only after the start.
+    /// Only a fetch that started its request sends it, and only after the start. A cancel
+    /// before the start skips the request.
     private final class AttributeRequest: @unchecked Sendable {
         private let lock = NSLock()
         private var started = false
-        func start(_ body: () -> Void) { lock.withLock { started = true; body() } }
-        func cancel(_ body: () -> Void) { lock.withLock { if started { body() } } }
+        private var cancelled = false
+        func start(_ body: () -> Void) { lock.withLock { guard !cancelled else { return }; started = true; body() } }
+        func cancel(_ body: () -> Void) { lock.withLock { cancelled = true; if started { body() } } }
     }
     private let directory: URL
     private let vault: Vault

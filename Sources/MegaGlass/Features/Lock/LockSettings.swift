@@ -76,12 +76,15 @@ private struct LockPasswordSheet: View {
                 .fixedSize(horizontal: false, vertical: true)
             if mode != .turnOn {
                 SecureField("Current app password", text: $current)
+                    .disabled(app.lock.isBusy)
             }
             if mode != .turnOff {
                 SecureField("New app password", text: $new)
                     .textContentType(.newPassword)
+                    .disabled(app.lock.isBusy)
                 SecureField("New app password again", text: $again)
                     .textContentType(.newPassword)
+                    .disabled(app.lock.isBusy)
                 Text(hint)
                     .font(.caption)
                     .foregroundStyle(new.isEmpty || isValid ? Color.secondary : Color.red)
@@ -92,8 +95,10 @@ private struct LockPasswordSheet: View {
             HStack {
                 if app.lock.isBusy { ProgressView().controlSize(.small) }
                 Spacer()
+                // The change goes on after a dismiss: the sheet stays until it ends.
                 Button("Cancel", role: .cancel) { dismiss() }
                     .keyboardShortcut(.cancelAction)
+                    .disabled(app.lock.isBusy)
                 Button(action: submit) { Text(action) }
                     .buttonStyle(.glassProminent)
                     .keyboardShortcut(.defaultAction)

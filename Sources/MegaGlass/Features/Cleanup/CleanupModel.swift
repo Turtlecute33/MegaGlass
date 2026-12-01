@@ -286,6 +286,10 @@ final class CleanupModel {
     /// For each duplicate in `matches`: the copy that stays.
     private(set) var originals: [UInt64: CleanupFile] = [:]
     var checked: Set<UInt64> = []
+    /// A new match list is on its way: the list on screen is for the previous filter.
+    private(set) var isFiltering = false
+    /// Stop was pressed: the move ends after the requests already sent, so the count is exact.
+    private(set) var isStopping = false
     var filter = CleanupFilter() {
         didSet { if filter != oldValue { refresh() } }
     }
@@ -306,13 +310,15 @@ final class CleanupModel {
     var checkedSize: Int64 { checkedFiles.reduce(0) { $0 + $1.item.size } }
     var isMoving: Bool { if case .moving = phase { true } else { false } }
 
-    func read() {
+    /// - Parameter unchecked: files that stay unchecked in the new list (after a stopped or failed move).
+    func read(keepingUnchecked unchecked: Set<UInt64> = []) {
         stop()
         phase = .reading(0)
         files = []
         matches = []
         originals = [:]
         checked = []
+        isFiltering = false
         let token = MEGACancelToken()
         scanToken = token
         let sdk = engine.sdk
@@ -344,7 +350,7 @@ final class CleanupModel {
             }
             files = found
             phase = .ready
-            refresh()
+            refresh(unchecked: unchecked)
         }
     }
 
@@ -365,17 +371,22 @@ final class CleanupModel {
         if ids.isSubset(of: checked) { checked.subtract(ids) } else { checked.formUnion(ids) }
     }
 
-    /// Filters off the main thread. A new match list checks all its files again.
-    private func refresh() {
+    /// Filters off the main thread. A new match list checks all its files again, except `unchecked`.
+    private func refresh(unchecked: Set<UInt64> = []) {
         filterTask?.cancel()
+        isFiltering = true
         let files = files
         let filter = filter
         filterTask = Task { [weak self] in
+            // The name field changes the filter at each key: a full scan waits for a pause.
+            try? await Task.sleep(for: .milliseconds(150))
+            guard !Task.isCancelled else { return }
             let found = await Self.match(files, filter: filter, now: Date())
             guard let self, !Task.isCancelled else { return }
             matches = found.matches
             originals = found.originals
-            checked = Set(found.matches.map(\.id))
+            checked = Set(found.matches.map(\.id)).subtracting(unchecked)
+            isFiltering = false
         }
     }
 
@@ -383,26 +394,32 @@ final class CleanupModel {
         filter.result(for: files, now: now)
     }
 
-    /// Moves the checked files to the Rubbish Bin. `done` gets the number of files moved
-    /// and an error message, or nil when all went well or the user stopped.
-    func moveToRubbish(app: AppModel, done: @escaping (Int, String?) -> Void) {
+    /// Moves the checked files to the Rubbish Bin. `done` gets the number of files moved, an
+    /// error message (nil when all went well or the user stopped), and whether the user stopped.
+    func moveToRubbish(app: AppModel, done: @escaping (_ moved: Int, _ failure: String?, _ stopped: Bool) -> Void) {
         let handles = checkedFiles.map(\.id)
-        guard !handles.isEmpty, !isMoving else { return }
+        guard !handles.isEmpty, !isMoving, !isFiltering else { return }
+        // The files that you unchecked stay unchecked in the list that is read again after a stop or an error.
+        let unchecked = Set(matches.map(\.id)).subtracting(checked)
+        isStopping = false
         phase = .moving(done: 0, total: handles.count)
         moveTask = Task { [weak self] in
-            let result = await app.moveFilesToRubbish(handles) { moved, total in
-                self?.phase = .moving(done: moved, total: total)
-            }
+            let result = await app.moveFilesToRubbish(handles, shouldStop: { self?.isStopping ?? true },
+                                                      progress: { moved, total in self?.phase = .moving(done: moved, total: total) })
             guard let self else { return }
-            if result.failure != nil {
+            let stopped = isStopping || Task.isCancelled
+            isStopping = false
+            if result.failure != nil || stopped {
                 // Show the files that are left: the moved ones are no longer in the folder.
-                read()
+                read(keepingUnchecked: unchecked)
             }
-            done(result.moved, result.failure)
+            done(result.moved, result.failure, stopped)
         }
     }
 
+    /// First press: no new requests, and the move ends when those already sent finish.
+    /// Second press: it stops waiting at once (for a request with no answer).
     func stopMoving() {
-        moveTask?.cancel()
+        if isStopping { moveTask?.cancel() } else { isStopping = true }
     }
 }

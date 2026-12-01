@@ -5,6 +5,7 @@ import SwiftUI
 struct AccountView: View {
     @Environment(AppModel.self) private var app
     @State private var versionsEnabled: Bool?
+    @State private var versionsReadFailed = false
     @State private var twoFactorSetup = false
     @State private var twoFactorDisable = false
     @State private var changingPassword = false
@@ -144,7 +145,12 @@ struct AccountView: View {
                     Button("Turn On…") { twoFactorSetup = true }
                         .buttonStyle(.glassProminent)
                 case .none:
-                    ProgressView().controlSize(.small)
+                    if session.twoFactorCheckFailed {
+                        Text("Not known").foregroundStyle(.secondary)
+                        Button("Try Again") { Task { await session.refreshTwoFactor() } }
+                    } else {
+                        ProgressView().controlSize(.small)
+                    }
                 }
             }
             HStack {
@@ -169,6 +175,12 @@ struct AccountView: View {
                             .foregroundStyle(.secondary)
                     }
                 }
+            } else if versionsReadFailed {
+                HStack {
+                    Text("The file versions setting could not be read.").foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Try Again") { Task { await loadVersionsOption() } }
+                }
             }
             HStack {
                 Text("Previous versions use \(Format.bytes(session.account?.versionsUsed ?? 0)).")
@@ -188,10 +200,12 @@ struct AccountView: View {
 
     private func loadVersionsOption() async {
         let sdk = app.engine.sdk
+        versionsReadFailed = false
         // The engine stores "disable versions"; a missing value means versions are on.
         let request = try? await sdk.request(accepting: [.apiENoent]) { sdk.getFileVersionsOption(with: $0) }
         // A failed read hides the toggle: it must not show a value that it did not read.
         versionsEnabled = request.map { !$0.flag }
+        versionsReadFailed = request == nil
     }
 
     private func setVersions(_ enabled: Bool) {
@@ -212,6 +226,8 @@ private struct TwoFactorSetupSheet: View {
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
     @State private var secret: String?
+    @State private var loadFailed = false
+    @State private var busy = false
     @State private var code = ""
     @State private var error: String?
 
@@ -237,6 +253,9 @@ private struct TwoFactorSetupSheet: View {
                     Button("Copy") { Pasteboard.copy(secret) }
                         .controlSize(.small)
                 }
+            } else if loadFailed {
+                Button("Try Again") { Task { await loadSecret() } }
+                    .frame(height: 200)
             } else {
                 ProgressView().frame(height: 200)
             }
@@ -245,14 +264,17 @@ private struct TwoFactorSetupSheet: View {
                 .multilineTextAlignment(.center)
                 .font(.title3.monospacedDigit())
                 .frame(width: 160)
-                .onChange(of: code) { _, value in code = String(value.filter(\.isNumber).prefix(6)) }
+                .onChange(of: code) { _, value in code = PinCode.digits(value) }
             if let error {
                 Text(error).foregroundStyle(.red).font(.callout)
             }
             HStack {
                 Button("Cancel", role: .cancel) { dismiss() }
                 Button("Turn On") {
+                    guard !busy else { return }
+                    busy = true
                     Task {
+                        defer { busy = false }
                         do {
                             try await app.session.enableTwoFactor(code: code)
                             app.notify("Two-factor authentication is on", symbol: "lock.shield")
@@ -263,23 +285,30 @@ private struct TwoFactorSetupSheet: View {
                     }
                 }
                 .buttonStyle(.glassProminent)
-                .disabled(code.count != 6)
+                .disabled(busy || secret == nil || code.count != 6)
                 .keyboardShortcut(.defaultAction)
             }
         }
         .padding(24)
         .frame(width: 400)
-        .task {
-            do {
-                secret = try await app.session.twoFactorSecret()
-            } catch {
-                self.error = error.localizedDescription
-            }
+        .task { await loadSecret() }
+    }
+
+    private func loadSecret() async {
+        loadFailed = false
+        error = nil
+        do {
+            secret = try await app.session.twoFactorSecret()
+        } catch {
+            self.error = error.localizedDescription
+            loadFailed = true
         }
     }
 
     private func qrCode(for secret: String) -> CGImage? {
-        let account = app.session.email ?? "MEGA"
+        // The email is a path part of the URI: "#", "?" and "%" in it must not end the label.
+        let label = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~@")
+        let account = (app.session.email ?? "MEGA").addingPercentEncoding(withAllowedCharacters: label) ?? "MEGA"
         let uri = "otpauth://totp/MEGA:\(account)?secret=\(secret)&issuer=MEGA"
         let filter = CIFilter.qrCodeGenerator()
         filter.message = Data(uri.utf8)
@@ -295,6 +324,7 @@ struct CodeSheet: View {
     let perform: (String) async throws -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var code = ""
+    @State private var busy = false
     @State private var error: String?
 
     var body: some View {
@@ -304,14 +334,18 @@ struct CodeSheet: View {
                 .textFieldStyle(.roundedBorder)
                 .multilineTextAlignment(.center)
                 .frame(width: 180)
-                .onChange(of: code) { _, value in code = String(value.filter(\.isNumber).prefix(6)) }
+                .onChange(of: code) { _, value in code = PinCode.digits(value) }
             if let error {
                 Text(error).foregroundStyle(.red).font(.callout)
             }
             HStack {
+                // Cancel stays on: a request with no answer must not hold the sheet.
                 Button("Cancel", role: .cancel) { dismiss() }
                 Button(action) {
+                    guard !busy else { return }
+                    busy = true
                     Task {
+                        defer { busy = false }
                         do {
                             try await perform(code)
                             dismiss()
@@ -321,7 +355,7 @@ struct CodeSheet: View {
                     }
                 }
                 .buttonStyle(.glassProminent)
-                .disabled(code.count != 6)
+                .disabled(busy || code.count != 6)
                 .keyboardShortcut(.defaultAction)
             }
         }
@@ -336,11 +370,14 @@ private struct PasswordSheet: View {
     @State private var new = ""
     @State private var repeated = ""
     @State private var code = ""
+    @State private var busy = false
+    /// MEGA asked for a code: two-factor authentication was turned on after the last check.
+    @State private var codeRequired = false
     @State private var error: String?
 
     /// The code field shows also when the two-factor state is unknown (its check failed).
-    private var twoFactor: Bool { app.session.twoFactorEnabled != false }
-    private var needsCode: Bool { app.session.twoFactorEnabled == true }
+    private var twoFactor: Bool { app.session.twoFactorEnabled != false || codeRequired }
+    private var needsCode: Bool { app.session.twoFactorEnabled == true || codeRequired }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -350,6 +387,7 @@ private struct PasswordSheet: View {
             SecureField("Repeat new password", text: $repeated)
             if twoFactor {
                 TextField(needsCode ? "Two-factor code" : "Two-factor code (if it is on)", text: $code)
+                    .onChange(of: code) { _, value in code = PinCode.digits(value) }
             }
             if !new.isEmpty, new.count < 8 {
                 Text("Use 8 or more characters.").font(.caption).foregroundStyle(.orange)
@@ -361,18 +399,26 @@ private struct PasswordSheet: View {
                 Spacer()
                 Button("Cancel", role: .cancel) { dismiss() }
                 Button("Change") {
+                    guard !busy else { return }
+                    busy = true
                     Task {
+                        defer { busy = false }
                         do {
                             try await app.session.changePassword(current: current, new: new, code: twoFactor ? code : nil)
                             app.notify("Password changed", symbol: "key")
                             dismiss()
                         } catch {
                             self.error = error.localizedDescription
+                            if (error as? MegaFailure)?.needsTwoFactorCode == true {
+                                codeRequired = true
+                                // Not awaited: Change is ready again while the state refreshes.
+                                Task { await app.session.refreshTwoFactor() }
+                            }
                         }
                     }
                 }
                 .buttonStyle(.glassProminent)
-                .disabled(new.count < 8 || new != repeated || current.isEmpty
+                .disabled(busy || new.count < 8 || new != repeated || current.isEmpty
                           || ((needsCode || !code.isEmpty) && code.count != 6))
                 .keyboardShortcut(.defaultAction)
             }

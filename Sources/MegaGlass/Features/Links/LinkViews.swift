@@ -54,6 +54,8 @@ struct LinkDetailView: View {
 
     var body: some View {
         content
+            // Each link has its own view state: no preview or typed password of another link stays.
+            .id(session.id)
             // The engines of the links selected least recently stop first.
             .task(id: session.id) { app.links.select(session) }
     }

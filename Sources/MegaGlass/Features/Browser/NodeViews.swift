@@ -92,9 +92,16 @@ struct NodeGrid<Menu: View>: View {
         ScrollView {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: size, maximum: size + 40), spacing: 12)], spacing: 14) {
                 ForEach(model.items) { item in
-                    GridCell(item: item, store: model.engine.thumbnails, size: size,
-                             selected: model.selection.contains(item.id))
+                    let selected = model.selection.contains(item.id)
+                    GridCell(item: item, store: model.engine.thumbnails, size: size, selected: selected)
                         .onTapGesture { click(item) }
+                        // VoiceOver: click() reads the current event, so these actions do not call it.
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel(item.name)
+                        .accessibilityValue(NodeBadges.summary(item))
+                        .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
+                        .accessibilityAction { model.selection = [item.id]; anchor = item.id }
+                        .accessibilityAction(named: "Open") { open([item.id]) }
                         .contextMenu {
                             menu(model.selection.contains(item.id) ? model.selection : [item.id])
                         }

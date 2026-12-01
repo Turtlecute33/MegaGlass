@@ -268,6 +268,7 @@ final class BrowserModel {
         isLoading = items.isEmpty
 
         loadTask = Task {
+            guard !Task.isCancelled else { return }
             var listing: Listing
             if let listingProvider {
                 listing = await listingProvider(target, key, ascending)
@@ -348,12 +349,16 @@ final class BrowserModel {
         loadSerial += 1
         let serial = loadSerial
         let term = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        // Entering or leaving search: the rows on screen are not the new content.
+        if isSearching == term.isEmpty { items = []; itemIDs = []; selection.removeAll() }
         guard !term.isEmpty else {
             isSearching = false
             load()
             return
         }
         isSearching = true
+        // A spinner for a new term. Not for a reload of the same term (engine changes): it would flicker.
+        if !immediately { isLoading = items.isEmpty }
         let token = MEGACancelToken()
         searchToken = token
         let sdk = engine.sdk

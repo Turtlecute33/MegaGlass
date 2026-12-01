@@ -38,7 +38,9 @@ struct SyncView: View {
                             Label(SyncCenter.describe(stall), systemImage: "exclamationmark.triangle.fill")
                                 .foregroundStyle(.orange)
                             ForEach(Array((stall.localPaths + stall.cloudPaths).enumerated()), id: \.offset) { _, path in
-                                Text(LocalFileSafety.displayName(path)).font(.caption.monospaced()).foregroundStyle(.secondary).lineLimit(1)
+                                // The middle goes: the file name at the end stays visible.
+                                Text(LocalFileSafety.displayName(path)).font(.caption.monospaced()).foregroundStyle(.secondary)
+                                    .lineLimit(1).truncationMode(.middle).textSelection(.enabled)
                             }
                         }
                     }
@@ -163,6 +165,7 @@ private struct AddSyncSheet: View {
                     HStack {
                         Text(remote == nil ? "None" : remoteName)
                             .lineLimit(1)
+                            .truncationMode(.middle)
                             .foregroundStyle(remote == nil ? .secondary : .primary)
                         Button("Choose…") { choosingRemote = true }
                     }

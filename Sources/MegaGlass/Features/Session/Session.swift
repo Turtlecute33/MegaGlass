@@ -144,6 +144,8 @@ final class Session {
     private(set) var displayName: String?
     private(set) var account: AccountSummary?
     private(set) var twoFactorEnabled: Bool?
+    /// The last two-factor check ended with no answer (`twoFactorEnabled` is nil, but no check runs).
+    private(set) var twoFactorCheckFailed = false
     var startupMessage: String?
 
     private(set) var isSigningOut = false
@@ -355,6 +357,7 @@ final class Session {
         displayName = nil
         account = nil
         twoFactorEnabled = nil
+        twoFactorCheckFailed = false
         isGuest = false
         phase = .signedOut
         onSignedOut?()
@@ -435,9 +438,12 @@ final class Session {
         guard let email, isSignedIn, !isSigningOut else { return }
         let generation = generation
         let sdk = self.sdk
+        twoFactorCheckFailed = false
         let enabled = try? await sdk.request { sdk.multiFactorAuthCheck(withEmail: email, delegate: $0) }.flag
-        guard generation == self.generation, isSignedIn, !isSigningOut else { return }
+        // A cancelled check (the Account screen closed) tells nothing about the state.
+        guard generation == self.generation, isSignedIn, !isSigningOut, !Task.isCancelled else { return }
         twoFactorEnabled = enabled
+        twoFactorCheckFailed = enabled == nil
     }
 
     /// Returns the shared secret for the authenticator app.
@@ -460,10 +466,15 @@ final class Session {
 
     func changePassword(current: String, new: String, code: String?) async throws {
         let sdk = self.sdk
-        if let code, !code.isEmpty {
-            _ = try await sdk.request { sdk.multiFactorAuthChangePassword(current, newPassword: new, pin: code, delegate: $0) }
-        } else {
-            _ = try await sdk.request { sdk.changePassword(current, newPassword: new, delegate: $0) }
+        do {
+            if let code, !code.isEmpty {
+                _ = try await sdk.request { sdk.multiFactorAuthChangePassword(current, newPassword: new, pin: code, delegate: $0) }
+            } else {
+                _ = try await sdk.request { sdk.changePassword(current, newPassword: new, delegate: $0) }
+            }
+        } catch let failure as MegaFailure where failure.code == MEGAErrorType.apiEArgs.rawValue {
+            // The engine checks the current password on this Mac and gives EARGS when it is wrong.
+            throw MegaFailure(code: failure.code, message: "The current password is not correct.")
         }
     }
 }

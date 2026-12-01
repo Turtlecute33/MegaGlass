@@ -69,6 +69,14 @@ nonisolated struct MegaFailure: LocalizedError, Sendable, Equatable {
     }
 }
 
+/// A MEGA two-factor code: 6 ASCII digits. Digits of other scripts (Persian ۱۲۳) become ASCII;
+/// all other characters go.
+nonisolated enum PinCode {
+    static func digits(_ text: String) -> String {
+        text.compactMap(\.wholeNumberValue).filter { $0 < 10 }.prefix(6).map(String.init).joined()
+    }
+}
+
 /// Bridges one SDK request to async/await.
 nonisolated private final class RequestAwaiter: NSObject, MEGARequestDelegate, @unchecked Sendable {
     let gate = AsyncResultGate<MEGARequest>()

@@ -245,7 +245,8 @@ struct BypassChainTests {
         BypassStub.start(apiChain(["https://linkvertise.com/1/first": "http://192.168.1.1/admin"]))
         let job = try await run("https://linkvertise.com/1/first", in: makeCenter())
         #expect(job.isFinished)
-        #expect(!BypassStub.log.contains { $0.hasPrefix("192.168.1.1") })
+        // Not opened, and not sent to a service either.
+        #expect(!BypassStub.log.contains { $0.contains("192.168.1.1") })
     }
 
     @Test func keysAreReadOnce() {

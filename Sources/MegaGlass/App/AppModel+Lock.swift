@@ -33,8 +33,12 @@ extension AppModel {
             var values: [String: Any] = [:]
             for key in AppSettings.sealedKeys { values[key] = defaults.object(forKey: key) }
             try sealed.replaceAll(values)
-            // Last: this write removes the clear file.
-            if let links = try? Data(contentsOf: LinkCenter.savedFile.plain) { try LinkCenter.savedFile.write(links) }
+            // Last: this write removes the clear file. A file that is there but cannot be read
+            // stops the change: it must not stay in clear text with the lock on.
+            let plainLinks = LinkCenter.savedFile.plain
+            if FileManager.default.fileExists(atPath: plainLinks.path) {
+                try LinkCenter.savedFile.write(Data(contentsOf: plainLinks))
+            }
         } catch {
             // No clear copy is removed yet: go back to no app lock. The sealed files first: a
             // vault that is gone while they stay looks like a removed key file.
@@ -74,6 +78,13 @@ extension AppModel {
         try await AppLock.offMain { try vault.verify(password: password) }
         let secrets = try Secrets.shared.sealedValues()
         let links = try LinkCenter.savedFile.read()
+        // A sealed links file that is there but gives nothing could not be read: it must not be removed.
+        if links == nil, FileManager.default.fileExists(atPath: LinkCenter.savedFile.sealed.path) {
+            throw CocoaError(.fileReadUnknown, userInfo: [NSFilePathErrorKey: LinkCenter.savedFile.sealed.path])
+        }
+        // The clear copy of the links first: a failed write stops the change with the lock on
+        // and the sealed copy in place.
+        if let links { try SealedFile.writePrivate(links, to: LinkCenter.savedFile.plain) }
         var saved: [(service: String, account: String)] = []
         do {
             for (name, value) in secrets {
@@ -83,8 +94,9 @@ extension AppModel {
                 saved.append((parts[0], parts[1]))
             }
         } catch {
-            // The lock stays on: no clear copy stays in the Keychain.
+            // The lock stays on: no clear copy stays in the Keychain or in the links file.
             for item in saved { try? Keychain.delete(account: item.account, service: item.service) }
+            if links != nil { try? FileManager.default.removeItem(at: LinkCenter.savedFile.plain) }
             throw error
         }
         let defaults = AppSettings.standardDefaults
@@ -94,7 +106,6 @@ extension AppModel {
             }
         }
         settings.attach(defaults)
-        if let links { try? SealedFile.writePrivate(links, to: LinkCenter.savedFile.plain) }
         // The sealed files go before the vault: a vault that is gone while they stay looks
         // like a removed key file. (An interrupted turn-off leaves the lock on; the next
         // unlock takes the clear copies back into the sealed files.)
@@ -132,7 +143,14 @@ extension AppModel {
         if let sealed, !present.isEmpty, (try? sealed.adopt(from: defaults, keys: present)) != nil {
             for key in present { defaults.removeObject(forKey: key) }
         }
-        try? FileManager.default.removeItem(at: LinkCenter.savedFile.plain)
+        // A clear links file with no sealed copy is the only copy (an interrupted turn-on or
+        // turn-off): seal it. The write removes the clear file only after the sealed one exists.
+        let links = LinkCenter.savedFile
+        if FileManager.default.fileExists(atPath: links.sealed.path) {
+            try? FileManager.default.removeItem(at: links.plain)
+        } else if let data = try? Data(contentsOf: links.plain) {
+            try? links.write(data)
+        }
     }
 
     /// Locks the app: it starts again, locked.

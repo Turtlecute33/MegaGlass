@@ -56,16 +56,18 @@ struct LinkSettings: View {
             }
         }
         .formStyle(.grouped)
-        .onAppear {
-            BrowserRouter.rememberDefault(in: app.settings)
-            isDefault = BrowserRouter.isDefaultBrowser
-            browsers = BrowserRouter.browsers()
-            clipboardDenied = NSPasteboard.general.accessBehavior == .alwaysDeny
-        }
-        // The choice can change in System Settings while this window is open.
+        .onAppear(perform: refresh)
+        // The choices can change in System Settings while this window is open.
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            clipboardDenied = NSPasteboard.general.accessBehavior == .alwaysDeny
+            refresh()
         }
+    }
+
+    private func refresh() {
+        BrowserRouter.rememberDefault(in: app.settings)
+        isDefault = BrowserRouter.isDefaultBrowser
+        browsers = BrowserRouter.browsers()
+        clipboardDenied = NSPasteboard.general.accessBehavior == .alwaysDeny
     }
 }
 
@@ -174,6 +176,8 @@ private struct KeyField: View {
             HStack {
                 SecureField(provider.name, text: $key)
                     .onSubmit(save)
+                    // "Saved" is for the text in the field, not for an earlier key.
+                    .onChange(of: key) { saved = false }
                 Button(saved ? "Saved" : "Save", action: save)
                     .disabled(key.isEmpty)
                 Button("Remove") {
@@ -201,6 +205,8 @@ private struct KeyField: View {
     }
 
     private func save() {
+        // Return in an empty field must not delete the key: only Remove does that.
+        guard !key.isEmpty else { return }
         saved = app.bypass.setKey(key, for: provider)
         if saved { readError = nil }
     }

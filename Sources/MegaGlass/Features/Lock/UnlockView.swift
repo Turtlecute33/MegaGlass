@@ -93,6 +93,8 @@ struct UnlockView: View {
                 self.error = error.localizedDescription
                 focused = true
             }
+            // VoiceOver reads the new message: the focus change alone does not.
+            if let error { AccessibilityNotification.Announcement(error).post() }
         }
     }
 }
