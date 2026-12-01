@@ -682,6 +682,16 @@ public sealed class DatabaseAccessTests
         }
     }
 
+    /// The tests run in a profile of their own: they must never read or change the sign of the
+    /// real profile in the Credential Manager.
+    [Fact]
+    public void ATestProfileHasItsOwnLockSign()
+    {
+        Assert.True(AppPaths.IsTestProfile);
+        Assert.StartsWith("on-", VaultMarker.Account);
+        Assert.Equal(19, VaultMarker.Account.Length);
+    }
+
     /// The databases that the engine made ("*.db", and "metadata" of its streaming cache), each
     /// with its bytes on disk: the file and its write-ahead log.
     private static List<(string File, byte[] Bytes)> EngineDatabases(string folder)

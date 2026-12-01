@@ -53,18 +53,25 @@ public sealed record VaultMarker(Func<bool> IsSet, Action<bool> Set)
 {
     public const string Service = "app.megaglass.lock";
 
+    /// "on" for the app. A test profile (MEGAGLASS_TEST_DATA) has its own name, from its folder:
+    /// the Credential Manager is shared, and the sign of the real profile must not lock a test
+    /// profile, nor a test profile remove it.
+    public static string Account => AppPaths.IsTestProfile
+        ? "on-" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(Path.GetFullPath(AppPaths.Support).ToUpperInvariant())))[..16]
+        : "on";
+
     public static readonly VaultMarker CredentialManager = new(
         () =>
         {
-            try { return CredentialStore.Load("on", Service) is not null; }
+            try { return CredentialStore.Load(Account, Service) is not null; }
             catch (CredentialStore.Failure) { return false; }
         },
         on =>
         {
             try
             {
-                if (on) CredentialStore.Save("1", "on", Service);
-                else CredentialStore.Delete("on", Service);
+                if (on) CredentialStore.Save("1", Account, Service);
+                else CredentialStore.Delete(Account, Service);
             }
             catch (CredentialStore.Failure) { }
         });

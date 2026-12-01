@@ -14,6 +14,10 @@ public static class AppPaths
     public static readonly string Support = testRoot is { Length: > 0 } ? Path.Combine(testRoot, "support")
         : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "MegaGlass");
 
+    /// A profile of its own (MEGAGLASS_TEST_DATA): it shares the Credential Manager with the real
+    /// profile, so the items that belong to one profile get a name of their own.
+    public static bool IsTestProfile => testRoot is { Length: > 0 };
+
     public static readonly string Caches = testRoot is { Length: > 0 } ? Path.Combine(testRoot, "caches")
         : Path.Combine(Support, "Cache");
 
