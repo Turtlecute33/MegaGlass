@@ -19,13 +19,21 @@ final class AppShell {
         #if MEGAGLASS_TESTS
         TestRun.prepareLock()
         #endif
-        lock = AppLock()
-        if lock.phase != .locked { model = AppModel(lock: lock) }
+        lock = AppLock(defaults: AppSettings.standardDefaults)
+        if lock.phase == .locked {
+            WindowState.disable()
+            // The removal of clear text needs no key: it does not wait for the unlock.
+            AppPaths.removeClearData()
+        } else {
+            model = AppModel(lock: lock)
+        }
     }
 
     /// Checks the app password, then makes the model and starts the session.
     func unlock(password: String) async throws {
         try await lock.unlock(password: password)
+        // Not a model for a vault that is still locked: it would take the path of no lock.
+        guard lock.phase == .unlocked else { throw VaultError.locked }
         guard model == nil else { return }
         let model = AppModel(lock: lock)
         model.openMainWindow = openMainWindow
@@ -104,7 +112,8 @@ final class AppShell {
     /// files that you downloaded stay.
     func eraseLocalData() {
         guard model == nil else { return }
-        lock.vault.erase()
+        // The sealed files go before the vault (it also removes the sign in the Keychain): an
+        // erase that stops in the middle leaves the app locked, and you can do it again.
         Secrets.shared.file.remove()
         AppSettings.sealedFile.remove()
         LinkCenter.savedFile.remove()
@@ -113,6 +122,28 @@ final class AppShell {
         for item in AppModel.secretItems { try? Keychain.delete(account: item.account, service: item.service) }
         let defaults = AppSettings.standardDefaults
         for key in AppSettings.sealedKeys + [AppLock.failuresKey] { defaults.removeObject(forKey: key) }
+        lock.vault.erase()
         Relaunch.run(activate: true)
     }
+}
+
+/// With the app lock on, macOS must not keep the state of the windows for the next start:
+/// that state has the window titles, which are names of folders, files and links.
+enum WindowState {
+    static func disable() {
+        // The system setting "Close windows when quitting an application", for this app only.
+        UserDefaults.standard.set(false, forKey: "NSQuitAlwaysKeepsWindows")
+        for window in NSApp?.windows ?? [] { window.isRestorable = false }
+        guard observer == nil else { return }
+        observer = NotificationCenter.default.addObserver(forName: NSWindow.didBecomeKeyNotification, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { for window in NSApp.windows { window.isRestorable = false } }
+        }
+    }
+
+    /// The app lock is off: the system setting applies again.
+    static func restore() {
+        UserDefaults.standard.removeObject(forKey: "NSQuitAlwaysKeepsWindows")
+    }
+
+    private static var observer: (any NSObjectProtocol)?
 }

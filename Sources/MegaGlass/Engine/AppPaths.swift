@@ -50,6 +50,49 @@ nonisolated enum AppPaths {
         }
     }
 
+    /// With the app lock on: removes all the clear-text data of the app, also the data from
+    /// before the lock was turned on (databases, thumbnails of all the caches, also of links
+    /// that are not open). It needs no key: it runs when the app starts locked, too, so the
+    /// clear text does not wait on disk for the next unlock.
+    static func removeClearData() {
+        removeClearCaches()
+        sweepThumbnails(sealed: true)
+        DatabaseSweep.run(in: [support.appending(path: "engine"), caches.appending(path: "links")], encrypted: true)
+        removeSystemTraces()
+    }
+
+    /// The thumbnail files must agree with the app lock: sealed with it, clear without it. A
+    /// thumbnail store removes the other kind only for its own cache, when it starts; this
+    /// covers all the caches. Returns the number of files removed.
+    @discardableResult
+    static func sweepThumbnails(in root: URL? = nil, sealed: Bool) -> Int {
+        let root = root ?? caches.appending(path: "thumbnails", directoryHint: .isDirectory)
+        var removed = 0
+        let files = FileManager.default.enumerator(at: root, includingPropertiesForKeys: [.isRegularFileKey])?.allObjects as? [URL] ?? []
+        for file in files where (try? file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true {
+            // "generation" names the current cache folder; it has no content of yours.
+            guard file.lastPathComponent != "generation", (file.pathExtension == "sealed") != sealed else { continue }
+            removeAll(at: file)
+            removed += 1
+        }
+        return removed
+    }
+
+    /// The preference keys in which AppKit keeps the last folders of the open and save dialogs.
+    static func isDialogTrace(_ key: String) -> Bool { key.hasPrefix("NSNav") || key.hasPrefix("NSOSPLast") }
+
+    /// What macOS keeps for the app outside its folders and that can tell about you: the last
+    /// folders of the file dialogs (in the preferences), and the HTTP storage (cookies and
+    /// host data of web requests). With the app lock on, they go at each start, lock and quit.
+    static func removeSystemTraces() {
+        let defaults = UserDefaults.standard
+        for key in defaults.dictionaryRepresentation().keys where isDialogTrace(key) { defaults.removeObject(forKey: key) }
+        guard let bundleID = Bundle.main.bundleIdentifier, !bundleID.isEmpty else { return }
+        removeAll(at: URL.libraryDirectory.appending(path: "HTTPStorages/\(bundleID)"))
+        removeAll(at: URL.libraryDirectory.appending(path: "HTTPStorages/\(bundleID).binarycookies"))
+        removeAll(at: URL.libraryDirectory.appending(path: "Saved Application State/\(bundleID).savedState"))
+    }
+
     /// Empties a folder and keeps it (an engine still uses the folder).
     static func removeContents(of url: URL) {
         for item in (try? FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: nil)) ?? [] {
@@ -60,7 +103,15 @@ nonisolated enum AppPaths {
 
 /// Stores the session token. The password is never stored.
 nonisolated enum Keychain {
+    #if MEGAGLASS_TESTS
+    /// The app lock check moves Keychain items: it uses items of its own, never the saved login.
+    static let sessionService = TestRun.lockPassword == nil ? "app.megaglass.session" : "app.megaglass.locktest.session"
+    static let lockService = TestRun.lockPassword == nil ? "app.megaglass.lock" : "app.megaglass.locktest.lock"
+    #else
     static let sessionService = "app.megaglass.session"
+    /// One item with no secret: the sign that the app lock is on (VaultMarker).
+    static let lockService = "app.megaglass.lock"
+    #endif
 
     struct Failure: LocalizedError {
         let status: OSStatus

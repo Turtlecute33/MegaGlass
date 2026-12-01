@@ -45,8 +45,9 @@ Also on Android: [MegaGlass-Android](https://github.com/Turtlecute33/MegaGlass-A
 - **Sharing**: public links (expiry date and password on Pro), shared folders and contacts.
 - **Account**: storage and transfer quota, two-factor authentication and password change.
 - **Menu bar**: transfer and sync status. Transfers and syncs continue when you close the window.
-- **App lock**: an app password encrypts all the data that MegaGlass keeps on this Mac. The app
-  asks for it at each start, and it can lock when the Mac sleeps or the screen locks.
+- **App lock**: an app password encrypts the data that MegaGlass keeps on this Mac (the limits
+  are in Privacy). The app asks for it at each start, and it can lock when the Mac sleeps or
+  the screen locks.
 
 ## Install
 
@@ -72,8 +73,9 @@ update from a new disk image, do this again.
    Bypass API keys from the login Keychain. With the app lock on, they are in
    `~/Library/Application Support/MegaGlass`, which the command deletes too.
 
-Without Homebrew, delete the app. Then, in Keychain Access, delete the items
-`app.megaglass.session` and `app.megaglass.bypass`.
+Without Homebrew, delete the app and the folder `~/Library/Application Support/MegaGlass`.
+Then, in Keychain Access, delete the items `app.megaglass.session`, `app.megaglass.bypass` and
+`app.megaglass.lock` (the sign that the app lock is on; it holds no secret).
 
 </details>
 
@@ -121,20 +123,34 @@ Without Homebrew, delete the app. Then, in Keychain Access, delete the items
   - To lock, the app starts again: the keys, the file names and the images leave the memory.
     Transfers and syncs stop while the app is locked.
   - There is no way to get a forgotten app password back. "Forgot the Password" erases the data
-    of MegaGlass on this Mac; then you log in to MEGA again.
+    of MegaGlass on this Mac, also the setup of your syncs; then you log in to MEGA again.
+  - A change of the password keeps the same keys. If another person knows the old password and
+    can have an old copy of the files, turn the app lock off and on: this makes new keys.
+  - If somebody removes or changes the key file of the app lock, the app does not start with
+    no lock: it stays locked and tells you. A sign in the Keychain (it holds no secret) says
+    that the lock is on. A sealed file that was changed is removed, with a message.
   - What it does not encrypt: your downloaded and synced files (they are your files, in your
-    folders), and three small preferences that the locked app must read (menu bar item,
-    encryption threads, the browser for other links). macOS keeps window positions and the
-    last folder of the file dialogs in its own preferences.
+    folders). These preferences stay readable, because the locked app needs them: the menu bar
+    item, the number of encryption threads, the browsers for other links, the number of wrong
+    passwords, and the mark that a saved login must not start. Window positions stay, too.
   - Clear text for a short time: a file that you preview with Quick Look, the parts of a video
     or audio file that you play, and a thumbnail while the engine writes it. They are in the
     private folders of the app. The app removes them when you close the preview, and at each
-    start, lock and quit. After a crash or a loss of power they stay until the next start.
-  - When you turn the app lock on or off, the app removes the engine databases of the other
-    kind, and the engine loads the account again from MEGA. Data that was on the disk in clear
-    text before that can stay in free disk space.
+    start (also while it is locked), lock and quit. After a crash or a loss of power they stay
+    until the next start of the app.
+  - What the app removes outside its folders at each start, lock and quit: the last folders of
+    the file dialogs in the preferences, and its HTTP storage. It does not let macOS keep the
+    state of its windows (their titles are names of folders and files). The app writes no log.
+    macOS can keep a list of download times (the quarantine list, with no file names), and a
+    crash report of the app has no file content.
+  - When you turn the app lock on or off, the app removes the engine databases and the
+    thumbnails of the other kind, and the engine loads the account again from MEGA. Data that
+    was on the disk in clear text before that can stay in free disk space, in local snapshots
+    and in backups made before.
   - The strength depends on your password: use a long one. Keep FileVault on, too: it encrypts
-    the full disk, also the data that the app lock does not cover.
+    the full disk, also the data that the app lock does not cover. The app lock does not
+    protect against a person who can change the app or the system on your Mac, and it does not
+    protect the data while the app is unlocked.
 - **Backups**: the list of open links (with their keys) is not in backups.
 - **No App Sandbox**: the MEGA SDK opens sync, backup and download folders by their plain path,
   at any time and after a restart. A sandboxed app needs a security-scoped bookmark for each of
@@ -192,16 +208,18 @@ Engine check without the UI (crypto speed, 100 MB public test download, folder l
 SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk swift run -c release megaglass-bench
 ```
 
-With `--lock`, the bench checks only the database encryption of the app lock: it loads MEGA's
+With `--lock`, the bench first checks the database encryption of the app lock: it loads MEGA's
 public test folder without a key and with a key, and looks for the file names in the files
-that the engine wrote.
+that the engine wrote. Then it runs the other checks with the key.
 
 The [stabilization report](docs/MACOS_ALPHA_STABILIZATION_REPORT.md) has the build evidence,
 the open risks and the manual beta gates. The screenshot driver is a separate tool and uses a
 saved account.
 
-App lock check with the real app and no account (a locked start, a wrong password, an unlock, a
-lock, a second unlock), in a data folder of its own:
+App lock check with the real app and no account, in a data folder of its own. The app starts
+five times: unlock and change of password, lock off, lock on (with a key in the Keychain, settings
+and clear cache files to move), lock, and "Forgot the Password". It uses Keychain items of its
+own (`app.megaglass.locktest.*`) and removes them. The log has one PASS or FAIL line for each check:
 
 ```zsh
 swift build --product MegaGlass -Xswiftc -DMEGAGLASS_TESTS

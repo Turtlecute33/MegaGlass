@@ -205,7 +205,11 @@ final class BypassCenter {
     @ObservationIgnored private let usesWebViews: Bool
     @ObservationIgnored private var adRules: WKContentRuleList?
 
+    #if MEGAGLASS_TESTS
+    static let keychainService = TestRun.lockPassword == nil ? "app.megaglass.bypass" : "app.megaglass.locktest.bypass"
+    #else
     static let keychainService = "app.megaglass.bypass"
+    #endif
 
     /// Hosts that are never a bypass result (ads, captchas, social links of the services).
     private nonisolated static let ignoredHosts: Set<String> = [

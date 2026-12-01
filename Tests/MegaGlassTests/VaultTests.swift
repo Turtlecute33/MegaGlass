@@ -31,6 +31,15 @@ private final class MemoryStore: SettingsStore {
     func removeObject(forKey key: String) { values[key] = nil }
 }
 
+nonisolated private final class MarkerBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var stored = false
+    var value: Bool {
+        get { lock.withLock { stored } }
+        set { lock.withLock { stored = newValue } }
+    }
+}
+
 private func contains(_ file: URL, _ text: String) -> Bool {
     (try? Data(contentsOf: file))?.range(of: Data(text.utf8)) != nil
 }
@@ -188,6 +197,50 @@ struct VaultTests {
         #expect(empty.state == .off)
     }
 
+    @Test func aRemovedVaultFileDoesNotTurnTheLockOff() throws {
+        let folder = try temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let vault = try openVault(in: folder)
+        try SealedFile(plain: folder.appending(path: "secrets"), name: "secrets", vault: vault).write(Data("{}".utf8))
+        // Somebody removes the key file, so that the app starts with no lock and you log in again.
+        try FileManager.default.removeItem(at: folder.appending(path: "vault.json"))
+        let next = Vault(directory: folder, cost: testCost)
+        #expect(next.state == .locked)
+        #expect(throws: VaultError.damaged) { try next.unlock(password: password) }
+        #expect(throws: VaultError.alreadyOn) { try next.create(password: password) }
+        // With no sealed file left, too: the sign outside the folder says that the lock was on.
+        try FileManager.default.removeItem(at: folder.appending(path: "secrets.sealed"))
+        #expect(Vault(directory: folder, cost: testCost).state == .off)
+        let sign = MarkerBox()
+        let marker = VaultMarker(isSet: { sign.value }, set: { sign.value = $0 })
+        let marked = Vault(directory: folder, cost: testCost, marker: marker)
+        try marked.create(password: password)
+        #expect(sign.value)
+        try FileManager.default.removeItem(at: folder.appending(path: "vault.json"))
+        let removed = Vault(directory: folder, cost: testCost, marker: marker)
+        #expect(removed.state == .locked)
+        #expect(throws: VaultError.damaged) { try removed.unlock(password: password) }
+        // Only the erase, which you must confirm, turns the lock off.
+        removed.erase()
+        #expect(!sign.value)
+        #expect(Vault(directory: folder, cost: testCost, marker: marker).state == .off)
+    }
+
+    @Test func turningTheLockOffRemovesTheSignAndAnUnlockSetsIt() throws {
+        let folder = try temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let sign = MarkerBox()
+        let marker = VaultMarker(isSet: { sign.value }, set: { sign.value = $0 })
+        // A lock from before the app had this sign.
+        _ = try openVault(in: folder)
+        #expect(!sign.value)
+        let vault = Vault(directory: folder, cost: testCost, marker: marker)
+        try vault.unlock(password: password)
+        #expect(sign.value)
+        try vault.turnOff(password: password)
+        #expect(!sign.value)
+    }
+
     @Test func sealedDataOpensOnlyUnchangedAndWithItsName() throws {
         let folder = try temporaryFolder()
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -287,6 +340,34 @@ struct SealedStorageTests {
         let next = Vault(directory: folder, cost: testCost)
         try next.unlock(password: password)
         #expect(try Secrets(vault: next, directory: folder).load(account: "session", service: "app.megaglass.session") == "the-session-token")
+    }
+
+    @Test func clearCopiesFromAnInterruptedChangeGoIntoTheSealedFiles() throws {
+        let folder = try temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let vault = try openVault(in: folder)
+        let secrets = Secrets(vault: vault, directory: folder)
+        try secrets.save("the-sealed-token", account: "session", service: "app.megaglass.session")
+        // The sealed value wins; a value that only the clear copy has is taken.
+        let names = try secrets.adopt(["app.megaglass.session/session": "an-older-clear-token",
+                                       "app.megaglass.bypass/provider": "a-clear-key"])
+        #expect(names == ["app.megaglass.session/session", "app.megaglass.bypass/provider"])
+        #expect(try secrets.load(account: "session", service: "app.megaglass.session") == "the-sealed-token")
+        #expect(try secrets.load(account: "provider", service: "app.megaglass.bypass") == "a-clear-key")
+        #expect(try secrets.adopt([:]).isEmpty)
+
+        let settings = try SealedSettings(file: SealedFile(plain: folder.appending(path: "settings"), name: "settings", vault: vault))
+        settings.set("grid", forKey: "viewMode")
+        let clear = MemoryStore()
+        clear.set("list", forKey: "viewMode")
+        clear.set("/Users/somebody/Private Downloads", forKey: "downloadFolder")
+        try settings.adopt(from: clear, keys: ["viewMode", "downloadFolder", "gridSize"])
+        #expect(settings.object(forKey: "viewMode") as? String == "grid")
+        #expect(settings.object(forKey: "downloadFolder") as? String == "/Users/somebody/Private Downloads")
+        #expect(settings.object(forKey: "gridSize") == nil)
+        // Locked: nothing is taken, and the caller keeps the clear copies.
+        vault.lockNow()
+        #expect(throws: VaultError.locked) { try secrets.adopt(["a/b": "c"]) }
     }
 
     @Test func aChangedSecretsFileIsAnErrorNotAnEmptyStore() throws {
@@ -596,6 +677,40 @@ private func eventually(_ condition: () async -> Bool) async -> Bool {
         try? await Task.sleep(for: .milliseconds(50))
     }
     return await condition()
+}
+
+struct ClearDataTests {
+    @Test func theThumbnailSweepCoversAllTheCachesAlsoOfLinksThatAreNotOpen() throws {
+        let root = try temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        // The caches of the account and of two saved links, from before the lock was on.
+        for scope in ["account", "link-A", "link-B"] {
+            let generation = root.appending(path: "\(scope)/GEN")
+            try FileManager.default.createDirectory(at: generation, withIntermediateDirectories: true)
+            try Data("GEN".utf8).write(to: root.appending(path: "\(scope)/generation"))
+            try Data("clear image".utf8).write(to: generation.appending(path: "t1.jpg"))
+            try Data("unfinished".utf8).write(to: generation.appending(path: "x.partial"))
+            try Data("sealed image".utf8).write(to: generation.appending(path: "t2.sealed"))
+        }
+        func names() -> [String] {
+            (FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil)?.allObjects as? [URL] ?? [])
+                .filter { !$0.hasDirectoryPath }.map(\.lastPathComponent).sorted()
+        }
+        // With the app lock on: only sealed files stay, in each cache.
+        #expect(AppPaths.sweepThumbnails(in: root, sealed: true) == 6)
+        #expect(names() == ["generation", "generation", "generation", "t2.sealed", "t2.sealed", "t2.sealed"])
+        #expect(AppPaths.sweepThumbnails(in: root, sealed: true) == 0)
+        // With the app lock off: the sealed files cannot be opened, so they go.
+        #expect(AppPaths.sweepThumbnails(in: root, sealed: false) == 3)
+        #expect(names() == ["generation", "generation", "generation"])
+    }
+
+    @Test(arguments: [("NSNavLastRootDirectory", true), ("NSNavPanelExpandedSizeForOpenMode", true),
+                      ("NSOSPLastRootDirectory", true), ("NSWindow Frame main", false),
+                      ("showMenuBarExtra", false), ("previousBrowser", false)])
+    func onlyThePreferenceKeysOfFileDialogsAreSystemTraces(key: String, isTrace: Bool) {
+        #expect(AppPaths.isDialogTrace(key) == isTrace)
+    }
 }
 
 struct SealedThumbnailTests {

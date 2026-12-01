@@ -84,6 +84,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Self.raiseFileLimit()
         shell = AppShell()
         super.init()
+        Relaunch.beforeExit = { [shell] in shell.model?.shutdown() }
     }
 
     func application(_ application: NSApplication, open urls: [URL]) {
@@ -94,7 +95,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// preview window or the menu bar item (the main window also calls this; it runs once).
     /// With the app lock on, they start after you unlock.
     func applicationDidFinishLaunching(_ notification: Notification) {
-        Task { await shell.model?.startOnce() }
+        Task {
+            await shell.model?.startOnce()
+            #if MEGAGLASS_TESTS
+            await TestRun.driveUnlocked(shell)
+            #endif
+        }
     }
 
     /// Syncs and transfers go on after the last window closes.
@@ -140,11 +146,13 @@ enum InstanceLock {
         let file = AppPaths.ensure(AppPaths.support).appending(path: ".instance.lock")
         let fd = open(file.path, O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
         guard fd >= 0 else { return }
-        // The copy that started this one (to lock the app) needs a moment to end.
-        let deadline = Date().addingTimeInterval(CommandLine.arguments.contains(Relaunch.argument) ? 15 : 0)
+        // The copy that started this one (to lock the app) needs a moment to end: up to 15 s
+        // of run time. Not clock time: the Mac can sleep in the middle of a lock.
+        var tries = CommandLine.arguments.contains(Relaunch.argument) ? 300 : 0
         var locked = flock(fd, LOCK_EX | LOCK_NB) == 0
-        while !locked, errno == EWOULDBLOCK, Date() < deadline {
+        while !locked, errno == EWOULDBLOCK, tries > 0 {
             usleep(50_000)
+            tries -= 1
             locked = flock(fd, LOCK_EX | LOCK_NB) == 0
         }
         if locked {

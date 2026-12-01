@@ -66,44 +66,152 @@ enum TestRun {
         }
     }
 
-    /// The app lock, with no account: a locked start, a wrong password, the right one, then a
-    /// lock (the app starts again, locked) and a second unlock.
-    static let lockPassword = environment["MEGAGLASS_TEST_LOCK_PASSWORD"]
+    /// The app lock check, with no account and in a data folder of its own. The app starts
+    /// six times; a file in the output folder keeps the step:
+    ///  1. locked start, a wrong password, unlock, change of password, lock off
+    ///  2. start with no lock: seed the Keychain, the settings and clear cache files; lock on
+    ///  3. locked start: the clear data is gone before the unlock; unlock; the data moved; lock
+    ///  4. locked start: "Forgot the Password" (erase)
+    ///  5. start with no lock: nothing is left
+    /// Only with a test data folder: the check must never run on the data of the real app.
+    nonisolated static let lockPassword = ProcessInfo.processInfo.environment["MEGAGLASS_TEST_DATA"]?.isEmpty == false
+        ? ProcessInfo.processInfo.environment["MEGAGLASS_TEST_LOCK_PASSWORD"] : nil
+    private static var stepFile: URL? { output?.appending(path: "lock-step") }
+    private static var step: Int {
+        get { stepFile.flatMap { try? String(contentsOf: $0, encoding: .utf8) }.flatMap(Int.init) ?? 0 }
+        set { if let stepFile { try? Data(String(newValue).utf8).write(to: stepFile) } }
+    }
+    private static let secondPassword = "a second test password"
+    private static let seededKey = "locktest-api-key-123"
+    private static var seededFolder: URL { AppPaths.caches.deletingLastPathComponent().appending(path: "seeded downloads") }
+    private static var seededThumbnail: URL { AppPaths.caches.appending(path: "thumbnails/link-closed/GEN/t1.jpg") }
+    private static var provider: String { BypassProvider.all[0].id }
 
-    /// Turns the app lock on in the test data folder, and leaves it locked.
-    static func prepareLock() {
-        guard let lockPassword, Vault.shared.state == .off else { return }
-        try? Vault.shared.create(password: lockPassword)
-        Vault.shared.lockNow()
+    private static func check(_ name: String, _ passed: Bool) {
+        log("\(passed ? "PASS" : "FAIL") \(name)")
     }
 
+    private static func exists(_ url: URL) -> Bool { FileManager.default.fileExists(atPath: url.path) }
+
+    /// True when a database of the engine folder is clear text.
+    private static var hasClearDatabase: Bool {
+        let files = FileManager.default.enumerator(at: AppPaths.support.appending(path: "engine"), includingPropertiesForKeys: nil)?.allObjects as? [URL] ?? []
+        return files.contains { file in
+            guard file.pathExtension == "db" || file.pathExtension == "db-wal" else { return false }
+            return (try? Data(contentsOf: file))?.range(of: Data("SQLite format 3".utf8)) != nil
+        }
+    }
+
+    /// Turns the app lock on in the test data folder, and leaves it locked (step 1).
+    static func prepareLock() {
+        guard let lockPassword, step == 0, Vault.shared.state == .off else { return }
+        try? Vault.shared.create(password: lockPassword)
+        Vault.shared.lockNow()
+        step = 1
+    }
+
+    /// The steps that start locked.
     static func driveUnlock(_ shell: AppShell) async {
         guard let lockPassword, shell.model == nil else { return }
-        let again = CommandLine.arguments.contains(Relaunch.argument)
-        log("lock: locked start (after a lock: \(again)), database access \(MGVault.databaseAccess.rawValue)")
-        try? await Task.sleep(for: .seconds(2))
-        snapshot(again ? "lock-03-locked-again" : "lock-01-locked")
-        do {
-            try await shell.unlock(password: lockPassword + "x")
-            log("FAIL a wrong password opened the app")
-        } catch {
-            log("lock: wrong password refused, model \(shell.model != nil)")
+        log("lock: step \(step), locked start, database access \(MGVault.databaseAccess.rawValue)")
+        switch step {
+        case 1:
+            try? await Task.sleep(for: .seconds(2))
+            snapshot("lock-01-locked")
+            do {
+                try await shell.unlock(password: lockPassword + "x")
+                check("a wrong password does not open the app", false)
+            } catch {
+                check("a wrong password does not open the app", shell.model == nil)
+            }
+            do { try await shell.unlock(password: lockPassword) } catch { return fail("unlock: \(error.localizedDescription)") }
+            guard let app = shell.model else { return fail("no model after the unlock") }
+            check("the unlock makes the model and sets the database key", MGVault.databaseAccess == .keyed)
+            app.settings.gridSize = 180
+            do {
+                try await app.changeLockPassword(current: lockPassword, new: secondPassword)
+                check("the password changes", true)
+            } catch { check("the password changes", false) }
+            step = 2
+            do { try await app.turnOffLock(password: secondPassword) } catch { fail("lock off: \(error.localizedDescription)") }
+        case 3:
+            // Before the unlock: the clear data of the run that turned the lock on is gone.
+            check("locked start: the clear thumbnail of a closed link is gone", !exists(seededThumbnail))
+            check("locked start: no clear database", !hasClearDatabase)
+            check("locked start: the Keychain has no copy of the key",
+                  (try? Keychain.load(account: provider, service: BypassCenter.keychainService)) == String?.none)
+            check("locked start: the settings are not in the preferences",
+                  AppSettings.standardDefaults.object(forKey: "downloadFolder") == nil)
+            check("locked start: the settings file has no folder name",
+                  (try? Data(contentsOf: AppSettings.sealedFile.sealed))?.range(of: Data("seeded downloads".utf8)) == nil)
+            do {
+                try await shell.unlock(password: lockPassword)
+                check("the old password does not open the app", false)
+            } catch { check("the old password does not open the app", shell.model == nil) }
+            do { try await shell.unlock(password: secondPassword) } catch { return fail("unlock: \(error.localizedDescription)") }
+            guard let app = shell.model else { return fail("no model after the unlock") }
+            check("the key moved to the sealed file", (try? Secrets.shared.load(account: provider, service: BypassCenter.keychainService)) == seededKey)
+            check("the settings moved to the sealed file", app.settings.downloadFolder.path == seededFolder.path && app.settings.viewMode == .grid)
+            check("the start settings stay", app.settings.workerThreads == 3)
+            try? await Task.sleep(for: .seconds(2))
+            check("the engine database is encrypted", !hasClearDatabase)
+            check("the Keychain has the sign that the lock is on", VaultMarker.keychain.isSet())
+            step = 4
+            app.lockNow(activate: false)
+        case 4:
+            step = 5
+            shell.eraseLocalData()
+        default:
+            fail("a locked start at step \(step)")
         }
-        do { try await shell.unlock(password: lockPassword) } catch {
-            log("FAIL unlock: \(error.localizedDescription)")
-            NSApp.terminate(nil)
-            return
-        }
-        try? await Task.sleep(for: .seconds(4))
-        log("lock: unlocked, model \(shell.model != nil), session \(String(describing: shell.model?.session.phase)), database access \(MGVault.databaseAccess.rawValue)")
-        snapshot(again ? "lock-04-unlocked-again" : "lock-02-unlocked")
-        if again {
+    }
+
+    /// The steps that start with no lock.
+    static func driveUnlocked(_ shell: AppShell) async {
+        guard let lockPassword, let app = shell.model, shell.lock.phase == .off else { return }
+        log("lock: step \(step), start with no lock, database access \(MGVault.databaseAccess.rawValue)")
+        switch step {
+        case 2:
+            check("lock off: no vault and no sealed files", !exists(AppPaths.support.appending(path: "vault.json"))
+                  && !exists(Secrets.shared.file.sealed) && !exists(AppSettings.sealedFile.sealed))
+            check("lock off: the Keychain has no sign of a lock", !VaultMarker.keychain.isSet())
+            check("lock off: the settings are back in the preferences", app.settings.gridSize == 180
+                  && AppSettings.standardDefaults.object(forKey: "gridSize") != nil)
+            // The data of a user with no lock: a key in the Keychain, settings, clear cache files.
+            do { try Keychain.save(seededKey, account: provider, service: BypassCenter.keychainService) }
+            catch { return fail("Keychain: \(error.localizedDescription)") }
+            app.settings.downloadFolder = seededFolder
+            app.settings.viewMode = .grid
+            app.settings.workerThreads = 3
+            AppPaths.ensure(seededThumbnail.deletingLastPathComponent())
+            try? Data("clear image".utf8).write(to: seededThumbnail)
+            try? await Task.sleep(for: .seconds(2))
+            check("no lock: the engine database is clear text", hasClearDatabase)
+            step = 3
+            do { try await app.turnOnLock(password: secondPassword) } catch { fail("lock on: \(error.localizedDescription)") }
+        case 5:
+            check("erase: no vault, no sealed files, no saved links", !exists(AppPaths.support.appending(path: "vault.json"))
+                  && !exists(Secrets.shared.file.sealed) && !exists(AppSettings.sealedFile.sealed)
+                  && !exists(LinkCenter.savedFile.sealed)
+                  // The new start writes its own list, with no links.
+                  && ((try? Data(contentsOf: LinkCenter.savedFile.plain)) ?? Data("[]".utf8)) == Data("[]".utf8))
+            check("erase: the settings are the defaults", app.settings.viewMode == .list && app.settings.downloadFolder.path != seededFolder.path)
+            check("erase: the Keychain has no key", (try? Keychain.load(account: provider, service: BypassCenter.keychainService)) == String?.none)
+            check("erase: the Keychain has no sign of a lock", !VaultMarker.keychain.isSet())
+            try? Keychain.delete(account: provider, service: BypassCenter.keychainService)
+            AppSettings.standardDefaults.removeObject(forKey: "workerThreads")
             log("lock: done")
             NSApp.terminate(nil)
-        } else {
-            log("lock: locking")
-            shell.model?.lockNow(activate: false)
+        default:
+            fail("a start with no lock at step \(step)")
         }
+    }
+
+    private static func fail(_ text: String) {
+        log("FAIL \(text)")
+        try? Keychain.delete(account: provider, service: BypassCenter.keychainService)
+        try? Keychain.delete(account: "on", service: Keychain.lockService)
+        NSApp.terminate(nil)
     }
 
     static func snapshot(_ label: String) {

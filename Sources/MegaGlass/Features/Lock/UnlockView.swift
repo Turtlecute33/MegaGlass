@@ -71,7 +71,7 @@ struct UnlockView: View {
         .confirmationDialog("Erase the MegaGlass data on this Mac?", isPresented: $confirmErase) {
             Button("Erase and Start Again", role: .destructive) { shell.eraseLocalData() }
         } message: {
-            Text("There is no way to get the app password back. This removes the app lock, the saved login, the settings, the API keys and the caches from this Mac. Your files in MEGA and your downloaded files stay. Then you log in to MEGA again. The old session stays active on the MEGA server until it expires: close it in MEGA on the web (Settings > Security > Session history).")
+            Text("There is no way to get the app password back. This removes the app lock, the saved login, the settings, the API keys, the caches and the setup of your syncs and backups from this Mac. Your files in MEGA, and your downloaded and synced files, stay. Then you log in to MEGA again. The old session stays active on the MEGA server until it expires: close it in MEGA on the web (Settings > Security > Session history).")
         }
     }
 

@@ -16,7 +16,7 @@ nonisolated enum VaultError: LocalizedError, Equatable {
         switch self {
         case .wrongPassword: "The password is not correct."
         case .locked: "MegaGlass is locked. Unlock it with your app password."
-        case .damaged: "The app lock data on this Mac is damaged. Erase the local data of MegaGlass, then log in again."
+        case .damaged: "The app lock is on, but its key file on this Mac is missing, damaged or not readable. Quit MegaGlass and start it again. If this message stays, the data cannot be opened: use “Forgot the Password” to erase the local data of MegaGlass, then log in again. If you did not change these files, another person or app did."
         case .weakPassword: "Use a password of \(Vault.minimumPasswordLength) characters or more."
         case .keyDerivationFailed: "There is not sufficient free memory to check the password. Close some apps and try again."
         case .alreadyOn: "The app lock is on already."
@@ -44,6 +44,21 @@ nonisolated struct VaultCost: Equatable, Sendable {
 ///   each sealed file name.
 /// - The password and the keys are never written to disk. A change of password wraps the same
 ///   master key again, so the data stays as it is.
+/// A sign outside the app folder that the app lock is on (the app uses the Keychain). A person
+/// who removes the files of the app lock cannot remove it with them: the app then stays locked
+/// and tells you, and does not start with no lock.
+nonisolated struct VaultMarker: Sendable {
+    let isSet: @Sendable () -> Bool
+    let set: @Sendable (Bool) -> Void
+
+    static let keychain = VaultMarker(
+        isSet: { (try? Keychain.load(account: "on", service: Keychain.lockService)) != String?.none },
+        set: { on in
+            if on { try? Keychain.save("1", account: "on", service: Keychain.lockService) }
+            else { try? Keychain.delete(account: "on", service: Keychain.lockService) }
+        })
+}
+
 nonisolated final class Vault: @unchecked Sendable {
     enum State: Sendable { case off, locked, unlocked }
 
@@ -57,7 +72,7 @@ nonisolated final class Vault: @unchecked Sendable {
             return Vault(directory: folder, controlsDatabases: true)
         }
         #endif
-        return Vault(directory: AppPaths.support, controlsDatabases: true)
+        return Vault(directory: AppPaths.support, controlsDatabases: true, marker: .keychain)
     }()
 
     private struct Header: Codable {
@@ -80,16 +95,20 @@ nonisolated final class Vault: @unchecked Sendable {
     private let headerFile: URL
     private let cost: VaultCost
     private let controlsDatabases: Bool
+    private let marker: VaultMarker?
     private let lock = NSLock()
+    /// Held for each change of state together with the database access that goes with it.
+    private let transition = NSLock()
     private var header: Header?
     /// The header file exists but cannot be read: the data stays locked.
     private var isDamaged = false
     private var master: SymmetricKey?
 
-    init(directory: URL, cost: VaultCost = .standard, controlsDatabases: Bool = false) {
+    init(directory: URL, cost: VaultCost = .standard, controlsDatabases: Bool = false, marker: VaultMarker? = nil) {
         headerFile = directory.appending(path: "vault.json")
         self.cost = cost
         self.controlsDatabases = controlsDatabases
+        self.marker = marker
         // A file that is there but cannot be read or used must not put the data back to clear text.
         if FileManager.default.fileExists(atPath: headerFile.path) {
             if let data = try? Data(contentsOf: headerFile),
@@ -98,8 +117,17 @@ nonisolated final class Vault: @unchecked Sendable {
             } else {
                 isDamaged = true
             }
+        } else if Self.hasSealedFiles(in: directory) || marker?.isSet() == true {
+            // The key file is gone, but the lock was on: somebody removed the file. The app
+            // must not start with no lock, load the account again and write it in clear text.
+            isDamaged = true
         }
-        applyDatabaseAccess()
+        _ = applyDatabaseAccess()
+    }
+
+    private static func hasSealedFiles(in directory: URL) -> Bool {
+        ((try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? [])
+            .contains { $0.pathExtension == "sealed" }
     }
 
     var state: State {
@@ -110,39 +138,53 @@ nonisolated final class Vault: @unchecked Sendable {
 
     /// Turns the app lock on, and leaves it unlocked.
     func create(password: String) throws {
-        guard state == .off else { throw VaultError.alreadyOn }
-        let master = SymmetricKey(size: .bits256)
-        let header = try wrap(master, password: password)
-        try write(header)
-        lock.withLock {
-            self.header = header
-            self.master = master
+        try transition.withLock {
+            guard state == .off else { throw VaultError.alreadyOn }
+            let master = SymmetricKey(size: .bits256)
+            let header = try wrap(master, password: password)
+            try write(header)
+            lock.withLock {
+                self.header = header
+                self.master = master
+            }
+            marker?.set(true)
+            try applyOrLock()
         }
-        applyDatabaseAccess()
     }
 
     /// Slow by design (Argon2id): do not call it on the main thread.
     func unlock(password: String) throws {
-        let master = try unwrap(password: password)
-        lock.withLock { self.master = master }
-        applyDatabaseAccess()
+        try transition.withLock {
+            let master = try unwrap(password: password)
+            lock.withLock { self.master = master }
+            // Also for a lock that was turned on before the app had this sign.
+            if let marker, !marker.isSet() { marker.set(true) }
+            try applyOrLock()
+        }
     }
 
     func verify(password: String) throws {
         _ = try unwrap(password: password)
     }
 
+    /// Wraps the same master key with the new password: the data stays as it is. A person who
+    /// has an old copy of the key file and the old password can still get the master key. To
+    /// get a new master key, turn the app lock off and on.
     func changePassword(current: String, new: String) throws {
-        let master = try unwrap(password: current)
-        let header = try wrap(master, password: new)
-        try write(header)
-        lock.withLock { self.header = header }
+        try transition.withLock {
+            let master = try unwrap(password: current)
+            let header = try wrap(master, password: new)
+            try write(header)
+            lock.withLock { self.header = header }
+        }
     }
 
     /// Removes the key from memory. The engines cannot open a database after this.
     func lockNow() {
-        lock.withLock { master = nil }
-        applyDatabaseAccess()
+        transition.withLock {
+            lock.withLock { master = nil }
+            _ = applyDatabaseAccess()
+        }
     }
 
     /// Turns the app lock off. Sealed files cannot be opened after this: move their data first.
@@ -153,13 +195,25 @@ nonisolated final class Vault: @unchecked Sendable {
 
     /// Removes the vault without the password. All sealed data is lost.
     func erase() {
-        try? FileManager.default.removeItem(at: headerFile)
-        lock.withLock {
-            header = nil
-            isDamaged = false
-            master = nil
+        transition.withLock {
+            try? FileManager.default.removeItem(at: headerFile)
+            lock.withLock {
+                header = nil
+                isDamaged = false
+                master = nil
+            }
+            marker?.set(false)
+            _ = applyDatabaseAccess()
         }
-        applyDatabaseAccess()
+    }
+
+    /// Unlocked only when the engines have the database key, too.
+    private func applyOrLock() throws {
+        guard applyDatabaseAccess() else {
+            lock.withLock { master = nil }
+            _ = applyDatabaseAccess()
+            throw VaultError.keyDerivationFailed
+        }
     }
 
     // MARK: Sealed data
@@ -197,15 +251,15 @@ nonisolated final class Vault: @unchecked Sendable {
         return HKDF<SHA256>.deriveKey(inputKeyMaterial: master, info: Data("MegaGlass file \(name)".utf8), outputByteCount: 32)
     }
 
-    private func applyDatabaseAccess() {
-        guard controlsDatabases else { return }
+    /// False when the bridge did not take the key; it refuses all databases then.
+    private func applyDatabaseAccess() -> Bool {
+        guard controlsDatabases else { return true }
         let (master, isOn) = lock.withLock { (master, header != nil || isDamaged) }
         guard let master else {
-            _ = MGVault.setDatabaseAccess(isOn ? .refused : .plain, key: nil, length: 0)
-            return
+            return MGVault.setDatabaseAccess(isOn ? .refused : .plain, key: nil, length: 0)
         }
         let key = HKDF<SHA256>.deriveKey(inputKeyMaterial: master, info: Data("MegaGlass databases".utf8), outputByteCount: 32)
-        key.withUnsafeBytes { _ = MGVault.setDatabaseAccess(.keyed, key: $0.baseAddress, length: UInt($0.count)) }
+        return key.withUnsafeBytes { MGVault.setDatabaseAccess(.keyed, key: $0.baseAddress, length: UInt($0.count)) }
     }
 
     private static func isValid(_ header: Header) -> Bool {
@@ -362,6 +416,18 @@ nonisolated struct Secrets: Sendable {
         guard let data = try file.read() else { return [:] }
         guard let values = try? JSONDecoder().decode([String: String].self, from: data) else { throw VaultError.damaged }
         return values
+    }
+
+    /// Takes clear copies that an interrupted change of the app lock left behind: a value that
+    /// the sealed file does not have yet is added. Returns the names that the sealed file has
+    /// now, so that the caller can remove the clear copies.
+    @discardableResult
+    func adopt(_ leftovers: [String: String]) throws -> Set<String> {
+        guard !leftovers.isEmpty else { return [] }
+        try update { values in
+            for (name, value) in leftovers where values[name] == nil { values[name] = value }
+        }
+        return Set(leftovers.keys)
     }
 
     func update(_ change: (inout [String: String]) -> Void) throws {

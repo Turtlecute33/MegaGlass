@@ -50,6 +50,17 @@ final class SealedSettings: SettingsStore {
         save()
     }
 
+    /// Takes clear values that an interrupted change of the app lock left in another store: a
+    /// key that the sealed file does not have yet is added. Throws when the file cannot be written.
+    func adopt(from store: any SettingsStore, keys: [String]) throws {
+        var merged = values
+        for key in keys where merged[key] == nil {
+            if let value = store.object(forKey: key) { merged[key] = value }
+        }
+        guard merged.count != values.count else { return }
+        try replaceAll(merged)
+    }
+
     /// Replaces all the values in one write. Throws when the file cannot be written.
     func replaceAll(_ values: [String: Any]) throws {
         try file.write(try PropertyListSerialization.data(fromPropertyList: values, format: .binary, options: 0))

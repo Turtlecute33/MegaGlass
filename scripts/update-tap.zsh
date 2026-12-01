@@ -41,7 +41,7 @@ cask "megaglass" do
         executable:   "/bin/sh",
         args:         [
           "-c",
-          "for s in app.megaglass.session app.megaglass.bypass; do " \
+          "for s in app.megaglass.session app.megaglass.bypass app.megaglass.lock; do " \
           "while /usr/bin/security delete-generic-password -s $s >/dev/null 2>&1; do :; done; done",
         ],
         must_succeed: false,

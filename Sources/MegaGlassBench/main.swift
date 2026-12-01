@@ -1,6 +1,6 @@
 // Checks the engine as built for MegaGlass, without the UI:
 //   swift run -c release megaglass-bench [connections]
-//   swift run -c release megaglass-bench --lock    (only the database encryption of the app lock)
+//   swift run -c release megaglass-bench --lock    (first the database encryption of the app lock, then all checks with a key)
 // Uses MEGA's own public test links from the MEGA SDK integration tests.
 import Foundation
 @preconcurrency import MEGASdk
@@ -8,7 +8,7 @@ import MEGABridge
 
 let fileLink = "https://mega.nz/file/JzckQJ6L#X_p0u26-HOTenAG0rATFhKdxYx-rOV1U6YHYhnz2nsA" // 100 MB test file
 let folderLink = "https://mega.nz/folder/eZx2TI7Z#g2qzUrS9ausRp0Ua7XD01w"
-let connections = CommandLine.arguments.dropFirst().first.flatMap(Int.init) ?? 8
+let connections = CommandLine.arguments.dropFirst().compactMap { Int($0) }.first ?? 8
 
 final class Waiter: NSObject, MEGARequestDelegate, MEGATransferDelegate, @unchecked Sendable {
     private var requestContinuation: CheckedContinuation<MEGARequest, any Error>?
@@ -91,7 +91,8 @@ if CommandLine.arguments.contains("--lock") {
     print("With a key:    \(keyed.names.count) items, names in clear text on disk:", keyed.clearText ? "YES: THE DATABASES ARE NOT ENCRYPTED" : "no")
     let passed = plain.clearText && !keyed.clearText && !keyed.names.isEmpty && keyed.names.sorted() == plain.names.sorted()
     print(passed ? "PASS" : "FAIL")
-    exit(passed ? 0 : 1)
+    guard passed else { exit(1) }
+    // The checks below run with the key: the transfer database is encrypted, too.
 }
 
 print("== Cryptography (Crypto++ as linked)")
@@ -102,8 +103,8 @@ print(String(format: "AES-128 CBC-MAC: %.0f MB/s", MGDiagnostics.cbcMACThroughpu
 print("\n== File link download (\(connections) connections)")
 let engineDir = work.appending(path: "engine")
 try FileManager.default.createDirectory(at: engineDir, withIntermediateDirectories: true)
-// The bench has no app lock: its temporary databases have no encryption.
-_ = MGVault.setDatabaseAccess(.plain, key: nil, length: 0)
+// Without --lock the bench has no app lock: its temporary databases have no encryption.
+if !CommandLine.arguments.contains("--lock") { _ = MGVault.setDatabaseAccess(.plain, key: nil, length: 0) }
 let sdk = MEGASdk.makeSdk(userAgent: "MegaGlass-bench/1.0", basePath: engineDir.path, workerThreads: 4, uploadThumbnails: false)!
 sdk.setMaxConnectionsForDirection(.download, connections: connections)
 let waiter = Waiter()

@@ -80,27 +80,46 @@ final class AppModel {
     init(lock: AppLock) {
         // The files and folders inside a folder download get clean names, as single downloads do.
         MEGASdk.setFolderDownloadNameFilter { LocalFileSafety.filename($0) }
+        // A model for a locked vault would take the path of no lock: clear settings, and a
+        // sweep that removes the encrypted databases.
+        precondition(lock.phase != .locked, "The app model needs an unlocked vault.")
         self.lock = lock
         let sealed = lock.phase == .unlocked
         var settingsError: (any Error)?
         let settings: AppSettings
         if sealed {
-            // With the app lock on, the preferences are in its sealed file.
+            WindowState.disable()
+            // With the app lock on, the preferences are in its sealed file. A file that was
+            // changed cannot be opened again: it goes, the defaults apply, and you get a message.
             var store: SealedSettings?
-            do { store = try SealedSettings(file: AppSettings.sealedFile) } catch { settingsError = error }
+            do { store = try SealedSettings(file: AppSettings.sealedFile) } catch {
+                settingsError = error
+                AppSettings.sealedFile.remove()
+                store = try? SealedSettings(file: AppSettings.sealedFile)
+            }
+            do { _ = try Secrets.shared.sealedValues() } catch {
+                // Else no login could be saved, and the app lock could not be turned off.
+                settingsError = settingsError ?? error
+                Secrets.shared.file.remove()
+            }
+            Self.finishLockMigration(into: store)
             sealedSettings = store
             settings = AppSettings(store: LockedSettings(start: AppSettings.standardDefaults,
                                                          startKeys: AppSettings.startKeys, sealed: store))
-            AppPaths.removeClearCaches()
+            // Before an engine exists (it opens databases when it starts): no clear text of
+            // the last run, or of the time before the lock, stays. A clear database is removed,
+            // and the engine loads the data again from MEGA.
+            AppPaths.removeClearData()
         } else {
+            WindowState.restore()
             settings = AppSettings()
+            // Without the app lock, the encrypted databases and the sealed thumbnails of a
+            // lock that was turned off cannot be used: they go.
+            DatabaseSweep.run(in: [AppPaths.support.appending(path: "engine"), AppPaths.caches.appending(path: "links")],
+                              encrypted: false)
+            AppPaths.sweepThumbnails(sealed: false)
         }
         self.settings = settings
-        // Before an engine exists (it opens databases when it starts): a database of the other
-        // kind (clear with the app lock on, encrypted with it off) is removed, and the engine
-        // loads the data again from MEGA.
-        DatabaseSweep.run(in: [AppPaths.support.appending(path: "engine"), AppPaths.caches.appending(path: "links")],
-                          encrypted: sealed)
         let engine = MegaEngine(kind: .account, id: "account", basePath: AppPaths.accountEngine,
                                 workerThreads: settings.workerThreads)
         self.engine = engine
@@ -173,7 +192,10 @@ final class AppModel {
         }
         lock.onLockRequested = { [weak self] activate in self?.lockNow(activate: activate) }
         sealedSettings?.onError = { [weak self] error in self?.show(error, title: "The settings were not saved") }
-        if let settingsError { show(settingsError, title: "The settings could not be read") }
+        if settingsError != nil {
+            alert = AlertItem(title: "Saved data of MegaGlass was changed",
+                              message: "The sealed settings or the saved login on this Mac could not be opened: the file was changed or damaged. MegaGlass removed it. The settings are the defaults again, and you must log in again. If you did not change these files, another person or app did.")
+        }
         trackActivity()
     }
 
@@ -334,9 +356,10 @@ final class AppModel {
         // Not close(): that deletes the caches of the link, which stay for the next run.
         for link in links.sessions { link.stopAtQuit() }
         // Preview files are cleaned at the next cold start, after all old writers exit. With
-        // the app lock on, they and the streamed media go now: no clear text stays after a
-        // quit or a lock. (A file that a writer still has open goes at the next start.)
-        if lock.phase == .unlocked { AppPaths.removeClearCaches() }
+        // the app lock on, all clear text goes now: none stays after a quit or a lock. This
+        // is also the end of the run that turned the lock on: its databases and thumbnails
+        // were clear text. (The engines still have their files open; macOS removes them.)
+        if lock.phase == .unlocked { AppPaths.removeClearData() }
     }
 
     // MARK: Links

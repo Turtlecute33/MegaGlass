@@ -106,10 +106,18 @@ enum Relaunch {
     static let argument = "--relaunch"
     /// True from the request until the process ends: the app quits with no question.
     private(set) static var isRunning = false
+    /// Runs before a forced end of the process (the engines stop, the clear files go).
+    static var beforeExit: (() -> Void)?
 
     static func run(activate: Bool) {
         guard !isRunning else { return }
         isRunning = true
+        // A file dialog or an alert that is open must not keep the app unlocked: the quit
+        // does not wait for it, and if AppKit still refuses the quit, the process ends itself.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 6) {
+            beforeExit?()
+            exit(0)
+        }
         let bundle = Bundle.main.bundleURL
         if bundle.pathExtension == "app" {
             let configuration = NSWorkspace.OpenConfiguration()
@@ -122,7 +130,7 @@ enum Relaunch {
             #endif
             // If the new copy does not start, the app still quits: it is locked then, too.
             NSWorkspace.shared.openApplication(at: bundle, configuration: configuration) { _, _ in
-                Task { @MainActor in NSApp.terminate(nil) }
+                Task { @MainActor in quit() }
             }
         } else {
             // A build that runs from the terminal has no bundle.
@@ -132,7 +140,12 @@ enum Relaunch {
                 process.arguments = [argument]
                 try? process.run()
             }
-            NSApp.terminate(nil)
+            quit()
         }
+    }
+
+    private static func quit() {
+        if NSApp.modalWindow != nil { NSApp.abortModal() }
+        NSApp.terminate(nil)
     }
 }

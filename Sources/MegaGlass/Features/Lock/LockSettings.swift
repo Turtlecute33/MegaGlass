@@ -15,7 +15,7 @@ struct LockSettings: View {
         Form {
             if app.lock.phase == .off {
                 Section {
-                    Text("The app lock encrypts everything that MegaGlass keeps on this Mac: the login session, the API keys, the settings, the list of open links, the file names in the engine databases and the thumbnails. Only your app password opens them. MegaGlass asks for it at each start.")
+                    Text("The app lock encrypts what MegaGlass keeps on this Mac: the login session, the API keys, the settings, the list of open links, the file names in the engine databases and the thumbnails. Only your app password opens them. MegaGlass asks for it at each start. The limits are below.")
                     Text("There is no way to get a forgotten app password back. Without it, you erase the data of MegaGlass on this Mac and log in to MEGA again. Your files in MEGA stay.")
                         .foregroundStyle(.secondary)
                     Button("Turn On App Lock…") { sheet = .turnOn }
@@ -118,7 +118,7 @@ private struct LockPasswordSheet: View {
     private var explanation: String {
         switch mode {
         case .turnOn: "Choose a password only for MegaGlass on this Mac. It is not your MEGA password, and it is never stored. MegaGlass then starts again and asks for it. The account loads again from MEGA one time, transfers in progress stop, and syncs check their folders again."
-        case .change: "The data stays as it is; only the password that opens it changes."
+        case .change: "The data stays as it is; only the password that opens it changes. If another person knows the old password and can have an old copy of the files of MegaGlass, turn the app lock off and on: this makes new keys."
         case .turnOff: "The data of MegaGlass on this Mac goes back to clear text, and the session token goes back to the Keychain. MegaGlass then starts again. The account loads again from MEGA one time, transfers in progress stop, and syncs check their folders again."
         }
     }
