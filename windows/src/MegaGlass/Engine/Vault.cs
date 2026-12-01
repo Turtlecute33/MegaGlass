@@ -21,7 +21,9 @@ public sealed class VaultException(VaultError kind) : Exception(Describe(kind))
     {
         VaultError.WrongPassword => "The password is not correct.",
         VaultError.Locked => "MegaGlass is locked. Unlock it with your app password.",
-        VaultError.Damaged => "The app lock data on this PC is damaged. Erase the local data of MegaGlass, then log in again.",
+        VaultError.Damaged => "The app lock is on, but its key file on this PC is missing, damaged or not readable. Quit MegaGlass and start it again. "
+                              + "If this message stays, the data cannot be opened: use “Forgot the Password” to erase the local data of MegaGlass, "
+                              + "then log in again. If you did not change these files, another person or app did.",
         VaultError.WeakPassword => $"Use a password of {Vault.MinimumPasswordLength} characters or more.",
         VaultError.KeyDerivationFailed => "There is not sufficient free memory to check the password. Close some apps and try again.",
         VaultError.AlreadyOn => "The app lock is on already.",
@@ -43,6 +45,30 @@ public readonly record struct VaultCost(ulong Operations, ulong MemoryBytes)
 /// Password to key: writes 32 bytes to `key`; false when it fails. The app uses Argon2id of the
 /// native library; tests use a fast stand-in.
 public delegate bool KeyDerivation(ReadOnlySpan<byte> password, ReadOnlySpan<byte> salt, VaultCost cost, Span<byte> key);
+
+/// A sign outside the app folder that the app lock is on (the app uses the Credential Manager).
+/// A person who removes the files of the app lock cannot remove it with them: the app then stays
+/// locked and tells you, and does not start with no lock.
+public sealed record VaultMarker(Func<bool> IsSet, Action<bool> Set)
+{
+    public const string Service = "app.megaglass.lock";
+
+    public static readonly VaultMarker CredentialManager = new(
+        () =>
+        {
+            try { return CredentialStore.Load("on", Service) is not null; }
+            catch (CredentialStore.Failure) { return false; }
+        },
+        on =>
+        {
+            try
+            {
+                if (on) CredentialStore.Save("1", "on", Service);
+                else CredentialStore.Delete("on", Service);
+            }
+            catch (CredentialStore.Failure) { }
+        });
+}
 
 /// vault.json. The properties are in the order of their names: the file has sorted keys, as the
 /// macOS app writes it.
@@ -99,7 +125,8 @@ public sealed class Vault
 
     private static ReadOnlySpan<byte> Magic => "MGS1"u8;
 
-    private static readonly Lazy<Vault> shared = new(() => new Vault(AppPaths.Support, controlsDatabases: true));
+    private static readonly Lazy<Vault> shared = new(() => new Vault(AppPaths.Support, controlsDatabases: true,
+                                                                     marker: VaultMarker.CredentialManager));
 
     /// The vault of the app. It controls the key of the engine databases. (Tests keep
     /// AppPaths.Support in their own folder.)
@@ -109,6 +136,7 @@ public sealed class Vault
     private readonly VaultCost cost;
     private readonly bool controlsDatabases;
     private readonly KeyDerivation derive;
+    private readonly VaultMarker? marker;
     private readonly Lock gate = new();
     private VaultHeader? header;
     /// The header file exists but cannot be used: the data stays locked.
@@ -118,13 +146,21 @@ public sealed class Vault
 
     /// `controlsDatabases`: only the vault of the app sets the database access of the process.
     /// It does not set it here: the app sets it before its first engine (ApplyDatabaseAccess).
-    public Vault(string directory, VaultCost? cost = null, bool controlsDatabases = false, KeyDerivation? derive = null)
+    public Vault(string directory, VaultCost? cost = null, bool controlsDatabases = false, KeyDerivation? derive = null,
+                 VaultMarker? marker = null)
     {
         headerFile = Path.Combine(directory, "vault.json");
         this.cost = cost ?? VaultCost.Standard;
         this.controlsDatabases = controlsDatabases;
         this.derive = derive ?? new KeyDerivation(NativeArgon2id);
-        if (!File.Exists(headerFile)) return;
+        this.marker = marker;
+        if (!File.Exists(headerFile))
+        {
+            // The key file is gone, but the lock was on: somebody removed the file. The app must
+            // not start with no lock, load the account again and write it in clear text.
+            if (HasSealedFiles(directory) || marker?.IsSet() == true) isDamaged = true;
+            return;
+        }
         try
         {
             var read = JsonSerializer.Deserialize(File.ReadAllBytes(headerFile).AsSpan(), VaultJson.Default.VaultHeader);
@@ -136,6 +172,13 @@ public sealed class Vault
             // A file that cannot be read must not put the data back to clear text.
             isDamaged = true;
         }
+    }
+
+    private static bool HasSealedFiles(string directory)
+    {
+        try { return Directory.Exists(directory) && Directory.EnumerateFiles(directory, "*.sealed").Any(); }
+        catch (IOException) { return false; }
+        catch (UnauthorizedAccessException) { return false; }
     }
 
     public VaultState State
@@ -174,6 +217,7 @@ public sealed class Vault
             header = created;
             Replace(key);
         }
+        marker?.Set(true);
         ApplyDatabaseAccess();
     }
 
@@ -182,6 +226,8 @@ public sealed class Vault
     {
         byte[] key = Unwrap(password);
         lock (gate) Replace(key);
+        // Also for a lock that was turned on before the app had this sign.
+        if (marker is not null && !marker.IsSet()) marker.Set(true);
         ApplyDatabaseAccess();
     }
 
@@ -228,6 +274,7 @@ public sealed class Vault
             isDamaged = false;
             Replace(null);
         }
+        marker?.Set(false);
         ApplyDatabaseAccess();
     }
 

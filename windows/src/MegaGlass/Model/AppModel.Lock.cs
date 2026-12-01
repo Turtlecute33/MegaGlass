@@ -27,9 +27,15 @@ public sealed partial class AppModel
     private static void PrepareEngineData(Vault vault)
     {
         if (!vault.ApplyDatabaseAccess()) CrashLog.Write("App lock", "The database access was not set.", null);
-        bool on = vault.State == VaultState.Unlocked;
-        if (on) AppPaths.RemoveClearCaches();
-        DatabaseSweep.Run([Path.Combine(AppPaths.Support, "engine"), Path.Combine(AppPaths.Caches, "links")], encrypted: on);
+        if (vault.State == VaultState.Unlocked)
+        {
+            AppPaths.RemoveClearData();
+            return;
+        }
+        // Without the app lock, the encrypted databases and the sealed thumbnails of a lock that
+        // was turned off cannot be used: they go.
+        DatabaseSweep.Run([Path.Combine(AppPaths.Support, "engine"), Path.Combine(AppPaths.Caches, "links")], encrypted: false);
+        AppPaths.SweepThumbnails(sealedFiles: false);
     }
 
     /// Turns the app lock on and moves the saved data into it. The engine databases are clear
@@ -42,16 +48,18 @@ public sealed partial class AppModel
         lockBusy = true;
         try
         {
-            // A Credential Manager that refuses a read stops the change before it starts.
-            var secrets = new Dictionary<string, string>();
-            foreach (var (service, account) in SecretItems())
-            {
-                if (CredentialStore.Load(account, service) is { } value) secrets[service + "/" + account] = value;
-            }
-            byte[]? links = LinkCenter.SavedFile.Read();
+            string linksFile = LinkCenter.SavedFile.Plain;
             await Task.Run(() => vault.Create(password));
             try
             {
+                // After the slow password step: a login or a link from that time is not lost. A
+                // Credential Manager that refuses a read stops the change.
+                var secrets = new Dictionary<string, string>();
+                foreach (var (service, account) in SecretItems())
+                {
+                    if (CredentialStore.Load(account, service) is { } value) secrets[service + "/" + account] = value;
+                }
+                byte[]? links = File.Exists(linksFile) ? File.ReadAllBytes(linksFile) : null;
                 Secrets.Shared.Update(values =>
                 {
                     values.Clear();
@@ -63,11 +71,12 @@ public sealed partial class AppModel
             }
             catch (Exception)
             {
-                // No clear copy is removed yet: go back to no app lock.
-                vault.Erase();
+                // No clear copy is removed yet: go back to no app lock. The sealed files first: a
+                // vault that is gone while they stay looks like a removed key file.
                 Secrets.Shared.Storage.Remove();
                 AppSettings.SealedSettingsFile.Remove();
                 AppPaths.RemoveAll(LinkCenter.SavedFile.Sealed);
+                vault.Erase();
                 throw;
             }
             // The sealed copies exist: remove the clear ones.
@@ -103,22 +112,40 @@ public sealed partial class AppModel
             await Task.Run(() => vault.Verify(password));
             var secrets = Secrets.Shared.SealedValues();
             byte[]? links = LinkCenter.SavedFile.Read();
-            foreach (var (name, value) in secrets)
+            var saved = new List<(string Service, string Account)>();
+            try
             {
-                int slash = name.IndexOf('/');
-                if (slash <= 0 || slash == name.Length - 1) continue;
-                CredentialStore.Save(value, name[(slash + 1)..], name[..slash]);
+                foreach (var (name, value) in secrets)
+                {
+                    int slash = name.IndexOf('/');
+                    if (slash <= 0 || slash == name.Length - 1) continue;
+                    CredentialStore.Save(value, name[(slash + 1)..], name[..slash]);
+                    saved.Add((name[..slash], name[(slash + 1)..]));
+                }
+            }
+            catch (CredentialStore.Failure)
+            {
+                // The lock stays on: no clear copy stays in the Credential Manager.
+                foreach (var (service, account) in saved)
+                {
+                    try { CredentialStore.Delete(account, service); }
+                    catch (CredentialStore.Failure) { }
+                }
+                throw;
             }
             Settings.UseClear();
-            vault.Erase();
             if (links is not null)
             {
-                try { LinkCenter.SavedFile.Write(links); }
+                try { SealedFile.WritePrivate(LinkCenter.SavedFile.Plain, links); }
                 catch (IOException) { }
                 catch (UnauthorizedAccessException) { }
             }
+            // The sealed files go before the vault: a vault that is gone while they stay looks
+            // like a removed key file.
             Secrets.Shared.Storage.Remove();
             AppSettings.SealedSettingsFile.Remove();
+            AppPaths.RemoveAll(LinkCenter.SavedFile.Sealed);
+            vault.Erase();
         }
         finally
         {
@@ -128,7 +155,7 @@ public sealed partial class AppModel
 
     public async Task ChangeLockPassword(string current, string next)
     {
-        if (lockBusy) return;
+        if (lockBusy) throw new VaultException(VaultError.Locked);
         lockBusy = true;
         try
         {
@@ -146,7 +173,8 @@ public sealed partial class AppModel
     /// in MEGA and the files that you downloaded stay.
     public static void EraseLocalData(AppSettings startSettings)
     {
-        Vault.Shared.Erase();
+        // The sealed files go before the vault (it also removes the sign in the Credential
+        // Manager): an erase that stops in the middle leaves the app locked, and you can do it again.
         Secrets.Shared.Storage.Remove();
         AppSettings.SealedSettingsFile.Remove();
         LinkCenter.SavedFile.Remove();
@@ -159,5 +187,6 @@ public sealed partial class AppModel
         }
         // settings.json has only the start fields; the count of wrong passwords goes too.
         startSettings.UnlockFailures = 0;
+        Vault.Shared.Erase();
     }
 }

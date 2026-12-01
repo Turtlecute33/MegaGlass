@@ -57,6 +57,8 @@ public partial class App : Application
         {
             // With the app lock on, nothing of the account exists before the password is correct:
             // the engine opens its databases as soon as it is made. Also at a start with no window.
+            // The removal of clear text needs no key: it does not wait for the unlock.
+            AppPaths.RemoveClearData();
             ShowUnlockWindow();
             Receive(urls, fromOtherLaunch: false);
             return;
@@ -304,7 +306,9 @@ public partial class App : Application
             await Task.WhenAny(Task.WhenAll(Model.Engine.Destroy(), links), Task.Delay(TimeSpan.FromSeconds(5)));
             // With the app lock on, no clear text stays after a quit or a lock: the preview files
             // and the streamed media. (A file that a writer still has open goes at the next start.)
-            if (Vault.Shared.State == VaultState.Unlocked) AppPaths.RemoveClearCaches();
+            // This is also the end of the run that turned the lock on: its databases and thumbnails
+            // were clear text.
+            if (Vault.Shared.State == VaultState.Unlocked) AppPaths.RemoveClearData();
         }
         catch (Exception error)
         {

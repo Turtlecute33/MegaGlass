@@ -143,6 +143,17 @@ fixes) do not apply to the Windows code of the SDK.
 ## Not checked yet (needs an account or manual use)
 
 - The app lock was written on a Mac, with no Windows build: it has not been compiled or run yet.
+- Not yet ported from the macOS review fixes (MegaGlass-macOS, branch `app-lock`):
+  - At each unlock, take back the clear copies that an interrupted lock on or off left
+    (Credential Manager items, clear settings), then remove them (`finishLockMigration`).
+  - Remove a sealed settings or secrets file that was changed, with a message, so that a login
+    can be saved again.
+  - Hold one lock for each change of the vault state together with its database access, and
+    lock again when the native library does not take the key (`applyOrLock`).
+  - Do not run the automatic lock in the middle of a change of the password or of the lock.
+  - End the process itself when a dialog keeps the quit of a lock from running.
+  - Tests for a removed `vault.json` (with sealed files, and with the sign in the Credential
+    Manager).
   To check: `VaultTests.cs` (also the `Engine` category: the Argon2id vector, the database
   access, and the databases of a real engine), the unlock window, turn on and off, change of
   password, Lock Now and the tray item, the automatic lock (Win+L, sleep, idle time), the wait of

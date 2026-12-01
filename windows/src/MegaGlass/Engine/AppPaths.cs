@@ -68,6 +68,43 @@ public static class AppPaths
         catch (IOException) { }
         catch (UnauthorizedAccessException) { }
     }
+
+    /// With the app lock on: removes all the clear-text data of the app, also the data from
+    /// before the lock was turned on (databases, thumbnails of all the caches, also of links
+    /// that are not open). It needs no key: it runs when the app starts locked, too, so the
+    /// clear text does not wait on disk for the next unlock.
+    public static void RemoveClearData()
+    {
+        RemoveClearCaches();
+        SweepThumbnails(sealedFiles: true);
+        DatabaseSweep.Run([Path.Combine(Support, "engine"), Path.Combine(Caches, "links")], encrypted: true);
+    }
+
+    /// The thumbnail files must agree with the app lock: sealed with it, clear without it. A
+    /// thumbnail store removes the other kind only for its own cache, when it starts; this
+    /// covers all the caches. Returns the number of files removed.
+    public static int SweepThumbnails(bool sealedFiles, string? root = null)
+    {
+        root ??= Path.Combine(Caches, "thumbnails");
+        int removed = 0;
+        try
+        {
+            if (!Directory.Exists(root)) return 0;
+            var options = new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true };
+            foreach (var file in Directory.EnumerateFiles(root, "*", options).ToList())
+            {
+                // "generation" names the current cache folder; it has no content of yours.
+                if (Path.GetFileName(file) == "generation") continue;
+                bool isSealed = file.EndsWith(".sealed", StringComparison.OrdinalIgnoreCase);
+                if (isSealed == sealedFiles) continue;
+                RemoveAll(file);
+                removed++;
+            }
+        }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+        return removed;
+    }
 }
 
 /// Stores secrets (the session token, the Bypass API keys) in the Windows Credential Manager,
