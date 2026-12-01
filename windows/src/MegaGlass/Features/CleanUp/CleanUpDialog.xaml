@@ -24,60 +24,67 @@
         <InfoBar x:Name="Failure" IsClosable="False" IsOpen="False" Severity="Error" />
 
         <StackPanel x:Name="ReviewPanel" Spacing="10">
-            <StackPanel x:Name="FilterPanel" IsEnabled="False" Spacing="10">
-                <StackPanel Orientation="Horizontal" Spacing="8">
-                    <Button Click="OnQuickClick" Content="Images" Tag="images" />
-                    <Button Click="OnQuickClick" Content="Short videos" Tag="videos" />
-                    <Button Click="OnQuickClick" Content="Large files" Tag="large" />
-                    <Button Click="OnQuickClick" Content="Old files" Tag="old" />
-                    <Button Click="OnQuickClick" Content="Duplicates" Tag="duplicates" />
+            <!-- A panel has no IsEnabled: the ContentControl turns off the filters until the scan ends. -->
+            <ContentControl
+                x:Name="FilterPanel"
+                HorizontalContentAlignment="Stretch"
+                IsEnabled="False"
+                IsTabStop="False">
+                <StackPanel Spacing="10">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <Button Click="OnQuickClick" Content="Images" Tag="images" />
+                        <Button Click="OnQuickClick" Content="Short videos" Tag="videos" />
+                        <Button Click="OnQuickClick" Content="Large files" Tag="large" />
+                        <Button Click="OnQuickClick" Content="Old files" Tag="old" />
+                        <Button Click="OnQuickClick" Content="Duplicates" Tag="duplicates" />
+                    </StackPanel>
+
+                    <Grid ColumnSpacing="12" RowSpacing="0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+                        <CheckBox x:Name="TypeImages" Click="OnFilterClick" Content="Images" />
+                        <CheckBox x:Name="TypeVideos" Grid.Column="1" Click="OnFilterClick" Content="Videos" />
+                        <CheckBox x:Name="TypeAudio" Grid.Column="2" Click="OnFilterClick" Content="Audio" />
+                        <CheckBox x:Name="TypeDocuments" Grid.Row="1" Click="OnFilterClick" Content="Documents" />
+                        <CheckBox x:Name="TypeArchives" Grid.Row="1" Grid.Column="1" Click="OnFilterClick" Content="Archives" />
+                        <CheckBox x:Name="TypeOther" Grid.Row="1" Grid.Column="2" Click="OnFilterClick" Content="Other" />
+                    </Grid>
+
+                    <Grid ColumnSpacing="12" RowSpacing="8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+                        <TextBox x:Name="LargerBox" Header="Larger than (MB)" TextChanged="OnFilterText" />
+                        <TextBox x:Name="SmallerBox" Grid.Column="1" Header="Smaller than (MB)" TextChanged="OnFilterText" />
+                        <TextBox x:Name="OlderBox" Grid.Column="2" Header="Not changed in (days)" TextChanged="OnFilterText" />
+                        <TextBox x:Name="ShorterBox" Grid.Row="1" Header="Shorter than (s)" TextChanged="OnFilterText" />
+                        <TextBox x:Name="LongerBox" Grid.Row="1" Grid.Column="1" Header="Longer than (s)" TextChanged="OnFilterText" />
+                        <TextBox x:Name="NameBox" Grid.Row="1" Grid.Column="2" Header="Name contains" TextChanged="OnFilterText" />
+                    </Grid>
+
+                    <StackPanel Orientation="Horizontal" Spacing="24">
+                        <CheckBox x:Name="SubfoldersBox" Click="OnFilterClick" Content="Include subfolders" IsChecked="True" />
+                        <CheckBox
+                            x:Name="DuplicatesBox"
+                            Click="OnFilterClick"
+                            Content="Only duplicates"
+                            ToolTipService.ToolTip="Files with the same content and date. The oldest copy of each file stays." />
+                    </StackPanel>
                 </StackPanel>
-
-                <Grid ColumnSpacing="12" RowSpacing="0">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="*" />
-                    </Grid.ColumnDefinitions>
-                    <Grid.RowDefinitions>
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="Auto" />
-                    </Grid.RowDefinitions>
-                    <CheckBox x:Name="TypeImages" Click="OnFilterClick" Content="Images" />
-                    <CheckBox x:Name="TypeVideos" Grid.Column="1" Click="OnFilterClick" Content="Videos" />
-                    <CheckBox x:Name="TypeAudio" Grid.Column="2" Click="OnFilterClick" Content="Audio" />
-                    <CheckBox x:Name="TypeDocuments" Grid.Row="1" Click="OnFilterClick" Content="Documents" />
-                    <CheckBox x:Name="TypeArchives" Grid.Row="1" Grid.Column="1" Click="OnFilterClick" Content="Archives" />
-                    <CheckBox x:Name="TypeOther" Grid.Row="1" Grid.Column="2" Click="OnFilterClick" Content="Other" />
-                </Grid>
-
-                <Grid ColumnSpacing="12" RowSpacing="8">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="*" />
-                    </Grid.ColumnDefinitions>
-                    <Grid.RowDefinitions>
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="Auto" />
-                    </Grid.RowDefinitions>
-                    <TextBox x:Name="LargerBox" Header="Larger than (MB)" TextChanged="OnFilterText" />
-                    <TextBox x:Name="SmallerBox" Grid.Column="1" Header="Smaller than (MB)" TextChanged="OnFilterText" />
-                    <TextBox x:Name="OlderBox" Grid.Column="2" Header="Not changed in (days)" TextChanged="OnFilterText" />
-                    <TextBox x:Name="ShorterBox" Grid.Row="1" Header="Shorter than (s)" TextChanged="OnFilterText" />
-                    <TextBox x:Name="LongerBox" Grid.Row="1" Grid.Column="1" Header="Longer than (s)" TextChanged="OnFilterText" />
-                    <TextBox x:Name="NameBox" Grid.Row="1" Grid.Column="2" Header="Name contains" TextChanged="OnFilterText" />
-                </Grid>
-
-                <StackPanel Orientation="Horizontal" Spacing="24">
-                    <CheckBox x:Name="SubfoldersBox" Click="OnFilterClick" Content="Include subfolders" IsChecked="True" />
-                    <CheckBox
-                        x:Name="DuplicatesBox"
-                        Click="OnFilterClick"
-                        Content="Only duplicates"
-                        ToolTipService.ToolTip="Files with the same content and date. The oldest copy of each file stays." />
-                </StackPanel>
-            </StackPanel>
+            </ContentControl>
 
             <Grid ColumnSpacing="8">
                 <Grid.ColumnDefinitions>
