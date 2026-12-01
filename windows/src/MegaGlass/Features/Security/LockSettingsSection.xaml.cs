@@ -39,7 +39,7 @@ public sealed partial class LockSettingsSection : UserControl
         app.Settings.AutoLockMinutes = IdleMinutes[IdleBox.SelectedIndex];
     }
 
-    private void OnLockNowClick(object sender, RoutedEventArgs e) => App.Current.Restart();
+    private void OnLockNowClick(object sender, RoutedEventArgs e) => App.Current.LockNow();
 
     private async void OnTurnOnClick(object sender, RoutedEventArgs e) => await ShowDialog(LockPasswordMode.TurnOn);
 

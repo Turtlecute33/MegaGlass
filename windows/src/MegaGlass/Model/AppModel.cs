@@ -77,12 +77,19 @@ public sealed partial class AppModel : ObservableObject
     private LinkSorter.Result schemeLinks = new();
     private CancellationTokenSource? schemeTimer;
     private bool started;
+    /// A sealed file was changed, and was removed at this unlock: the app says so.
+    private readonly bool sealedDataRemoved;
 
     /// With the app lock on, the vault must be unlocked: the model reads the sealed data.
     public AppModel(AppSettings? settings = null)
     {
         var vault = Vault.Shared;
         if (vault.State == VaultState.Locked) throw new VaultException(VaultError.Locked);
+        if (vault.State == VaultState.Unlocked)
+        {
+            sealedDataRemoved = RemoveChangedSealedData();
+            FinishLockMigration();
+        }
         Settings = settings ?? AppSettings.ForApp();
         PrepareEngineData(vault);
         Engine = new MegaEngine(MegaEngine.EngineKind.Account, "account", AppPaths.AccountEngine, Settings.WorkerThreads);
@@ -161,7 +168,14 @@ public sealed partial class AppModel : ObservableObject
     {
         if (started) return;
         started = true;
-        if (Settings.SealedError is { } settingsError) Show(settingsError, "The settings could not be read");
+        if (sealedDataRemoved)
+        {
+            Alert = new AlertItem("Saved data of MegaGlass was changed",
+                "The sealed settings or the saved login on this PC could not be opened: the file was changed or damaged. "
+                + "MegaGlass removed it. The settings are the defaults again, and you must log in again. If you did not "
+                + "change these files, another person or app did.");
+        }
+        else if (Settings.SealedError is { } settingsError) Show(settingsError, "The settings could not be read");
         // Recover plaintext cache leftovers from a crash before starting any writers.
         AppPaths.RemoveAll(AppPaths.Previews);
         // The login first: the engine ends the requests that wait when a login starts ("You do

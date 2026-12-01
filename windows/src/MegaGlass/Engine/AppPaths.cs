@@ -18,6 +18,13 @@ public static class AppPaths
     /// profile, so the items that belong to one profile get a name of their own.
     public static bool IsTestProfile => testRoot is { Length: > 0 };
 
+    /// Empty for the app. A test profile has a name from its folder, for what all profiles of
+    /// this user share: the items in the Credential Manager, and the one-copy-at-a-time rule.
+    public static readonly string ProfileTag = testRoot is { Length: > 0 }
+        ? Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(
+            Encoding.UTF8.GetBytes(Path.GetFullPath(Support).ToUpperInvariant())))[..16]
+        : "";
+
     public static readonly string Caches = testRoot is { Length: > 0 } ? Path.Combine(testRoot, "caches")
         : Path.Combine(Support, "Cache");
 
@@ -152,7 +159,11 @@ public static partial class CredentialStore
         public int Code { get; } = code;
     }
 
-    private static string Target(string service, string account) => $"{service}/{account}";
+    /// A test profile (MEGAGLASS_TEST_DATA) has its own items: the Credential Manager is shared
+    /// with the real profile, and a test must not read, move or remove the saved login of the app.
+    private static readonly string profile = AppPaths.ProfileTag.Length > 0 ? "@" + AppPaths.ProfileTag : "";
+
+    private static string Target(string service, string account) => $"{service}/{account}{profile}";
 
     public static unsafe void Save(string value, string account, string service = SessionService)
     {

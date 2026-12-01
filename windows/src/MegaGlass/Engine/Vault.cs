@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 using System.Buffers.Binary;
 using System.Globalization;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -10,7 +11,7 @@ namespace MegaGlass.Engine;
 
 public enum VaultState { Off, Locked, Unlocked }
 
-public enum VaultError { WrongPassword, Locked, Damaged, WeakPassword, KeyDerivationFailed, AlreadyOn, NotOn }
+public enum VaultError { WrongPassword, Locked, Damaged, WeakPassword, KeyDerivationFailed, AlreadyOn, NotOn, Busy }
 
 /// Why the app lock refused an action.
 public sealed class VaultException(VaultError kind) : Exception(Describe(kind))
@@ -27,6 +28,7 @@ public sealed class VaultException(VaultError kind) : Exception(Describe(kind))
         VaultError.WeakPassword => $"Use a password of {Vault.MinimumPasswordLength} characters or more.",
         VaultError.KeyDerivationFailed => "There is not sufficient free memory to check the password. Close some apps and try again.",
         VaultError.AlreadyOn => "The app lock is on already.",
+        VaultError.Busy => "Another change of the app lock runs. Wait until it ends, then try again.",
         _ => "The app lock is not on.",
     };
 }
@@ -53,12 +55,10 @@ public sealed record VaultMarker(Func<bool> IsSet, Action<bool> Set)
 {
     public const string Service = "app.megaglass.lock";
 
-    /// "on" for the app. A test profile (MEGAGLASS_TEST_DATA) has its own name, from its folder:
-    /// the Credential Manager is shared, and the sign of the real profile must not lock a test
-    /// profile, nor a test profile remove it.
-    public static string Account => AppPaths.IsTestProfile
-        ? "on-" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(Path.GetFullPath(AppPaths.Support).ToUpperInvariant())))[..16]
-        : "on";
+    /// A test profile (MEGAGLASS_TEST_DATA) has its own item: the Credential Manager gives each
+    /// profile its own names (CredentialStore), so the sign of the real profile does not lock a
+    /// test profile, and a test profile does not remove it.
+    public const string Account = "on";
 
     public static readonly VaultMarker CredentialManager = new(
         () =>
@@ -145,10 +145,13 @@ public sealed class Vault
     private readonly KeyDerivation derive;
     private readonly VaultMarker? marker;
     private readonly Lock gate = new();
+    /// Held for each change of state together with the database access that goes with it.
+    private readonly Lock transition = new();
     private VaultHeader? header;
     /// The header file exists but cannot be used: the data stays locked.
     private bool isDamaged;
-    /// Pinned, so the GC makes no copy of it, and set to zero when the vault locks.
+    /// Pinned, so the GC makes no copy of it; kept out of the page file (LockedMemory); set to
+    /// zero when the vault locks.
     private byte[]? master;
 
     /// `controlsDatabases`: only the vault of the app sets the database access of the process.
@@ -205,61 +208,87 @@ public sealed class Vault
     /// Turns the app lock on, and leaves it unlocked. Slow by design: not on the UI thread.
     public void Create(string password)
     {
-        if (State != VaultState.Off) throw new VaultException(VaultError.AlreadyOn);
-        byte[] key = GC.AllocateArray<byte>(KeySize, pinned: true);
-        RandomNumberGenerator.Fill(key);
-        VaultHeader created;
-        try
+        lock (transition)
         {
-            created = Wrap(key, password);
-            Write(created);
+            if (State != VaultState.Off) throw new VaultException(VaultError.AlreadyOn);
+            byte[] key = GC.AllocateArray<byte>(KeySize, pinned: true);
+            RandomNumberGenerator.Fill(key);
+            VaultHeader created;
+            try
+            {
+                created = Wrap(key, password);
+                Write(created);
+            }
+            catch
+            {
+                CryptographicOperations.ZeroMemory(key);
+                throw;
+            }
+            lock (gate)
+            {
+                header = created;
+                Replace(key);
+            }
+            if (!ApplyAccess())
+            {
+                // The engines did not take the key: there is no app lock. Nothing is sealed yet.
+                RemoveHeader();
+                throw new VaultException(VaultError.KeyDerivationFailed);
+            }
+            marker?.Set(true);
         }
-        catch
-        {
-            CryptographicOperations.ZeroMemory(key);
-            throw;
-        }
-        lock (gate)
-        {
-            header = created;
-            Replace(key);
-        }
-        marker?.Set(true);
-        ApplyDatabaseAccess();
     }
 
     /// Slow by design (Argon2id): not on the UI thread.
     public void Unlock(string password)
     {
-        byte[] key = Unwrap(password);
-        lock (gate) Replace(key);
-        // Also for a lock that was turned on before the app had this sign.
-        if (marker is not null && !marker.IsSet()) marker.Set(true);
-        ApplyDatabaseAccess();
+        lock (transition)
+        {
+            byte[] key = Unwrap(password);
+            lock (gate) Replace(key);
+            // Unlocked only when the engines have the database key, too.
+            if (!ApplyAccess())
+            {
+                lock (gate) Replace(null);
+                ApplyAccess();
+                throw new VaultException(VaultError.KeyDerivationFailed);
+            }
+            // Also for a lock that was turned on before the app had this sign.
+            if (marker is not null && !marker.IsSet()) marker.Set(true);
+        }
     }
 
     public void Verify(string password) => CryptographicOperations.ZeroMemory(Unwrap(password));
 
+    /// Wraps the same master key with the new password: the data stays as it is. A person who
+    /// has an old copy of the key file and the old password can still get the master key. To get
+    /// a new master key, turn the app lock off and on.
     public void ChangePassword(string current, string next)
     {
-        byte[] key = Unwrap(current);
-        try
+        lock (transition)
         {
-            var changed = Wrap(key, next);
-            Write(changed);
-            lock (gate) header = changed;
-        }
-        finally
-        {
-            CryptographicOperations.ZeroMemory(key);
+            byte[] key = Unwrap(current);
+            try
+            {
+                var changed = Wrap(key, next);
+                Write(changed);
+                lock (gate) header = changed;
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(key);
+            }
         }
     }
 
     /// Removes the key from memory. The engines cannot open a database after this.
     public void LockNow()
     {
-        lock (gate) Replace(null);
-        ApplyDatabaseAccess();
+        lock (transition)
+        {
+            lock (gate) Replace(null);
+            ApplyAccess();
+        }
     }
 
     /// Turns the app lock off. Sealed files cannot be opened after this: move their data first.
@@ -272,6 +301,16 @@ public sealed class Vault
     /// Removes the vault without the password. All sealed data is lost.
     public void Erase()
     {
+        lock (transition)
+        {
+            RemoveHeader();
+            marker?.Set(false);
+        }
+    }
+
+    /// Call it under the transition lock.
+    private void RemoveHeader()
+    {
         try { File.Delete(headerFile); }
         catch (IOException) { }
         catch (UnauthorizedAccessException) { }
@@ -281,8 +320,7 @@ public sealed class Vault
             isDamaged = false;
             Replace(null);
         }
-        marker?.Set(false);
-        ApplyDatabaseAccess();
+        ApplyAccess();
     }
 
     // MARK: Sealed data
@@ -372,6 +410,12 @@ public sealed class Vault
     /// (the native default refuses all databases), and after each change of the vault.
     public bool ApplyDatabaseAccess()
     {
+        lock (transition) return ApplyAccess();
+    }
+
+    /// False when the native library did not take the key; it refuses all databases then.
+    private bool ApplyAccess()
+    {
         if (!controlsDatabases) return true;
         lock (gate)
         {
@@ -412,8 +456,13 @@ public sealed class Vault
     /// Sets the master key; the old one goes to zero. Call it under the lock.
     private void Replace(byte[]? key)
     {
-        if (master is not null) CryptographicOperations.ZeroMemory(master);
+        if (master is not null)
+        {
+            CryptographicOperations.ZeroMemory(master);
+            LockedMemory.Release(master);
+        }
         master = key;
+        if (key is not null) LockedMemory.Keep(key);
     }
 
     private VaultHeader Wrap(byte[] key, string password)
@@ -507,6 +556,27 @@ public sealed class Vault
 
     private void Write(VaultHeader value)
         => SealedFile.WritePrivate(headerFile, JsonSerializer.SerializeToUtf8Bytes(value, VaultJson.Default.VaultHeader));
+}
+
+/// Keeps the pages of a pinned array in physical memory: Windows does not write them to the page
+/// file. (It does not keep them out of a hibernation file: the app locks before the PC sleeps.)
+internal static unsafe partial class LockedMemory
+{
+    public static void Keep(byte[] pinned)
+    {
+        fixed (byte* bytes = pinned) VirtualLock(bytes, (nuint)pinned.Length);
+    }
+
+    public static void Release(byte[] pinned)
+    {
+        fixed (byte* bytes = pinned) VirtualUnlock(bytes, (nuint)pinned.Length);
+    }
+
+    [LibraryImport("kernel32.dll")]
+    private static partial int VirtualLock(byte* address, nuint size);
+
+    [LibraryImport("kernel32.dll")]
+    private static partial int VirtualUnlock(byte* address, nuint size);
 }
 
 /// One small file of the app: in clear text without the app lock, sealed with it. With the app
@@ -650,6 +720,18 @@ public sealed class Secrets
         {
             throw new VaultException(VaultError.Damaged);
         }
+    }
+
+    /// Takes clear copies that an interrupted change of the app lock left in the Credential
+    /// Manager: a value that the sealed file does not have yet is added. Throws when the sealed
+    /// file cannot be read or written; the caller removes the clear copies only after this.
+    public void Adopt(IReadOnlyDictionary<string, string> leftovers)
+    {
+        if (leftovers.Count == 0) return;
+        Update(values =>
+        {
+            foreach (var (name, value) in leftovers) values.TryAdd(name, value);
+        });
     }
 
     /// A save must not replace a file that it cannot read: it reads first, and throws.

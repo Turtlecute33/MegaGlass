@@ -329,6 +329,27 @@ public sealed partial class AppSettings : ObservableObject
         File.Move(temporary, path, overwrite: true);
     }
 
+    /// With the app unlocked: removes a sealed settings file that was changed (it does not open
+    /// with the key). The settings then start from their defaults and can be saved again. A file
+    /// that cannot be read for another reason stays. Returns true when it removed the file.
+    internal static bool RemoveChangedSealedFile(SealedFile sealedFile)
+    {
+        try
+        {
+            ReadSealed(sealedFile);
+            return false;
+        }
+        catch (VaultException error) when (error.Kind == VaultError.Damaged)
+        {
+            sealedFile.Remove();
+            return true;
+        }
+        catch (Exception error) when (error is VaultException or IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+
     /// Null when there is no file. Throws when the file was changed.
     private static SettingsData? ReadSealed(SealedFile sealedFile)
     {

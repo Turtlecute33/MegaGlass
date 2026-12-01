@@ -145,7 +145,12 @@ With the portable exe, do step 3 by hand:
     write-ahead log. The password and the keys are never written to disk by the app. The format
     is the same as in MegaGlass for macOS.
   - To lock, the app starts again: the keys, the file names and the images leave the memory.
-    Transfers and syncs stop while the app is locked.
+    Transfers and syncs stop while the app is locked. A lock does not wait for an open dialog:
+    when the quit does not end in 10 seconds, the process ends itself.
+  - Sleep and hibernation: with "Lock when the PC sleeps or the session locks" on (the default),
+    the app locks at once, before the PC sleeps, so that the keys are not in the memory of a
+    sleeping PC and not in the hibernation file. The master key is kept out of the page file.
+  - A removed or changed key file does not turn the lock off: the app stays locked and says so.
   - There is no way to get a forgotten app password back. "Forgot the Password" erases the data
     of MegaGlass on this PC; then you log in to MEGA again.
   - What it does not encrypt: your downloaded and synced files (they are your files, in your
@@ -154,14 +159,18 @@ With the portable exe, do step 3 by hand:
     wrong passwords. Windows keeps the last folders of the file dialogs in its own records.
   - Clear text for a short time: a file that you preview, the parts of a video or audio file that
     you play, the data of the Bypass web views, and a thumbnail while the engine writes it. They
-    are in the private folders of the app. The app removes them when you close the preview, and
-    at each start, lock and quit. After a crash or a loss of power they stay until the next start.
+    are in the private folders of the app. The app removes them when you close the preview, at
+    each start (also while it is locked), lock and quit, and when you sign out of Windows or
+    shut the PC down. After a crash or a loss of power they stay until the next start.
   - When you turn the app lock on or off, the app removes the engine databases of the other kind,
     and the engine loads the account again from MEGA. Data that was on the disk in clear text
     before that can stay in free disk space.
   - The strength depends on your password: use a long one. Keep BitLocker (or Device encryption)
     on, too: it encrypts the full disk, also the data that the app lock does not cover, and the
     page file and the hibernation file, where Windows can write the memory of the app.
+  - What the app lock cannot stop: a person who uses the PC while the app is unlocked, and a
+    person who changes the program files of MegaGlass (or Windows) to record your password the
+    next time you type it. Lock Windows when you leave the PC, and use BitLocker with a PIN.
 - **Logout without network**: the app logs out on this PC and deletes the local cache. The session
   stays active on the MEGA server until it expires, or until you close it in MEGA on the web.
 - **Caches**: thumbnails and previews are in `%LOCALAPPDATA%\MegaGlass\Cache`. A preview becomes

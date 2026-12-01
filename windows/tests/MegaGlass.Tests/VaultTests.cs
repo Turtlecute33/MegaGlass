@@ -27,7 +27,11 @@ internal static class TestVaults
         return HMACSHA256.HashData(salt, input, key) == 32;
     }
 
-    public static Vault New(string folder, bool controlsDatabases = false) => new(folder, Cost, controlsDatabases, FastDerive);
+    public static Vault New(string folder, bool controlsDatabases = false, VaultMarker? marker = null)
+        => new(folder, Cost, controlsDatabases, FastDerive, marker);
+
+    /// A sign of the lock in memory, in place of the Credential Manager.
+    public static VaultMarker Marker(bool[] box) => new(() => box[0], on => box[0] = on);
 
     public static Vault Open(string folder)
     {
@@ -229,6 +233,77 @@ public sealed class VaultTests
     }
 
     [Fact]
+    public void ARemovedVaultFileDoesNotTurnTheLockOffWhileSealedFilesStay()
+    {
+        using var folder = new TempFolder();
+        var vault = TestVaults.Open(folder.Path);
+        new SealedFile(folder.File("settings"), "settings", vault).Write([1, 2, 3]);
+        File.Delete(folder.File("vault.json"));
+
+        var next = TestVaults.New(folder.Path);
+        // Not "off": the app would load the account again and write it in clear text.
+        Assert.Equal(VaultState.Locked, next.State);
+        TestVaults.Fails(VaultError.Damaged, () => next.Unlock(TestVaults.Password));
+        TestVaults.Fails(VaultError.AlreadyOn, () => next.Create(TestVaults.Password));
+        // "Forgot the Password" removes the sealed files, then the vault: the lock is off.
+        File.Delete(folder.File("settings.sealed"));
+        next.Erase();
+        Assert.Equal(VaultState.Off, next.State);
+        Assert.Equal(VaultState.Off, TestVaults.New(folder.Path).State);
+    }
+
+    [Fact]
+    public void ARemovedVaultFolderDoesNotTurnTheLockOffWhileTheSignStays()
+    {
+        using var folder = new TempFolder();
+        bool[] sign = [false];
+        var marker = TestVaults.Marker(sign);
+        var vault = TestVaults.New(folder.Path, marker: marker);
+        Assert.Equal(VaultState.Off, vault.State);
+        vault.Create(TestVaults.Password);
+        Assert.True(sign[0]);
+        // All the files of the app lock go, also the sealed ones.
+        File.Delete(folder.File("vault.json"));
+
+        var next = TestVaults.New(folder.Path, marker: marker);
+        Assert.Equal(VaultState.Locked, next.State);
+        TestVaults.Fails(VaultError.Damaged, () => next.Unlock(TestVaults.Password));
+        next.Erase();
+        Assert.False(sign[0]);
+        Assert.Equal(VaultState.Off, TestVaults.New(folder.Path, marker: marker).State);
+    }
+
+    [Fact]
+    public void AnUnlockSetsTheSignOfALockThatHadNone()
+    {
+        using var folder = new TempFolder();
+        TestVaults.Open(folder.Path);
+        bool[] sign = [false];
+        var next = TestVaults.New(folder.Path, marker: TestVaults.Marker(sign));
+        TestVaults.Fails(VaultError.WrongPassword, () => next.Unlock("not the password"));
+        Assert.False(sign[0]);
+        next.Unlock(TestVaults.Password);
+        Assert.True(sign[0]);
+        // A turn-off with the password removes it.
+        next.TurnOff(TestVaults.Password);
+        Assert.False(sign[0]);
+    }
+
+    [Fact]
+    public void TheKeyLeavesTheVaultWhenItLocks()
+    {
+        using var folder = new TempFolder();
+        var vault = TestVaults.Open(folder.Path);
+        byte[] sealedData = vault.Seal([1, 2, 3], "name");
+        vault.LockNow();
+        Assert.Equal(VaultState.Locked, vault.State);
+        TestVaults.Fails(VaultError.Locked, () => vault.Open(sealedData, "name"));
+        TestVaults.Fails(VaultError.Locked, () => vault.Seal([1], "name"));
+        vault.Unlock(TestVaults.Password);
+        Assert.Equal([1, 2, 3], vault.Open(sealedData, "name"));
+    }
+
+    [Fact]
     public void SealedDataOpensOnlyUnchangedAndWithItsName()
     {
         using var folder = new TempFolder();
@@ -344,6 +419,35 @@ public sealed class SealedStorageTests
     }
 
     [Fact]
+    public void LeftoverSecretsAreAdoptedAndASealedValueStays()
+    {
+        using var folder = new TempFolder();
+        var vault = TestVaults.Open(folder.Path);
+        var secrets = new Secrets(vault, folder.Path);
+        // A change of the lock that stopped in the middle left these in the Credential Manager.
+        secrets.Adopt(new Dictionary<string, string>
+        {
+            ["app.megaglass.session/session"] = "left-token",
+            ["app.megaglass.bypass/provider"] = "left-key",
+        });
+        Assert.Equal("left-token", secrets.Load("session", "app.megaglass.session"));
+        Assert.Equal("left-key", secrets.Load("provider", "app.megaglass.bypass"));
+        // The sealed file is the one that counts: an old clear copy does not replace its value.
+        secrets.Save("new-token", "session", "app.megaglass.session");
+        secrets.Adopt(new Dictionary<string, string> { ["app.megaglass.session/session"] = "left-token" });
+        Assert.Equal("new-token", secrets.Load("session", "app.megaglass.session"));
+        Assert.False(TestVaults.Contains(secrets.Storage.Sealed, "left-key"));
+
+        // A file that cannot be read stops the adoption: the caller keeps the clear copies.
+        byte[] bytes = File.ReadAllBytes(secrets.Storage.Sealed);
+        bytes[^1] ^= 1;
+        File.WriteAllBytes(secrets.Storage.Sealed, bytes);
+        TestVaults.Fails(VaultError.Damaged, () => secrets.Adopt(new Dictionary<string, string> { ["a/b"] = "c" }));
+        vault.LockNow();
+        TestVaults.Fails(VaultError.Locked, () => secrets.Adopt(new Dictionary<string, string> { ["a/b"] = "c" }));
+    }
+
+    [Fact]
     public void AChangedSecretsFileIsAnErrorNotAnEmptyStore()
     {
         using var folder = new TempFolder();
@@ -434,6 +538,34 @@ public sealed class LockedSettingsTests
         // No link goes to a third-party service, and the file is not replaced.
         Assert.False(damaged.BypassAutoOpen);
         damaged.ViewMode = BrowserViewMode.List;
+        Assert.Equal("not sealed", File.ReadAllText(sealedFile.Sealed));
+    }
+
+    [Fact]
+    public void AChangedSettingsFileIsRemovedAtTheUnlockAndTheSettingsSaveAgain()
+    {
+        using var folder = new TempFolder();
+        var vault = TestVaults.Open(folder.Path);
+        string clear = folder.File("settings.json");
+        var sealedFile = new SealedFile(folder.File("settings"), "settings", vault);
+        new AppSettings(clear, sealedFile: sealedFile) { ViewMode = BrowserViewMode.Grid };
+        // A file that opens stays.
+        Assert.False(AppSettings.RemoveChangedSealedFile(sealedFile));
+        Assert.True(File.Exists(sealedFile.Sealed));
+
+        File.WriteAllText(sealedFile.Sealed, "not sealed");
+        Assert.True(AppSettings.RemoveChangedSealedFile(sealedFile));
+        Assert.False(File.Exists(sealedFile.Sealed));
+        var fresh = new AppSettings(clear, sealedFile: sealedFile);
+        Assert.Null(fresh.SealedError);
+        Assert.Equal(BrowserViewMode.List, fresh.ViewMode);
+        fresh.ViewMode = BrowserViewMode.Grid;
+        Assert.Equal(BrowserViewMode.Grid, new AppSettings(clear, sealedFile: sealedFile).ViewMode);
+
+        // While the app is locked there is no key: the file is not judged, and stays.
+        File.WriteAllText(sealedFile.Sealed, "not sealed");
+        vault.LockNow();
+        Assert.False(AppSettings.RemoveChangedSealedFile(sealedFile));
         Assert.Equal("not sealed", File.ReadAllText(sealedFile.Sealed));
     }
 
@@ -685,11 +817,27 @@ public sealed class DatabaseAccessTests
     /// The tests run in a profile of their own: they must never read or change the sign of the
     /// real profile in the Credential Manager.
     [Fact]
-    public void ATestProfileHasItsOwnLockSign()
+    public void ATestProfileHasItsOwnItemsInTheCredentialManager()
     {
         Assert.True(AppPaths.IsTestProfile);
-        Assert.StartsWith("on-", VaultMarker.Account);
-        Assert.Equal(19, VaultMarker.Account.Length);
+        Assert.Equal(16, AppPaths.ProfileTag.Length);
+        // The name that Windows shows has the profile in it: the app has "service/account" only.
+        string service = "app.megaglass.test-" + Guid.NewGuid().ToString("N");
+        CredentialStore.Save("value", "item", service);
+        try
+        {
+            Assert.Equal("value", CredentialStore.Load("item", service));
+            string list = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmdkey", "/list")
+            {
+                RedirectStandardOutput = true, UseShellExecute = false, CreateNoWindow = true,
+            })!.StandardOutput.ReadToEnd();
+            Assert.Contains($"{service}/item@{AppPaths.ProfileTag}", list);
+        }
+        finally
+        {
+            CredentialStore.Delete("item", service);
+        }
+        Assert.Null(CredentialStore.Load("item", service));
     }
 
     /// The databases that the engine made ("*.db", and "metadata" of its streaming cache), each

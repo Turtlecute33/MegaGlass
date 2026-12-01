@@ -34,14 +34,16 @@ public static partial class Program
 
     /// `relaunch`: the app lock started this copy while the old copy quits. This copy waits for
     /// the old one (up to 15 s) and does not give it the launch: the old copy must end, so that its
-    /// keys leave the memory. When it does not end in time, this copy ends.
+    /// keys leave the memory. When it does not end in time, this copy ends. The 15 s are run
+    /// time, not clock time: the PC can sleep in the middle of a lock.
     private static bool ClaimInstance(bool relaunch)
     {
-        long deadline = Environment.TickCount64 + 15_000;
+        int tries = relaunch ? 150 : 0;
         var key = AppInstance.FindOrRegisterForKey(InstanceKey);
-        while (relaunch && !key.IsCurrent && Environment.TickCount64 < deadline)
+        while (!key.IsCurrent && tries > 0)
         {
             Thread.Sleep(100);
+            tries--;
             key = AppInstance.FindOrRegisterForKey(InstanceKey);
         }
         if (!key.IsCurrent)
@@ -52,14 +54,21 @@ public static partial class Program
             Redirect(key, AppInstance.GetCurrent().GetActivatedEventArgs());
             return false;
         }
-        // A copy from another folder has another app identity: the mutex finds it.
-        instanceMutex = new Mutex(true, @"Local\app.megaglass.instance", out bool created);
+        // A copy from another folder has another app identity: the mutex finds it. A test profile
+        // (MEGAGLASS_TEST_DATA) has its own data folder, so it can run next to the app.
+        string profile = Engine.AppPaths.ProfileTag;
+        instanceMutex = new Mutex(true, @"Local\app.megaglass.instance" + (profile.Length > 0 ? "." + profile : ""), out bool created);
         if (created) return true;
         if (relaunch)
         {
             try
             {
-                return instanceMutex.WaitOne(TimeSpan.FromMilliseconds(Math.Max(0, deadline - Environment.TickCount64)));
+                do
+                {
+                    if (instanceMutex.WaitOne(100)) return true;
+                }
+                while (tries-- > 0);
+                return false;
             }
             catch (AbandonedMutexException)
             {

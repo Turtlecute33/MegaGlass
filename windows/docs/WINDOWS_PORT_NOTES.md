@@ -29,7 +29,9 @@ not been checked on a running app yet.
 | UserDefaults start keys + `SealedSettings` (binary plist) | `settings.json` with the start fields only + `settings.sealed` (JSON of `SettingsData`) |
 | `AppShell` + `UnlockView` (no model before the unlock) | `App.OnLaunched` + `Features/Security/UnlockWindow` (no model, main window or tray icon before the unlock) |
 | Lock on sleep, screen lock, user switch (NSWorkspace); idle time (`CGEventSource`) | `WM_POWERBROADCAST` (`PBT_APMSUSPEND`), `WTSRegisterSessionNotification` (lock, disconnect) on a hidden window; `GetLastInputInfo` every 30 s |
-| `Relaunch` (`NSWorkspace.openApplication`, `--relaunch`) | `Process.Start(<exe>, --relaunch)`; the new copy waits up to 15 s for the old one to release the instance key and the mutex |
+| `Relaunch` (`NSWorkspace.openApplication`, `--relaunch`) | `Process.Start(<exe>, --relaunch)`; the new copy waits up to 15 s of run time for the old one to release the instance key and the mutex |
+| `Relaunch.beforeExit` + `exit(0)` after 6 s | `Relaunch.BeforeEnd` + `TerminateProcess` after 10 s (the usual quit gives the engines 5 s) |
+| `finishLockMigration`, removal of a changed sealed file | `AppModel.FinishLockMigration`, `AppModel.RemoveChangedSealedData`, before the settings and the engine exist |
 
 ## SDK patches (patches/)
 
@@ -113,6 +115,25 @@ fixes) do not apply to the Windows code of the SDK.
 - `Vault` does not set the database access when it is made (macOS does it in `init`): the app sets
   it in the `AppModel` constructor, before the first engine. So the tests that do not need the
   native library can use the vault. The native default refuses all databases.
+- Sleep and hibernation (`PBT_APMSUSPEND`): the app locks on the thread of the message and does
+  not return (`App.LockAtOnce`). Windows gives an app about 2 seconds before the PC sleeps, and a
+  hibernation writes the memory to the disk: the usual quit (up to 5 s for the engines) is too
+  slow. The engines get 1.2 s, the clear files go, the process ends; the new copy starts locked.
+- The end of the Windows session (`WM_ENDSESSION`: sign-out, restart, shutdown) ends the app with
+  no quit. The same hidden window removes the decrypted files of the run first, also without the
+  app lock (`App.OnSessionEnd`). macOS quits the app in the usual way there.
+- The master key is in a pinned array that `VirtualLock` keeps out of the page file. (The engine
+  has its database key in `sodium_malloc` memory, as on macOS.)
+- A locked start removes the clear files one more time after 4 s: a WebView2 process of the last
+  copy can end late and hold a file.
+- A test profile (`MEGAGLASS_TEST_DATA`) has its own items in the Credential Manager and its own
+  one-copy rule (`AppPaths.ProfileTag`): it can run next to the app, and it cannot read, move or
+  remove the saved login of the app.
+- The clear settings that a turn-on or turn-off left when it stopped in the middle are not taken
+  back at the next unlock (macOS takes the clear preferences back): the locked start writes
+  `settings.json` again with the start fields only, so the clear copy does not wait for the
+  unlock. The session token and the API keys in the Credential Manager are taken back, as on
+  macOS.
 - The JSON text of `vault.json` can differ in its escapes (macOS writes `\/`); the values are the
   same.
 - The two-factor QR code comes from the app's own encoder (`Features/Account/QrCode.cs`), checked
@@ -123,7 +144,20 @@ fixes) do not apply to the Windows code of the SDK.
 - Native engine: SDK login-free paths, folder links, a 100 MB public download with MAC check,
   thumbnails of photos and PDFs, engine shutdown (`tools/MegaGlass.Bench`, `EngineTests`,
   `GfxTests`).
-- 270 automated tests (`dotnet test tests\MegaGlass.Tests`), including real WebView2 pages.
+- 358 automated tests (`dotnet test tests\MegaGlass.Tests`), including real WebView2 pages, the
+  Argon2id vector, the database access and the databases of a real engine with the app lock on.
+- The app lock (Native AOT build, a profile of its own next to a running copy of the app, the
+  vault made by a test program with the code of the app):
+  - A locked start shows only the unlock window, removes planted clear files (preview, web view,
+    streaming cache) and the old crash dumps; a wrong password, then the right one.
+  - At the unlock, a Credential Manager item that a stopped turn-on left goes into
+    `secrets.sealed` and leaves the Credential Manager.
+  - Sleep (`WM_POWERBROADCAST`, `PBT_APMSUSPEND`, sent to the hidden window): the process ended
+    in 0.07 s with the clear files removed; the new copy showed the unlock window after 0.34 s.
+  - Session lock (`WM_WTSSESSION_CHANGE`, `WTS_SESSION_LOCK`): the usual quit, 0.13 s; also with
+    a dialog of the app open (0.13 s) and with the folder dialog of Windows open (0.24 s).
+  - A quit that cannot end (the UI thread frozen 12 ms after the lock message): the process
+    ended itself after 10.1 s with the clear files removed, and the new copy started locked.
 - The app (Debug and Native AOT builds): guest mode with a folder link from the command line,
   browsing with thumbnails, video streaming in the preview window, a download with the Mark of
   the Web, the Transfers, Settings, Bypass and Open links pages, the login screen.
@@ -142,23 +176,15 @@ fixes) do not apply to the Windows code of the SDK.
 
 ## Not checked yet (needs an account or manual use)
 
-- The app lock was written on a Mac, with no Windows build: it has not been compiled or run yet.
-- Not yet ported from the macOS review fixes (MegaGlass-macOS, branch `app-lock`):
-  - At each unlock, take back the clear copies that an interrupted lock on or off left
-    (Credential Manager items, clear settings), then remove them (`finishLockMigration`).
-  - Remove a sealed settings or secrets file that was changed, with a message, so that a login
-    can be saved again.
-  - Hold one lock for each change of the vault state together with its database access, and
-    lock again when the native library does not take the key (`applyOrLock`).
-  - Do not run the automatic lock in the middle of a change of the password or of the lock.
-  - End the process itself when a dialog keeps the quit of a lock from running.
-  - Tests for a removed `vault.json` (with sealed files, and with the sign in the Credential
-    Manager).
-  To check: `VaultTests.cs` (also the `Engine` category: the Argon2id vector, the database
-  access, and the databases of a real engine), the unlock window, turn on and off, change of
-  password, Lock Now and the tray item, the automatic lock (Win+L, sleep, idle time), the wait of
-  the new copy after a lock, "Forgot the Password", links that come while the app is locked, and
-  sealed thumbnails in the list, the details pane and the preview window.
+- App lock, not checked on a running app: the turn on and off and the change of password from the
+  Settings page, Lock Now and the tray item, the idle time, a real Win+L, sleep and hibernation
+  (the messages were sent to the app; the PC did not sleep), a real sign-out or shutdown
+  (`WM_ENDSESSION`), the message after a changed sealed file, "Forgot the Password", links that
+  come while the app is locked, and sealed thumbnails in the list, the details pane and the
+  preview window (they need an account).
+- That the crash dumps of Windows Error Reporting stay off in the Native AOT build: `SetErrorMode`
+  was measured with a .NET test program (FailFast, unhandled exception, access violation), not
+  with a crash of the app itself.
 
 - Login, two-factor login, account load and logout; the Account and Contacts pages with data;
   uploads (and their thumbnails from video files); sync and backup end to end.

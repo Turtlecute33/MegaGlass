@@ -7,34 +7,53 @@ using static MegaGlass.Features.Tray.TrayNative;
 
 namespace MegaGlass.Features.Security;
 
-/// The automatic lock, while the app is unlocked: when Windows locks the session, another user
-/// takes the screen or the PC goes to sleep, and after a time with no input. Both follow the
-/// settings. A hidden top-level window gets the messages on the UI thread, as the notification
-/// icon does: only top-level windows get the power broadcast.
+/// What Windows tells the app about the session and the power. A hidden top-level window gets
+/// the messages on the UI thread, as the notification icon does: only top-level windows get the
+/// power broadcast and the end of the session.
+///
+/// - The automatic lock, while the app is unlocked (`locks`): when Windows locks the session or
+///   another user takes the screen, and after a time with no input. Both follow the settings.
+/// - Sleep and hibernation, while the app is unlocked: the app locks at once, on the thread of
+///   the message. Windows gives an app about 2 seconds, then the PC sleeps; a hibernation writes
+///   the memory to the disk, and the keys must not be in it.
+/// - Sign-out, restart and shutdown, with or without the app lock: Windows ends the app with no
+///   quit, so the decrypted files of this run are removed here.
 internal sealed unsafe partial class AutoLock : IDisposable
 {
     private const string ClassName = "MegaGlass.AutoLock";
-    private const uint WM_POWERBROADCAST = 0x0218, WM_WTSSESSION_CHANGE = 0x02B1;
+    private const uint WM_ENDSESSION = 0x0016, WM_POWERBROADCAST = 0x0218, WM_WTSSESSION_CHANGE = 0x02B1;
     private const int PBT_APMSUSPEND = 0x4;
     private const int WTS_CONSOLE_DISCONNECT = 0x2, WTS_REMOTE_DISCONNECT = 0x4, WTS_SESSION_LOCK = 0x7;
     private const uint NOTIFY_FOR_THIS_SESSION = 0;
+    private static readonly TimeSpan IdleCheck = TimeSpan.FromSeconds(30), PendingCheck = TimeSpan.FromSeconds(1);
 
     private readonly AppSettings settings;
-    private readonly Action lockNow;
+    private readonly bool locks;
+    private readonly Func<bool> lockNow;
+    private readonly Action lockAtOnce;
+    private readonly Action sessionEnds;
     private readonly DispatcherQueueTimer idleTimer;
     private GCHandle self;
     private nint window;
     private bool registered, disposed;
+    /// A lock that waits for a change of the password or of the lock to end.
+    private bool pending;
 
-    public AutoLock(AppSettings settings, Action lockNow)
+    /// `locks`: the app lock is on. `lockNow` returns false when the lock must wait (a change of
+    /// the password or of the lock runs). `lockAtOnce` and `sessionEnds` do not return before
+    /// the work is done: the PC sleeps, or Windows ends the app, right after them.
+    public AutoLock(AppSettings settings, bool locks, Func<bool> lockNow, Action lockAtOnce, Action sessionEnds)
     {
         this.settings = settings;
+        this.locks = locks;
         this.lockNow = lockNow;
+        this.lockAtOnce = lockAtOnce;
+        this.sessionEnds = sessionEnds;
         CreateWindow();
         idleTimer = MainThread.Queue.CreateTimer();
-        idleTimer.Interval = TimeSpan.FromSeconds(30);
+        idleTimer.Interval = IdleCheck;
         idleTimer.Tick += (_, _) => CheckIdle();
-        idleTimer.Start();
+        if (locks) idleTimer.Start();
     }
 
     private void CreateWindow()
@@ -54,7 +73,7 @@ internal sealed unsafe partial class AutoLock : IDisposable
         self = GCHandle.Alloc(this);
         window = CreateWindowExW(WS_EX_TOOLWINDOW, ClassName, "MegaGlass automatic lock", WS_POPUP,
                                  0, 0, 0, 0, 0, 0, instance, GCHandle.ToIntPtr(self));
-        if (window != 0) registered = WTSRegisterSessionNotification(window, NOTIFY_FOR_THIS_SESSION);
+        if (window != 0 && locks) registered = WTSRegisterSessionNotification(window, NOTIFY_FOR_THIS_SESSION);
     }
 
     public void Dispose()
@@ -91,18 +110,36 @@ internal sealed unsafe partial class AutoLock : IDisposable
 
     private void Handle(uint message, nint wParam)
     {
-        if (disposed || !settings.LockOnSleep) return;
+        if (disposed) return;
+        if (message == WM_ENDSESSION)
+        {
+            // wParam is false when another app stopped the end of the session.
+            if (wParam != 0) sessionEnds();
+            return;
+        }
+        if (!locks || !settings.LockOnSleep) return;
+        if (message == WM_POWERBROADCAST && wParam == PBT_APMSUSPEND)
+        {
+            // Not later: the PC sleeps before a posted call runs to its end.
+            if (Vault.Shared.State == VaultState.Unlocked) lockAtOnce();
+            return;
+        }
         bool session = message == WM_WTSSESSION_CHANGE
                        && (wParam == WTS_SESSION_LOCK || wParam == WTS_CONSOLE_DISCONNECT || wParam == WTS_REMOTE_DISCONNECT);
-        bool sleep = message == WM_POWERBROADCAST && wParam == PBT_APMSUSPEND;
         // Later: the lock ends the process, and the window message must return first.
-        if (session || sleep) MainThread.Post(Request);
+        if (session) MainThread.Post(Request);
     }
 
     private void CheckIdle()
     {
+        if (disposed) return;
+        if (pending)
+        {
+            Request();
+            return;
+        }
         int minutes = settings.AutoLockMinutes;
-        if (disposed || minutes <= 0) return;
+        if (minutes <= 0) return;
         var info = new LastInputInfo { Size = (uint)sizeof(LastInputInfo) };
         if (!GetLastInputInfo(&info)) return;
         // The last input of this session, not only of this app. The tick count goes back to 0
@@ -114,7 +151,13 @@ internal sealed unsafe partial class AutoLock : IDisposable
     private void Request()
     {
         if (disposed || Vault.Shared.State != VaultState.Unlocked) return;
-        lockNow();
+        // Not in the middle of a change of the password or of the lock: right after it.
+        bool waits = !lockNow();
+        if (waits == pending || disposed) return;
+        pending = waits;
+        idleTimer.Stop();
+        idleTimer.Interval = waits ? PendingCheck : IdleCheck;
+        idleTimer.Start();
     }
 
     [StructLayout(LayoutKind.Sequential)]

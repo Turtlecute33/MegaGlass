@@ -12,6 +12,9 @@ public sealed partial class AppModel
 {
     private bool lockBusy;
 
+    /// A change of the password or of the lock runs: the app does not lock in the middle of it.
+    public bool IsLockBusy => lockBusy;
+
     /// The Credential Manager items that the app lock moves to its sealed file.
     public static List<(string Service, string Account)> SecretItems()
     {
@@ -26,6 +29,7 @@ public sealed partial class AppModel
     /// off) is removed: the engine loads the data again from MEGA.
     private static void PrepareEngineData(Vault vault)
     {
+        // Refused, not clear text, when the native library does not take the access.
         if (!vault.ApplyDatabaseAccess()) CrashLog.Write("App lock", "The database access was not set.", null);
         if (vault.State == VaultState.Unlocked)
         {
@@ -47,7 +51,8 @@ public sealed partial class AppModel
     public async Task<string?> TurnOnLock(string password)
     {
         var vault = Vault.Shared;
-        if (vault.State != VaultState.Off || lockBusy) throw new VaultException(VaultError.AlreadyOn);
+        if (lockBusy) throw new VaultException(VaultError.Busy);
+        if (vault.State != VaultState.Off) throw new VaultException(VaultError.AlreadyOn);
         lockBusy = true;
         try
         {
@@ -91,11 +96,13 @@ public sealed partial class AppModel
                 try { CredentialStore.Delete(account, service); }
                 catch (CredentialStore.Failure error) { credentialError = error; }
             }
-            // The app lock is on, but a copy stays in the Credential Manager: say so before the restart.
+            // The app lock is on, but a copy stays in the Credential Manager: say so before the
+            // restart. Each later unlock tries again to remove it.
             return credentialError is null ? null
                 : "The app lock is on, but the Credential Manager still has a copy of the session token or of an API key. "
-                  + $"In Credential Manager > Windows Credentials, remove the items that start with “{CredentialStore.SessionService}” "
-                  + $"and “{CredentialStore.BypassService}”. {credentialError.Message}";
+                  + "MegaGlass tries again at each unlock. You can also remove the items yourself: in Credential Manager > "
+                  + $"Windows Credentials, those that start with “{CredentialStore.SessionService}” and "
+                  + $"“{CredentialStore.BypassService}”. {credentialError.Message}";
         }
         finally
         {
@@ -108,7 +115,8 @@ public sealed partial class AppModel
     public async Task TurnOffLock(string password)
     {
         var vault = Vault.Shared;
-        if (vault.State != VaultState.Unlocked || lockBusy) throw new VaultException(VaultError.Locked);
+        if (lockBusy) throw new VaultException(VaultError.Busy);
+        if (vault.State != VaultState.Unlocked) throw new VaultException(VaultError.Locked);
         lockBusy = true;
         try
         {
@@ -144,7 +152,8 @@ public sealed partial class AppModel
                 catch (UnauthorizedAccessException) { }
             }
             // The sealed files go before the vault: a vault that is gone while they stay looks
-            // like a removed key file.
+            // like a removed key file. (A turn-off that stops in the middle leaves the lock on:
+            // the next unlock takes the Credential Manager items back into the sealed file.)
             Secrets.Shared.Storage.Remove();
             AppSettings.SealedSettingsFile.Remove();
             AppPaths.RemoveAll(LinkCenter.SavedFile.Sealed);
@@ -158,7 +167,7 @@ public sealed partial class AppModel
 
     public async Task ChangeLockPassword(string current, string next)
     {
-        if (lockBusy) throw new VaultException(VaultError.Locked);
+        if (lockBusy) throw new VaultException(VaultError.Busy);
         lockBusy = true;
         try
         {
@@ -169,6 +178,63 @@ public sealed partial class AppModel
         {
             lockBusy = false;
         }
+    }
+
+    /// At each unlock, before the settings and the engine exist. A sealed file that was changed
+    /// cannot be opened again: with it, no login could be saved and the app lock could not be
+    /// turned off. It goes, and you get a message. Returns true when a file was removed.
+    internal static bool RemoveChangedSealedData()
+    {
+        bool removed = AppSettings.RemoveChangedSealedFile(AppSettings.SealedSettingsFile);
+        try
+        {
+            Secrets.Shared.SealedValues();
+        }
+        catch (VaultException error) when (error.Kind == VaultError.Damaged)
+        {
+            Secrets.Shared.Storage.Remove();
+            removed = true;
+        }
+        catch (Exception error) when (error is VaultException or IOException or UnauthorizedAccessException)
+        {
+            // A file that cannot be read now stays.
+        }
+        return removed;
+    }
+
+    /// At each unlock: takes back what a change of the app lock that stopped in the middle left
+    /// in clear text (the session token and the API keys in the Credential Manager, the list of
+    /// open links), and removes the clear copies. In the usual case there is nothing to do.
+    internal static void FinishLockMigration()
+    {
+        var leftovers = new Dictionary<string, string>();
+        foreach (var (service, account) in SecretItems())
+        {
+            try
+            {
+                if (CredentialStore.Load(account, service) is { } value) leftovers[service + "/" + account] = value;
+            }
+            catch (CredentialStore.Failure) { }
+        }
+        if (leftovers.Count > 0)
+        {
+            try
+            {
+                Secrets.Shared.Adopt(leftovers);
+                // The sealed file has them now.
+                foreach (var (service, account) in SecretItems())
+                {
+                    try { CredentialStore.Delete(account, service); }
+                    catch (CredentialStore.Failure) { }
+                }
+            }
+            catch (Exception error) when (error is VaultException or IOException or UnauthorizedAccessException)
+            {
+                // The clear copies stay until the sealed file takes them.
+            }
+        }
+        // The sealed list of open links is the one that counts.
+        AppPaths.RemoveAll(LinkCenter.SavedFile.Plain);
     }
 
     /// For a forgotten app password, before any model exists: removes the app lock and all the

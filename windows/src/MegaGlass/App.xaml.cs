@@ -29,6 +29,10 @@ public partial class App : Application
     /// The model and the main window exist: with the app lock on, after the password is correct.
     private bool started;
     private UnlockWindow? unlockWindow;
+    /// The stop of the engines, started one time: by a quit, a lock or the end of the session.
+    private Task? engineStop;
+    /// Locked: removes the clear files one more time, a moment after the start.
+    private DispatcherQueueTimer? cleanupTimer;
     /// Locked: the start fields of the settings (the browsers, the count of wrong passwords).
     private AppSettings? startSettings;
     /// Links from other apps that came while the app was locked.
@@ -64,6 +68,16 @@ public partial class App : Application
             AppPaths.RemoveClearData();
             ShowUnlockWindow();
             Receive(urls, fromOtherLaunch: false);
+            // One more time, a moment later: a part of the last copy that ends late (a web view
+            // process) can still have a file open.
+            var again = cleanupTimer = MainThread.Queue.CreateTimer();
+            again.Interval = TimeSpan.FromSeconds(4);
+            again.IsRepeating = false;
+            again.Tick += (_, _) =>
+            {
+                if (!started && !quitting && Vault.Shared.State == VaultState.Locked) AppPaths.RemoveClearData();
+            };
+            again.Start();
             return;
         }
         Start(urls, background: Environment.GetCommandLineArgs().Contains(BackgroundArgument));
@@ -83,13 +97,12 @@ public partial class App : Application
 
         MainWindow = new MainWindow(Model);
         WindowAttention.MainWindow = MainWindow.Handle;
-        Action? lockNow = null;
-        if (Vault.Shared.State == VaultState.Unlocked)
-        {
-            lockNow = Restart;
-            autoLock = new AutoLock(Model.Settings, Restart);
-        }
-        tray = new TrayIcon(Model, ShowMainWindow, () => Quit().Forget(), lockNow);
+        bool locks = Vault.Shared.State == VaultState.Unlocked;
+        // A lock that does not end in time ends the process; the clear files go first.
+        Relaunch.BeforeEnd = RemoveClearFiles;
+        // Also without the app lock: it removes the decrypted files when Windows ends the session.
+        autoLock = new AutoLock(Model.Settings, locks, LockNow, LockAtOnce, OnSessionEnd);
+        tray = new TrayIcon(Model, ShowMainWindow, () => Quit().Forget(), locks ? () => LockNow() : null);
         tray.SetVisible(Model.Settings.ShowTrayIcon);
         Model.Settings.PropertyChanged += (_, e) =>
         {
@@ -266,6 +279,76 @@ public partial class App : Application
         MainWindow.BringToFront();
     }
 
+    /// Locks the app now: it starts again, locked. False when the lock must wait: a change of
+    /// the password or of the lock runs, and a lock in the middle of it would leave its work
+    /// half done.
+    public bool LockNow()
+    {
+        if (!started || Vault.Shared.State != VaultState.Unlocked) return true;
+        if (Model.IsLockBusy) return false;
+        Restart();
+        return true;
+    }
+
+    /// The PC goes to sleep or hibernates: locks on this thread and does not return. There is no
+    /// time for the usual quit, and a hibernation writes the memory to the disk. The new copy
+    /// starts locked; the engines get a moment to write their state.
+    private void LockAtOnce()
+    {
+        if (!started || Vault.Shared.State != VaultState.Unlocked) return;
+        Relaunch.Start();
+        EndNow(TimeSpan.FromMilliseconds(1200));
+    }
+
+    /// Windows ends the session (sign-out, restart, shutdown) and then ends the app with no quit:
+    /// the decrypted files of this run must not stay on the disk of a PC that is off.
+    private void OnSessionEnd()
+    {
+        if (!started) return;
+        EndNow(TimeSpan.FromSeconds(3));
+    }
+
+    /// Stops the engines (they get `engineTime`), removes the clear files and ends the process,
+    /// all on this thread.
+    private void EndNow(TimeSpan engineTime)
+    {
+        quitting = true;
+        try
+        {
+            tray?.Dispose();
+            // The windows let their files go.
+            PreviewWindow.CloseAll();
+        }
+        catch (Exception) { }
+        try
+        {
+            StopEngines().Wait(engineTime);
+        }
+        catch (Exception) { }
+        // Removes the clear files, then ends the process.
+        Relaunch.End();
+    }
+
+    private Task StopEngines()
+    {
+        if (engineStop is not null) return engineStop;
+        // The open folder links keep their caches for the next start (a Close would delete them).
+        var links = Model.Links.Shutdown();
+        Model.Shutdown();
+        return engineStop = Task.WhenAll(Model.Engine.Destroy(), links);
+    }
+
+    /// With the app lock on, no clear text stays after a quit or a lock: the preview files, the
+    /// streamed media, and (at the end of the run that turned the lock on) the clear databases
+    /// and thumbnails. Without the app lock, the preview files and the streamed media go too:
+    /// they are decrypted content, and the next run does not need them. A file that a writer
+    /// still has open goes at the next start. Only file work: for any thread.
+    private static void RemoveClearFiles()
+    {
+        if (Vault.Shared.State == VaultState.Unlocked) AppPaths.RemoveClearData();
+        else AppPaths.RemoveClearCaches();
+    }
+
     /// Starts MegaGlass again and quits with no question. This is how the app locks: the keys,
     /// the file names and the images leave the memory with the process, also inside the engine.
     public void Restart()
@@ -301,20 +384,11 @@ public partial class App : Application
             autoLock?.Dispose();
             tray?.Dispose();
             PreviewWindow.CloseAll();
-            // The open folder links keep their caches for the next start (a Close would delete them).
-            var links = Model.Links.Shutdown();
-            Model.Shutdown();
+            var engines = StopEngines();
             MainWindow.CloseForQuit();
             // The engines write their state and stop their threads; they get a few seconds.
-            await Task.WhenAny(Task.WhenAll(Model.Engine.Destroy(), links), Task.Delay(TimeSpan.FromSeconds(5)));
-            // With the app lock on, no clear text stays after a quit or a lock: the preview files
-            // and the streamed media. (A file that a writer still has open goes at the next start.)
-            // This is also the end of the run that turned the lock on: its databases and thumbnails
-            // were clear text.
-            if (Vault.Shared.State == VaultState.Unlocked) AppPaths.RemoveClearData();
-            // Without the app lock too: the preview files and the streamed media are decrypted
-            // content, and they are not needed in the next run.
-            else AppPaths.RemoveClearCaches();
+            await Task.WhenAny(engines, Task.Delay(TimeSpan.FromSeconds(5)));
+            RemoveClearFiles();
         }
         catch (Exception error)
         {
