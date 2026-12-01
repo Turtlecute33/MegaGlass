@@ -4,91 +4,97 @@ import SwiftUI
 struct MegaGlassApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
 
-    /// The delegate owns the model, so links that start the app arrive before any window.
-    private var app: AppModel { delegate.app }
+    /// The delegate owns the shell, so links that start the app arrive before any window.
+    private var shell: AppShell { delegate.shell }
 
     var body: some Scene {
         // One main window: opening it again brings it to the front.
         Window("MegaGlass", id: "main") {
-            RootView()
-                .environment(app)
-                .task { await app.startOnce() }
+            if let app = shell.model {
+                RootView()
+                    .environment(app)
+                    .task { await app.startOnce() }
+            } else {
+                UnlockView()
+                    .environment(shell)
+                    .frame(minWidth: 860, minHeight: 540)
+                    .tint(.megaRed)
+            }
         }
         .defaultSize(width: 1180, height: 760)
         .handlesExternalEvents(matching: [])
-        .commands { AppCommands(app: app) }
+        .commands { AppCommands(shell: shell) }
 
         // A preview window opens only for a file: File > New Window must not open an empty one.
         WindowGroup("Preview", id: "preview", for: PreviewRequest.self) { $request in
-            PreviewView(request: request)
-                .environment(app)
-                .tint(.megaRed)
+            if let app = shell.model {
+                PreviewView(request: request)
+                    .environment(app)
+                    .tint(.megaRed)
+            } else {
+                LockedPlaceholder()
+            }
         }
         .defaultSize(width: 960, height: 680)
         .handlesExternalEvents(matching: [])
         .commandsRemoved()
 
         Settings {
-            SettingsView()
-                .environment(app)
+            if let app = shell.model {
+                SettingsView()
+                    .environment(app)
+            } else {
+                // The preferences are in the sealed file of the app lock.
+                LockedPlaceholder()
+                    .frame(width: 580, height: 260)
+            }
         }
 
-        MenuBarExtra(isInserted: Binding(get: { app.settings.showMenuBarExtra },
-                                         set: { app.settings.showMenuBarExtra = $0 })) {
-            MenuBarView()
-                .environment(app)
+        MenuBarExtra(isInserted: Binding(get: { shell.showMenuBarExtra }, set: { shell.showMenuBarExtra = $0 })) {
+            if let app = shell.model {
+                MenuBarView()
+                    .environment(app)
+            } else {
+                LockedMenuBarView()
+            }
         } label: {
-            MenuBarIcon(app: app)
+            if let app = shell.model {
+                MenuBarIcon(app: app)
+            } else {
+                Image(systemName: "lock.icloud")
+            }
         }
         .menuBarExtraStyle(.window)
     }
 }
 
+private struct LockedPlaceholder: View {
+    var body: some View {
+        ContentUnavailableView("MegaGlass is locked", systemImage: "lock.fill",
+                               description: Text("Unlock MegaGlass in its main window."))
+    }
+}
+
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    let app: AppModel
+    let shell: AppShell
 
     override init() {
         // Before the model: it starts the engine and cleans the caches.
         InstanceLock.acquireOrQuit()
         Self.raiseFileLimit()
-        app = AppModel()
+        shell = AppShell()
         super.init()
     }
 
-    /// Links from other apps and the browser router:
-    /// - mega://… (like magnet links for a torrent app)
-    /// - http(s) links when MegaGlass is the default browser: MEGA and protector links
-    ///   stay here, every other link goes on to the real browser.
     func application(_ application: NSApplication, open urls: [URL]) {
-        var forward: [URL] = []
-        // All the links of one event together: many links ask first.
-        var incoming = LinkSorter.Result()
-        var empty = false
-        for url in urls {
-            let sorted = LinkSorter.incoming(url, protectorHosts: Set(app.settings.protectorHosts))
-            switch url.scheme?.lowercased() {
-            case "mega":
-                if sorted.isEmpty { empty = true }
-                incoming.add(sorted)
-            case "http", "https":
-                if sorted.isEmpty {
-                    forward.append(url)
-                } else {
-                    incoming.add(sorted)
-                }
-            default:
-                // Web pages and files: the real browser opens them.
-                forward.append(url)
-            }
-        }
-        if !incoming.isEmpty || empty { app.receiveFromOtherApp(incoming) }
-        BrowserRouter.forward(forward, settings: app.settings)
+        shell.receive(urls)
     }
 
     /// The session and the saved links start with the app, also when macOS restores only a
     /// preview window or the menu bar item (the main window also calls this; it runs once).
+    /// With the app lock on, they start after you unlock.
     func applicationDidFinishLaunching(_ notification: Notification) {
-        Task { await app.startOnce() }
+        Task { await shell.model?.startOnce() }
     }
 
     /// Syncs and transfers go on after the last window closes.
@@ -97,6 +103,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        // The app locks: it starts again with no question.
+        guard !Relaunch.isRunning, let app = shell.model else { return .terminateNow }
         guard app.transfers.hasActivity || app.syncs.isSyncing else { return .terminateNow }
         let alert = NSAlert()
         alert.messageText = "Quit with active transfers or syncs?"
@@ -107,7 +115,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
-        app.shutdown()
+        shell.model?.shutdown()
     }
 
     /// Each engine (the account and each open folder link) keeps files and connections open:
@@ -132,7 +140,14 @@ enum InstanceLock {
         let file = AppPaths.ensure(AppPaths.support).appending(path: ".instance.lock")
         let fd = open(file.path, O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
         guard fd >= 0 else { return }
-        if flock(fd, LOCK_EX | LOCK_NB) == 0 {
+        // The copy that started this one (to lock the app) needs a moment to end.
+        let deadline = Date().addingTimeInterval(CommandLine.arguments.contains(Relaunch.argument) ? 15 : 0)
+        var locked = flock(fd, LOCK_EX | LOCK_NB) == 0
+        while !locked, errno == EWOULDBLOCK, Date() < deadline {
+            usleep(50_000)
+            locked = flock(fd, LOCK_EX | LOCK_NB) == 0
+        }
+        if locked {
             descriptor = fd
             return
         }
@@ -156,13 +171,21 @@ enum InstanceLock {
 }
 
 struct AppCommands: Commands {
-    let app: AppModel
+    let shell: AppShell
     @FocusedValue(\.browser) private var browser
     @Environment(\.openWindow) private var openWindow
 
+    /// Nil while the app is locked: the commands that need the account are off.
+    private var app: AppModel? { shell.model }
+
     var body: some Commands {
         // The menus live as long as the app: links that arrive with no window open it with this.
-        let _ = app.openMainWindow = { [openWindow] in openWindow(id: "main") }
+        let _ = shell.openMainWindow = { [openWindow] in openWindow(id: "main") }
+        CommandGroup(after: .appSettings) {
+            Button("Lock MegaGlass") { app?.lockNow() }
+                .keyboardShortcut("l", modifiers: [.command, .control])
+                .disabled(shell.lock.phase != .unlocked)
+        }
         CommandGroup(after: .newItem) {
             Divider()
             Button("New Folder…") { browser?.newFolderRequested = true }
@@ -185,10 +208,12 @@ struct AppCommands: Commands {
                 .keyboardShortcut("k", modifiers: [.command, .shift])
                 .disabled(browser?.canCleanUp != true)
             Divider()
-            Button("Open Links…") { app.showOpenLinks = true }
+            Button("Open Links…") { app?.showOpenLinks = true }
                 .keyboardShortcut("l")
-            Button("Open Links from Clipboard") { app.openLinksFromClipboard() }
-            .keyboardShortcut("v", modifiers: [.command, .shift])
+                .disabled(app == nil)
+            Button("Open Links from Clipboard") { app?.openLinksFromClipboard() }
+                .keyboardShortcut("v", modifiers: [.command, .shift])
+                .disabled(app == nil)
         }
 
         CommandMenu("Go") {
@@ -207,27 +232,31 @@ struct AppCommands: Commands {
         }
 
         CommandGroup(before: .toolbar) {
-            Button("as List") { app.settings.setViewMode(.list, of: browser) }
+            Button("as List") { app?.settings.setViewMode(.list, of: browser) }
                 .keyboardShortcut("1")
-            Button("as Grid") { app.settings.setViewMode(.grid, of: browser) }
+                .disabled(app == nil)
+            Button("as Grid") { app?.settings.setViewMode(.grid, of: browser) }
                 .keyboardShortcut("2")
-            Button(app.settings.showInspector ? "Hide Inspector" : "Show Inspector") { app.settings.showInspector.toggle() }
+                .disabled(app == nil)
+            Button(app?.settings.showInspector == true ? "Hide Inspector" : "Show Inspector") { app?.settings.showInspector.toggle() }
                 .keyboardShortcut("i", modifiers: [.command, .option])
+                .disabled(app == nil)
             Divider()
         }
 
         CommandGroup(after: .windowArrangement) {
-            Button(app.transfers.isPaused ? "Resume All Transfers" : "Pause All Transfers") { app.transfers.togglePauseAll() }
+            Button(app?.transfers.isPaused == true ? "Resume All Transfers" : "Pause All Transfers") { app?.transfers.togglePauseAll() }
+                .disabled(app == nil)
         }
     }
 
     private func upload(folders: Bool) {
-        guard let browser, browser.canUpload, let folder = browser.currentFolder else { return }
+        guard let app, let browser, browser.canUpload, let folder = browser.currentFolder else { return }
         app.chooseAndUpload(to: folder, folders: folders)
     }
 
     private func download() {
-        guard let browser else { return }
+        guard let app, let browser else { return }
         app.download(browser.selectedItems.map(\.id), from: browser.engine)
     }
 
@@ -237,7 +266,7 @@ struct AppCommands: Commands {
     }
 
     private func copyLinks() {
-        guard let browser, canCopyLinks else { return }
+        guard let app, let browser, canCopyLinks else { return }
         let handles = browser.selectedItems.map(\.id)
         Task { await app.copyLinks(handles) }
     }

@@ -1,5 +1,6 @@
 // Checks the engine as built for MegaGlass, without the UI:
 //   swift run -c release megaglass-bench [connections]
+//   swift run -c release megaglass-bench --lock    (only the database encryption of the app lock)
 // Uses MEGA's own public test links from the MEGA SDK integration tests.
 import Foundation
 @preconcurrency import MEGASdk
@@ -54,6 +55,45 @@ let work = FileManager.default.temporaryDirectory.appending(path: "megaglass-ben
 try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
 defer { try? FileManager.default.removeItem(at: work) }
 
+/// Loads the public test folder into a new engine in `folder`. Returns the names of its items,
+/// and if a name or the SQLite file mark is in clear text in the files that the engine wrote.
+func loadFolderLink(in folder: URL) async throws -> (names: [String], clearText: Bool) {
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    let sdk = MEGASdk.makeSdk(userAgent: "MegaGlass-bench/1.0", basePath: folder.path, workerThreads: 2, uploadThumbnails: false)!
+    let waiter = Waiter()
+    _ = try await waiter.request { sdk.login(toFolderLink: folderLink, delegate: $0) }
+    _ = try await waiter.request { sdk.fetchNodes(with: $0) }
+    var names: [String] = []
+    if let root = sdk.rootNode {
+        let children = sdk.children(forParent: root)
+        names = (0..<children.size).compactMap { children.node(at: $0)?.name }
+    }
+    // The engine writes the node database a moment after the load.
+    try await Task.sleep(for: .seconds(3))
+    let marks = (names.filter { $0.count >= 6 } + ["SQLite format 3"]).map { Data($0.utf8) }
+    var clearText = false
+    for file in FileManager.default.enumerator(at: folder, includingPropertiesForKeys: nil)?.allObjects as? [URL] ?? [] {
+        guard let bytes = try? Data(contentsOf: file), !bytes.isEmpty else { continue }
+        if marks.contains(where: { bytes.range(of: $0) != nil }) { clearText = true }
+    }
+    return (names, clearText)
+}
+
+if CommandLine.arguments.contains("--lock") {
+    print("== App lock: the engine databases of a real folder link")
+    _ = MGVault.setDatabaseAccess(.plain, key: nil, length: 0)
+    let plain = try await loadFolderLink(in: work.appending(path: "plain"))
+    print("Without a key: \(plain.names.count) items, names in clear text on disk:", plain.clearText ? "yes (as expected)" : "NO (the check finds nothing: it is not valid)")
+    var key = [UInt8](repeating: 0, count: 32)
+    _ = SecRandomCopyBytes(kSecRandomDefault, key.count, &key)
+    guard MGVault.setDatabaseAccess(.keyed, key: key, length: UInt(key.count)) else { fatalError("The database key was refused.") }
+    let keyed = try await loadFolderLink(in: work.appending(path: "keyed"))
+    print("With a key:    \(keyed.names.count) items, names in clear text on disk:", keyed.clearText ? "YES: THE DATABASES ARE NOT ENCRYPTED" : "no")
+    let passed = plain.clearText && !keyed.clearText && !keyed.names.isEmpty && keyed.names.sorted() == plain.names.sorted()
+    print(passed ? "PASS" : "FAIL")
+    exit(passed ? 0 : 1)
+}
+
 print("== Cryptography (Crypto++ as linked)")
 print("Hardware AES:", MGDiagnostics.hasHardwareAES ? "yes" : "NO")
 print(String(format: "AES-128-CTR: %.0f MB/s", MGDiagnostics.aesCTRThroughput(withMegabytes: 1024)))
@@ -62,6 +102,8 @@ print(String(format: "AES-128 CBC-MAC: %.0f MB/s", MGDiagnostics.cbcMACThroughpu
 print("\n== File link download (\(connections) connections)")
 let engineDir = work.appending(path: "engine")
 try FileManager.default.createDirectory(at: engineDir, withIntermediateDirectories: true)
+// The bench has no app lock: its temporary databases have no encryption.
+_ = MGVault.setDatabaseAccess(.plain, key: nil, length: 0)
 let sdk = MEGASdk.makeSdk(userAgent: "MegaGlass-bench/1.0", basePath: engineDir.path, workerThreads: 4, uploadThumbnails: false)!
 sdk.setMaxConnectionsForDirection(.download, connections: connections)
 let waiter = Waiter()

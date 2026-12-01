@@ -128,4 +128,44 @@ typedef void (^MGRequestCompletion)(NSInteger errorCode, NSString *_Nullable err
 + (double)cbcMACThroughputWithMegabytes:(NSUInteger)megabytes;
 @end
 
+/// What the engines can do with their databases. The app lock sets it.
+typedef NS_ENUM(NSInteger, MGDatabaseAccess) {
+    /// No app lock: the databases have no encryption.
+    MGDatabaseAccessPlain = 0,
+    /// The app lock is on and locked: no database opens. This is the state at start.
+    MGDatabaseAccessRefused = 1,
+    /// Each database is encrypted with the key (ChaCha20-Poly1305 for each page).
+    MGDatabaseAccessKeyed = 2,
+};
+
+/// The native parts of the app lock: the key derivation and the database key.
+@interface MGVault : NSObject
+
+/// Argon2id version 1.3 (libsodium). Writes `length` key bytes to `key`. The salt has 16
+/// bytes. Returns NO when a parameter is out of range or the memory is not available.
++ (BOOL)argon2idKey:(void *)key
+             length:(NSUInteger)length
+           password:(const void *)password
+     passwordLength:(NSUInteger)passwordLength
+               salt:(NSData *)salt
+         operations:(uint64_t)operations
+        memoryBytes:(uint64_t)memoryBytes
+    NS_SWIFT_NAME(argon2id(key:length:password:passwordLength:salt:operations:memoryBytes:));
+
+/// Applies to each database that an engine opens after the call. The key has 32 bytes and
+/// is used only with `MGDatabaseAccessKeyed`; the bridge keeps its own copy in locked memory.
+/// Returns NO (and refuses all databases) when the key is not correct.
++ (BOOL)setDatabaseAccess:(MGDatabaseAccess)access key:(nullable const void *)key length:(NSUInteger)length
+    NS_SWIFT_NAME(setDatabaseAccess(_:key:length:));
+
+@property (class, nonatomic, readonly) MGDatabaseAccess databaseAccess;
+
+/// Sets the bytes to zero in a way that the compiler does not remove.
++ (void)zero:(void *)bytes length:(NSUInteger)length NS_SWIFT_NAME(zero(_:length:));
+
+/// Installs the database key hook. `makeSdk` calls it, so no engine runs without the hook.
++ (void)prepare;
+
+@end
+
 NS_ASSUME_NONNULL_END

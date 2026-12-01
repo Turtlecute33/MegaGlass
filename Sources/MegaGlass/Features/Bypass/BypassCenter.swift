@@ -205,7 +205,7 @@ final class BypassCenter {
     @ObservationIgnored private let usesWebViews: Bool
     @ObservationIgnored private var adRules: WKContentRuleList?
 
-    private static let keychainService = "app.megaglass.bypass"
+    static let keychainService = "app.megaglass.bypass"
 
     /// Hosts that are never a bypass result (ads, captchas, social links of the services).
     private nonisolated static let ignoredHosts: Set<String> = [
@@ -299,10 +299,10 @@ final class BypassCenter {
         return key
     }
 
-    /// Reads the Keychain. Throws when the Keychain refuses the read; nil when there is no key.
+    /// Reads the Keychain, or the sealed file of the app lock. Throws when the read is refused; nil when there is no key.
     func loadKey(for provider: BypassProvider) throws -> String? {
         if let keyLookup { return keyLookup(provider.id) }
-        let key = try Keychain.load(account: provider.id, service: Self.keychainService)
+        let key = try Secrets.shared.load(account: provider.id, service: Self.keychainService)
         keys.updateValue(key, forKey: provider.id)
         return key
     }
@@ -311,10 +311,10 @@ final class BypassCenter {
     func setKey(_ key: String?, for provider: BypassProvider) -> Bool {
         do {
             if let key, !key.isEmpty {
-                try Keychain.save(key, account: provider.id, service: Self.keychainService)
+                try Secrets.shared.save(key, account: provider.id, service: Self.keychainService)
                 keys.updateValue(key, forKey: provider.id)
             } else {
-                try Keychain.delete(account: provider.id, service: Self.keychainService)
+                try Secrets.shared.delete(account: provider.id, service: Self.keychainService)
                 keys.updateValue(nil, forKey: provider.id)
             }
             return true

@@ -46,6 +46,9 @@ final class AppModel {
     let links: LinkCenter
     let bypass: BypassCenter
     let clipboard = ClipboardWatcher()
+    let lock: AppLock
+    /// The preferences in the sealed file, after the app lock opens.
+    @ObservationIgnored var sealedSettings: SealedSettings?
 
     var toast: Toast?
     var alert: AlertItem?
@@ -73,11 +76,31 @@ final class AppModel {
     @ObservationIgnored private var started = false
     @ObservationIgnored private var activity: (any NSObjectProtocol)?
 
-    init() {
+    /// With the app lock on, `lock` must be unlocked: the model reads the sealed data.
+    init(lock: AppLock) {
         // The files and folders inside a folder download get clean names, as single downloads do.
         MEGASdk.setFolderDownloadNameFilter { LocalFileSafety.filename($0) }
-        let settings = AppSettings()
+        self.lock = lock
+        let sealed = lock.phase == .unlocked
+        var settingsError: (any Error)?
+        let settings: AppSettings
+        if sealed {
+            // With the app lock on, the preferences are in its sealed file.
+            var store: SealedSettings?
+            do { store = try SealedSettings(file: AppSettings.sealedFile) } catch { settingsError = error }
+            sealedSettings = store
+            settings = AppSettings(store: LockedSettings(start: AppSettings.standardDefaults,
+                                                         startKeys: AppSettings.startKeys, sealed: store))
+            AppPaths.removeClearCaches()
+        } else {
+            settings = AppSettings()
+        }
         self.settings = settings
+        // Before an engine exists (it opens databases when it starts): a database of the other
+        // kind (clear with the app lock on, encrypted with it off) is removed, and the engine
+        // loads the data again from MEGA.
+        DatabaseSweep.run(in: [AppPaths.support.appending(path: "engine"), AppPaths.caches.appending(path: "links")],
+                          encrypted: sealed)
         let engine = MegaEngine(kind: .account, id: "account", basePath: AppPaths.accountEngine,
                                 workerThreads: settings.workerThreads)
         self.engine = engine
@@ -148,6 +171,9 @@ final class AppModel {
             alert = AlertItem(title: "Syncs stopped", message: message)
             showMainWindow()
         }
+        lock.onLockRequested = { [weak self] activate in self?.lockNow(activate: activate) }
+        sealedSettings?.onError = { [weak self] error in self?.show(error, title: "The settings were not saved") }
+        if let settingsError { show(settingsError, title: "The settings could not be read") }
         trackActivity()
     }
 
@@ -173,6 +199,7 @@ final class AppModel {
         started = true
         // Recover plaintext cache leftovers from a crash before starting any writers.
         AppPaths.removeAll(at: AppPaths.previews)
+        lock.startAutoLock(settings: settings)
         links.restore(account: engine, workerThreads: settings.workerThreads)
         await session.start()
         // Without an account, the restored links open as a guest; say why the login failed.
@@ -306,7 +333,10 @@ final class AppModel {
         engine.shutdown()
         // Not close(): that deletes the caches of the link, which stay for the next run.
         for link in links.sessions { link.stopAtQuit() }
-        // Preview files are cleaned at the next cold start, after all old writers exit.
+        // Preview files are cleaned at the next cold start, after all old writers exit. With
+        // the app lock on, they and the streamed media go now: no clear text stays after a
+        // quit or a lock. (A file that a writer still has open goes at the next start.)
+        if lock.phase == .unlocked { AppPaths.removeClearCaches() }
     }
 
     // MARK: Links

@@ -3,6 +3,7 @@
 // Opens one folder of the account, previews one file of each kind, saves window
 // images and a log, then quits. Read-only: nothing in the account changes.
 import AppKit
+import MEGABridge
 @preconcurrency import MEGASdk
 import SwiftUI
 
@@ -62,6 +63,46 @@ enum TestRun {
         for table in tables {
             let frame = table.convert(table.bounds, to: nil)
             log("table \(String(describing: type(of: table))): rows \(table.numberOfRows), x \(Int(frame.minX)), width \(Int(frame.width)), hidden \(table.isHiddenOrHasHiddenAncestor)")
+        }
+    }
+
+    /// The app lock, with no account: a locked start, a wrong password, the right one, then a
+    /// lock (the app starts again, locked) and a second unlock.
+    static let lockPassword = environment["MEGAGLASS_TEST_LOCK_PASSWORD"]
+
+    /// Turns the app lock on in the test data folder, and leaves it locked.
+    static func prepareLock() {
+        guard let lockPassword, Vault.shared.state == .off else { return }
+        try? Vault.shared.create(password: lockPassword)
+        Vault.shared.lockNow()
+    }
+
+    static func driveUnlock(_ shell: AppShell) async {
+        guard let lockPassword, shell.model == nil else { return }
+        let again = CommandLine.arguments.contains(Relaunch.argument)
+        log("lock: locked start (after a lock: \(again)), database access \(MGVault.databaseAccess.rawValue)")
+        try? await Task.sleep(for: .seconds(2))
+        snapshot(again ? "lock-03-locked-again" : "lock-01-locked")
+        do {
+            try await shell.unlock(password: lockPassword + "x")
+            log("FAIL a wrong password opened the app")
+        } catch {
+            log("lock: wrong password refused, model \(shell.model != nil)")
+        }
+        do { try await shell.unlock(password: lockPassword) } catch {
+            log("FAIL unlock: \(error.localizedDescription)")
+            NSApp.terminate(nil)
+            return
+        }
+        try? await Task.sleep(for: .seconds(4))
+        log("lock: unlocked, model \(shell.model != nil), session \(String(describing: shell.model?.session.phase)), database access \(MGVault.databaseAccess.rawValue)")
+        snapshot(again ? "lock-04-unlocked-again" : "lock-02-unlocked")
+        if again {
+            log("lock: done")
+            NSApp.terminate(nil)
+        } else {
+            log("lock: locking")
+            shell.model?.lockNow(activate: false)
         }
     }
 

@@ -109,7 +109,7 @@ struct BypassSettings: View {
                 ForEach(center.providers.filter(\.needsKey)) { provider in
                     KeyField(provider: provider)
                 }
-                Text("Optional. With a key, the service answers directly, with no web page and no captcha. Keys are stored in the Keychain.")
+                Text("Optional. With a key, the service answers directly, with no web page and no captcha. Keys are stored in the Keychain, or sealed by the app lock when it is on.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             } header: {

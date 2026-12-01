@@ -30,7 +30,7 @@ struct FolderView: Equatable {
     var saved: String { "\(mode?.rawValue ?? "default") \(sortKey.rawValue) \(ascending ? "asc" : "desc")" }
 }
 
-/// User preferences, saved in UserDefaults.
+/// User preferences, saved in UserDefaults, or in a sealed file with the app lock on.
 @Observable
 final class AppSettings {
     private enum Key {
@@ -55,123 +55,244 @@ final class AppSettings {
         static let bypassKeepLargest = "bypassKeepLargest"
         static let protectorHosts = "protectorHosts"
         static let folderViews = "folderViews"
+        static let protectorHostsVersion = "protectorHostsVersion"
+        static let lockOnSleep = "lockOnSleep"
+        static let autoLockMinutes = "autoLockMinutes"
     }
 
-    @ObservationIgnored private let defaults: UserDefaults
+    /// The keys that the app reads before you unlock it. With the app lock on, only these
+    /// stay in UserDefaults.
+    /// The browser paths are here so that web links go on to your browser while the app is locked.
+    static let startKeys: Set<String> = [Key.showMenuBarExtra, Key.workerThreads, Key.forwardBrowser, Key.previousBrowser]
+    /// The keys that go to the sealed file with the app lock on.
+    static let sealedKeys: [String] = [
+        Key.downloadFolder, Key.askWhereToDownload, Key.downloadConnections, Key.uploadConnections,
+        Key.downloadLimit, Key.uploadLimit, Key.viewMode, Key.showInspector, Key.gridSize,
+        Key.clipboardWatch, Key.bypassAutoOpen, Key.bypassOrder,
+        Key.bypassDisabled, Key.bypassBlockAds, Key.bypassKeepLargest, Key.protectorHosts, Key.folderViews,
+        Key.protectorHostsVersion, Key.lockOnSleep, Key.autoLockMinutes,
+    ]
+
+    static let sealedFile = SealedFile(plain: AppPaths.support.appending(path: "settings"), name: "settings")
+    #if MEGAGLASS_TESTS
+    static let standardDefaults = UserDefaults(suiteName: "app.megaglass.tests")!
+    #else
+    static let standardDefaults = UserDefaults.standard
+    #endif
+
+    @ObservationIgnored private var store: any SettingsStore
+    /// True while `load` sets the properties: they must not be written back.
+    @ObservationIgnored private var loading = false
     /// The saved view of each place of the account, by place key (Location.viewKey). On this
     /// Mac only, and removed at logout.
     @ObservationIgnored private var folderViews: [String: String]
 
     var downloadFolder: URL {
-        didSet { defaults.set(downloadFolder.path, forKey: Key.downloadFolder) }
+        didSet { save(downloadFolder.path, Key.downloadFolder) }
     }
     var askWhereToDownload: Bool {
-        didSet { defaults.set(askWhereToDownload, forKey: Key.askWhereToDownload) }
+        didSet { save(askWhereToDownload, Key.askWhereToDownload) }
     }
     /// Parallel connections per transfer. The engine's desktop default is 8.
     var downloadConnections: Int {
-        didSet { defaults.set(downloadConnections, forKey: Key.downloadConnections) }
+        didSet { save(downloadConnections, Key.downloadConnections) }
     }
     var uploadConnections: Int {
-        didSet { defaults.set(uploadConnections, forKey: Key.uploadConnections) }
+        didSet { save(uploadConnections, Key.uploadConnections) }
     }
     /// KB/s, 0 means no limit.
     var downloadLimitKB: Int {
-        didSet { defaults.set(downloadLimitKB, forKey: Key.downloadLimit) }
+        didSet { save(downloadLimitKB, Key.downloadLimit) }
     }
     var uploadLimitKB: Int {
-        didSet { defaults.set(uploadLimitKB, forKey: Key.uploadLimit) }
+        didSet { save(uploadLimitKB, Key.uploadLimit) }
     }
     /// Threads for chunk encryption and MAC. Applies at next launch.
     var workerThreads: Int {
-        didSet { defaults.set(workerThreads, forKey: Key.workerThreads) }
+        didSet { save(workerThreads, Key.workerThreads) }
     }
     var showMenuBarExtra: Bool {
-        didSet { defaults.set(showMenuBarExtra, forKey: Key.showMenuBarExtra) }
+        didSet { save(showMenuBarExtra, Key.showMenuBarExtra) }
     }
     var viewMode: BrowserViewMode {
-        didSet { defaults.set(viewMode.rawValue, forKey: Key.viewMode) }
+        didSet { save(viewMode.rawValue, Key.viewMode) }
     }
     var showInspector: Bool {
-        didSet { defaults.set(showInspector, forKey: Key.showInspector) }
+        didSet { save(showInspector, Key.showInspector) }
     }
     var gridSize: Double {
-        didSet { defaults.set(gridSize, forKey: Key.gridSize) }
+        didSet { save(gridSize, Key.gridSize) }
     }
     /// Opt-in: copied MEGA and protector links open in the app.
     var clipboardWatch: Bool {
-        didSet { defaults.set(clipboardWatch, forKey: Key.clipboardWatch) }
+        didSet { save(clipboardWatch, Key.clipboardWatch) }
     }
     /// Browser for non-MEGA links when MegaGlass is the default browser (app path).
     var forwardBrowser: String {
-        didSet { defaults.set(forwardBrowser, forKey: Key.forwardBrowser) }
+        didSet { save(forwardBrowser, Key.forwardBrowser) }
     }
     /// The default browser before MegaGlass took its place (app path).
     var previousBrowser: String {
-        didSet { defaults.set(previousBrowser, forKey: Key.previousBrowser) }
+        didSet { save(previousBrowser, Key.previousBrowser) }
     }
     var bypassAutoOpen: Bool {
-        didSet { defaults.set(bypassAutoOpen, forKey: Key.bypassAutoOpen) }
+        didSet { save(bypassAutoOpen, Key.bypassAutoOpen) }
     }
     var bypassOrder: [String] {
-        didSet { defaults.set(bypassOrder, forKey: Key.bypassOrder) }
+        didSet { save(bypassOrder, Key.bypassOrder) }
     }
     var bypassDisabled: [String] {
-        didSet { defaults.set(bypassDisabled, forKey: Key.bypassDisabled) }
+        didSet { save(bypassDisabled, Key.bypassDisabled) }
     }
     /// Blocks ad and pop-up networks in the Bypass web views.
     var bypassBlockAds: Bool {
-        didSet { defaults.set(bypassBlockAds, forKey: Key.bypassBlockAds) }
+        didSet { save(bypassBlockAds, Key.bypassBlockAds) }
     }
     /// A Bypass result with more MEGA links opens only this number of the largest; 0 opens all.
     var bypassKeepLargest: Int {
-        didSet { defaults.set(bypassKeepLargest, forKey: Key.bypassKeepLargest) }
+        didSet { save(bypassKeepLargest, Key.bypassKeepLargest) }
     }
     var protectorHosts: [String] {
-        didSet { defaults.set(protectorHosts, forKey: Key.protectorHosts) }
+        didSet { save(protectorHosts, Key.protectorHosts) }
+    }
+    /// App lock: lock when the Mac sleeps, the screen locks, or another user takes the screen.
+    var lockOnSleep: Bool {
+        didSet { save(lockOnSleep, Key.lockOnSleep) }
+    }
+    /// App lock: lock after this time with no use of the Mac; 0 means never.
+    var autoLockMinutes: Int {
+        didSet { save(autoLockMinutes, Key.autoLockMinutes) }
     }
 
-    init(defaults: UserDefaults? = nil) {
-        #if MEGAGLASS_TESTS
-        self.defaults = defaults ?? UserDefaults(suiteName: "app.megaglass.tests")!
-        #else
-        self.defaults = defaults ?? .standard
-        #endif
-        let defaults = self.defaults
-        let downloads = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask)[0]
-        downloadFolder = defaults.string(forKey: Key.downloadFolder).map { URL(filePath: $0) } ?? downloads
-        askWhereToDownload = defaults.bool(forKey: Key.askWhereToDownload)
-        downloadConnections = min(32, max(1, defaults.object(forKey: Key.downloadConnections) as? Int ?? 8))
-        uploadConnections = min(32, max(1, defaults.object(forKey: Key.uploadConnections) as? Int ?? 8))
-        downloadLimitKB = max(0, defaults.integer(forKey: Key.downloadLimit))
-        uploadLimitKB = max(0, defaults.integer(forKey: Key.uploadLimit))
-        let cores = ProcessInfo.processInfo.activeProcessorCount
-        workerThreads = min(8, max(1, defaults.object(forKey: Key.workerThreads) as? Int ?? min(4, max(2, cores / 2))))
-        showMenuBarExtra = defaults.object(forKey: Key.showMenuBarExtra) as? Bool ?? true
-        viewMode = BrowserViewMode(rawValue: defaults.string(forKey: Key.viewMode) ?? "") ?? .list
-        showInspector = defaults.bool(forKey: Key.showInspector)
-        let savedGridSize = defaults.object(forKey: Key.gridSize) as? Double ?? 132
-        gridSize = savedGridSize.isFinite ? min(220, max(96, savedGridSize)) : 132
-        clipboardWatch = defaults.bool(forKey: Key.clipboardWatch)
-        forwardBrowser = defaults.string(forKey: Key.forwardBrowser) ?? ""
-        previousBrowser = defaults.string(forKey: Key.previousBrowser) ?? ""
-        bypassAutoOpen = defaults.object(forKey: Key.bypassAutoOpen) as? Bool ?? true
-        bypassDisabled = defaults.stringArray(forKey: Key.bypassDisabled) ?? []
-        bypassBlockAds = defaults.object(forKey: Key.bypassBlockAds) as? Bool ?? true
-        bypassKeepLargest = min(5, max(0, defaults.object(forKey: Key.bypassKeepLargest) as? Int ?? 2))
-        var hosts = defaults.stringArray(forKey: Key.protectorHosts) ?? LinkSorter.defaultProtectorHosts
-        // Version 2 added the Admaven domains, version 3 more mirror domains; add them once
-        // to an older saved list.
-        if defaults.integer(forKey: "protectorHostsVersion") < 3 {
-            hosts += LinkSorter.defaultProtectorHosts.filter { !hosts.contains($0) }
-            defaults.set(3, forKey: "protectorHostsVersion")
-            defaults.set(hosts, forKey: Key.protectorHosts)
+    /// `store`: where the preferences are; nil uses `defaults`, or the standard UserDefaults.
+    init(defaults: UserDefaults? = nil, store: (any SettingsStore)? = nil) {
+        self.store = store ?? defaults ?? Self.standardDefaults
+        let values = Values(self.store)
+        downloadFolder = values.downloadFolder
+        askWhereToDownload = values.askWhereToDownload
+        downloadConnections = values.downloadConnections
+        uploadConnections = values.uploadConnections
+        downloadLimitKB = values.downloadLimitKB
+        uploadLimitKB = values.uploadLimitKB
+        workerThreads = values.workerThreads
+        showMenuBarExtra = values.showMenuBarExtra
+        viewMode = values.viewMode
+        showInspector = values.showInspector
+        gridSize = values.gridSize
+        clipboardWatch = values.clipboardWatch
+        forwardBrowser = values.forwardBrowser
+        previousBrowser = values.previousBrowser
+        bypassAutoOpen = values.bypassAutoOpen
+        bypassOrder = values.bypassOrder
+        bypassDisabled = values.bypassDisabled
+        bypassBlockAds = values.bypassBlockAds
+        bypassKeepLargest = values.bypassKeepLargest
+        protectorHosts = values.protectorHosts
+        lockOnSleep = values.lockOnSleep
+        autoLockMinutes = values.autoLockMinutes
+        folderViews = values.folderViews
+    }
+
+    /// Uses another store from now on, and shows its values (the app lock, after you unlock).
+    func attach(_ store: any SettingsStore) {
+        self.store = store
+        let values = Values(store)
+        loading = true
+        defer { loading = false }
+        downloadFolder = values.downloadFolder
+        askWhereToDownload = values.askWhereToDownload
+        downloadConnections = values.downloadConnections
+        uploadConnections = values.uploadConnections
+        downloadLimitKB = values.downloadLimitKB
+        uploadLimitKB = values.uploadLimitKB
+        workerThreads = values.workerThreads
+        showMenuBarExtra = values.showMenuBarExtra
+        viewMode = values.viewMode
+        showInspector = values.showInspector
+        gridSize = values.gridSize
+        clipboardWatch = values.clipboardWatch
+        forwardBrowser = values.forwardBrowser
+        previousBrowser = values.previousBrowser
+        bypassAutoOpen = values.bypassAutoOpen
+        bypassOrder = values.bypassOrder
+        bypassDisabled = values.bypassDisabled
+        bypassBlockAds = values.bypassBlockAds
+        bypassKeepLargest = values.bypassKeepLargest
+        protectorHosts = values.protectorHosts
+        lockOnSleep = values.lockOnSleep
+        autoLockMinutes = values.autoLockMinutes
+        folderViews = values.folderViews
+    }
+
+    private func save(_ value: Any?, _ key: String) {
+        guard !loading else { return }
+        store.set(value, forKey: key)
+    }
+
+    /// The saved preferences, with the default for each one that is not set or not valid.
+    private struct Values {
+        let downloadFolder: URL
+        let askWhereToDownload: Bool
+        let downloadConnections: Int
+        let uploadConnections: Int
+        let downloadLimitKB: Int
+        let uploadLimitKB: Int
+        let workerThreads: Int
+        let showMenuBarExtra: Bool
+        let viewMode: BrowserViewMode
+        let showInspector: Bool
+        let gridSize: Double
+        let clipboardWatch: Bool
+        let forwardBrowser: String
+        let previousBrowser: String
+        let bypassAutoOpen: Bool
+        let bypassOrder: [String]
+        let bypassDisabled: [String]
+        let bypassBlockAds: Bool
+        let bypassKeepLargest: Int
+        let protectorHosts: [String]
+        let lockOnSleep: Bool
+        let autoLockMinutes: Int
+        let folderViews: [String: String]
+
+        init(_ store: any SettingsStore) {
+            let downloads = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask)[0]
+            downloadFolder = store.text(Key.downloadFolder).map { URL(filePath: $0) } ?? downloads
+            askWhereToDownload = store.flag(Key.askWhereToDownload)
+            downloadConnections = min(32, max(1, store.object(forKey: Key.downloadConnections) as? Int ?? 8))
+            uploadConnections = min(32, max(1, store.object(forKey: Key.uploadConnections) as? Int ?? 8))
+            downloadLimitKB = max(0, store.number(Key.downloadLimit))
+            uploadLimitKB = max(0, store.number(Key.uploadLimit))
+            let cores = ProcessInfo.processInfo.activeProcessorCount
+            workerThreads = min(8, max(1, store.object(forKey: Key.workerThreads) as? Int ?? min(4, max(2, cores / 2))))
+            showMenuBarExtra = store.object(forKey: Key.showMenuBarExtra) as? Bool ?? true
+            viewMode = BrowserViewMode(rawValue: store.text(Key.viewMode) ?? "") ?? .list
+            showInspector = store.flag(Key.showInspector)
+            let savedGridSize = store.object(forKey: Key.gridSize) as? Double ?? 132
+            gridSize = savedGridSize.isFinite ? min(220, max(96, savedGridSize)) : 132
+            clipboardWatch = store.flag(Key.clipboardWatch)
+            forwardBrowser = store.text(Key.forwardBrowser) ?? ""
+            previousBrowser = store.text(Key.previousBrowser) ?? ""
+            bypassAutoOpen = store.object(forKey: Key.bypassAutoOpen) as? Bool ?? true
+            bypassDisabled = store.texts(Key.bypassDisabled) ?? []
+            bypassBlockAds = store.object(forKey: Key.bypassBlockAds) as? Bool ?? true
+            bypassKeepLargest = min(5, max(0, store.object(forKey: Key.bypassKeepLargest) as? Int ?? 2))
+            var hosts = store.texts(Key.protectorHosts) ?? LinkSorter.defaultProtectorHosts
+            // Version 2 added the Admaven domains, version 3 more mirror domains; add them once
+            // to an older saved list.
+            if store.number(Key.protectorHostsVersion) < 3 {
+                hosts += LinkSorter.defaultProtectorHosts.filter { !hosts.contains($0) }
+                store.set(3, forKey: Key.protectorHostsVersion)
+                store.set(hosts, forKey: Key.protectorHosts)
+            }
+            protectorHosts = hosts
+            // New services go to their place in the default order.
+            let order = store.texts(Key.bypassOrder) ?? []
+            bypassOrder = order + BypassProvider.all.map(\.id).filter { !order.contains($0) }
+            lockOnSleep = store.object(forKey: Key.lockOnSleep) as? Bool ?? true
+            autoLockMinutes = [0, 5, 15, 60].contains(store.number(Key.autoLockMinutes)) ? store.number(Key.autoLockMinutes) : 0
+            folderViews = store.object(forKey: Key.folderViews) as? [String: String] ?? [:]
         }
-        protectorHosts = hosts
-        // New services go to their place in the default order.
-        let order = defaults.stringArray(forKey: Key.bypassOrder) ?? []
-        bypassOrder = order + BypassProvider.all.map(\.id).filter { !order.contains($0) }
-        folderViews = defaults.dictionary(forKey: Key.folderViews) as? [String: String] ?? [:]
     }
 
     func folderView(for place: Location) -> FolderView? {
@@ -180,12 +301,12 @@ final class AppSettings {
 
     func setFolderView(_ view: FolderView, for place: Location) {
         folderViews[place.viewKey] = view.saved
-        defaults.set(folderViews, forKey: Key.folderViews)
+        store.set(folderViews, forKey: Key.folderViews)
     }
 
     func clearFolderViews() {
         folderViews = [:]
-        defaults.removeObject(forKey: Key.folderViews)
+        store.removeObject(forKey: Key.folderViews)
     }
 
     /// The view of [browser]: the view saved for its place, or the default view.

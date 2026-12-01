@@ -7,6 +7,8 @@ import UniformTypeIdentifiers
 /// Thumbnails (240 px) and previews (1000 px) that MEGA stores encrypted next to each file.
 /// Two cache levels: decoded images in memory, decrypted JPEG files on disk.
 /// Requests for the same image share one download.
+/// With the app lock on, the files on disk are sealed. The engine writes each image to a
+/// file first: that file is sealed and removed as soon as the engine completes it.
 nonisolated final class ThumbnailStore: @unchecked Sendable {
     private final class Box {
         let image: CGImage
@@ -51,15 +53,17 @@ nonisolated final class ThumbnailStore: @unchecked Sendable {
         func cancel(_ body: () -> Void) { lock.withLock { if started { body() } } }
     }
     private let directory: URL
+    private let vault: Vault
     private let fetchAttribute: (@Sendable (UInt64, MEGANode?, Bool, URL) async throws -> Void)?
     private var generation: Generation
     private let memory = NSCache<NSNumber, Box>()
     private let lock = NSLock()
     private var inflight: [String: Entry] = [:]
 
-    init(sdk: MEGASdk, directory: URL,
+    init(sdk: MEGASdk, directory: URL, vault: Vault = .shared,
          fetchAttribute: (@Sendable (UInt64, MEGANode?, Bool, URL) async throws -> Void)? = nil) {
         self.sdk = sdk
+        self.vault = vault
         self.directory = AppPaths.ensure(directory)
         self.fetchAttribute = fetchAttribute
         let marker = directory.appending(path: "generation")
@@ -73,8 +77,11 @@ nonisolated final class ThumbnailStore: @unchecked Sendable {
         where file.lastPathComponent != current.id.uuidString && file.lastPathComponent != "generation" {
             AppPaths.removeAll(at: file)
         }
+        // Also the images of the other kind: clear files with the app lock on, sealed files
+        // (which cannot open) with it off.
+        let stale = vault.state == .off ? "sealed" : "jpg"
         for file in (try? FileManager.default.contentsOfDirectory(at: current.directory, includingPropertiesForKeys: nil)) ?? []
-        where file.pathExtension == "partial" { AppPaths.removeAll(at: file) }
+        where file.pathExtension == "partial" || file.pathExtension == stale { AppPaths.removeAll(at: file) }
         memory.countLimit = 1000
         memory.totalCostLimit = 96 * 1024 * 1024
     }
@@ -148,9 +155,11 @@ nonisolated final class ThumbnailStore: @unchecked Sendable {
     }
 
     private func fetch(_ handle: UInt64, key: String, node: MEGANode?, preview: Bool, generation: Generation) async -> CGImage? {
-        let file = generation.directory.appending(path: key + ".jpg")
+        // The name binds a sealed image to its place: it does not open as another image.
+        let sealName = vault.state == .off ? nil : "thumbnail/\(directory.lastPathComponent)/\(key)"
+        let file = generation.directory.appending(path: key + (sealName == nil ? ".jpg" : ".sealed"))
         if FileManager.default.fileExists(atPath: file.path),
-           let image = Self.decodeAttribute(file, preview: preview) {
+           let image = cachedImage(file, sealName: sealName, preview: preview) {
             return lock.withLock {
                 guard generation === self.generation else { return nil }
                 if !preview { memory.setObject(Box(image), forKey: NSNumber(value: handle), cost: image.bytesPerRow * image.height) }
@@ -159,6 +168,7 @@ nonisolated final class ThumbnailStore: @unchecked Sendable {
         }
         let staging = generation.directory.appending(path: UUID().uuidString + ".partial")
         let sdk = self.sdk
+        let image: CGImage?
         do {
             if let fetchAttribute {
                 try await fetchAttribute(handle, node, preview, staging)
@@ -186,15 +196,21 @@ nonisolated final class ThumbnailStore: @unchecked Sendable {
             // Publish a disk-cache entry only after SDK success. A crash or a failed
             // attribute download leaves a staging file that is never used as a cache hit.
             AppPaths.removeAll(at: file)
-            try FileManager.default.moveItem(at: staging, to: file)
+            if let sealName {
+                defer { AppPaths.removeAll(at: staging) }
+                let data = try Data(contentsOf: staging)
+                image = Self.decodeAttribute(data, preview: preview)
+                if image != nil { try vault.seal(data, name: sealName).write(to: file, options: .atomic) }
+            } else {
+                try FileManager.default.moveItem(at: staging, to: file)
+                image = Self.decodeAttribute(file, preview: preview)
+                if image == nil { AppPaths.removeAll(at: file) }
+            }
         } catch {
             AppPaths.removeAll(at: staging)
             return nil
         }
-        guard let image = Self.decodeAttribute(file, preview: preview) else {
-            AppPaths.removeAll(at: file)
-            return nil
-        }
+        guard let image else { return nil }
         return lock.withLock {
             guard generation === self.generation else { return nil }
             if !preview {
@@ -202,6 +218,12 @@ nonisolated final class ThumbnailStore: @unchecked Sendable {
             }
             return image
         }
+    }
+
+    private func cachedImage(_ file: URL, sealName: String?, preview: Bool) -> CGImage? {
+        guard let sealName else { return Self.decodeAttribute(file, preview: preview) }
+        guard let sealed = try? Data(contentsOf: file), let data = try? vault.open(sealed, name: sealName) else { return nil }
+        return Self.decodeAttribute(data, preview: preview)
     }
 
     /// The image types that MEGA apps write for thumbnails and previews: JPEG or PNG (the SDK
@@ -212,8 +234,15 @@ nonisolated final class ThumbnailStore: @unchecked Sendable {
     /// anybody. Only the types that MEGA apps write are decoded, and the size is checked
     /// before the pixels are decoded.
     static func decodeAttribute(_ url: URL, preview: Bool) -> CGImage? {
-        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
-              let type = CGImageSourceGetType(source) as String?, attributeTypes.contains(type),
+        CGImageSourceCreateWithURL(url as CFURL, nil).flatMap { decodeAttribute($0, preview: preview) }
+    }
+
+    static func decodeAttribute(_ data: Data, preview: Bool) -> CGImage? {
+        CGImageSourceCreateWithData(data as CFData, nil).flatMap { decodeAttribute($0, preview: preview) }
+    }
+
+    private static func decodeAttribute(_ source: CGImageSource, preview: Bool) -> CGImage? {
+        guard let type = CGImageSourceGetType(source) as String?, attributeTypes.contains(type),
               let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
               let width = properties[kCGImagePropertyPixelWidth] as? Int,
               let height = properties[kCGImagePropertyPixelHeight] as? Int,

@@ -45,6 +45,8 @@ Also on Android: [MegaGlass-Android](https://github.com/Turtlecute33/MegaGlass-A
 - **Sharing**: public links (expiry date and password on Pro), shared folders and contacts.
 - **Account**: storage and transfer quota, two-factor authentication and password change.
 - **Menu bar**: transfer and sync status. Transfers and syncs continue when you close the window.
+- **App lock**: an app password encrypts all the data that MegaGlass keeps on this Mac. The app
+  asks for it at each start, and it can lock when the Mac sleeps or the screen locks.
 
 ## Install
 
@@ -67,7 +69,8 @@ update from a new disk image, do this again.
 
 1. Log out in MegaGlass. An uninstall does not end the session on the MEGA server.
 2. Run `brew uninstall --zap --cask megaglass`. This also deletes the session token and the
-   Bypass API keys from the login Keychain.
+   Bypass API keys from the login Keychain. With the app lock on, they are in
+   `~/Library/Application Support/MegaGlass`, which the command deletes too.
 
 Without Homebrew, delete the app. Then, in Keychain Access, delete the items
 `app.megaglass.session` and `app.megaglass.bypass`.
@@ -85,6 +88,8 @@ Without Homebrew, delete the app. Then, in Keychain Access, delete the items
 - Your files are encrypted on your Mac before upload.
 - The session token and the API keys are in the login Keychain. The app never stores your
   password.
+- With the app lock on (Settings > Security), the data of MegaGlass on this Mac is encrypted
+  with a key from your app password, and the Keychain has no copy of the token and the keys.
 - Copied MEGA links stay on this Mac (no Universal Clipboard). Clipboard history apps see them
   as concealed.
 - Bypass sends protector links only to the services that you enable. It never sends your MEGA
@@ -104,6 +109,32 @@ Without Homebrew, delete the app. Then, in Keychain Access, delete the items
   name that points to them.
 - **Clipboard watch**: the app reads a copy only when macOS finds a web address in it. macOS
   gives that answer without the text.
+- **App lock**: it is off until you turn it on. It protects the data when somebody has your Mac
+  or a copy of its disk, and the app is locked or not running.
+  - What it encrypts: the session token, the API keys, the settings, the list of open links,
+    the engine databases (they contain your file names) and the thumbnail cache.
+  - How: your password makes a key with Argon2id (256 MiB of memory, 4 passes, a random salt).
+    That key wraps a random 256-bit master key with AES-256-GCM. Files are sealed with
+    AES-256-GCM, each with its own key (HKDF-SHA256), and padded to hide their exact size. The
+    databases use ChaCha20-Poly1305 for each page (SQLite3 Multiple Ciphers), also in the
+    write-ahead log. The password and the keys are never written to disk.
+  - To lock, the app starts again: the keys, the file names and the images leave the memory.
+    Transfers and syncs stop while the app is locked.
+  - There is no way to get a forgotten app password back. "Forgot the Password" erases the data
+    of MegaGlass on this Mac; then you log in to MEGA again.
+  - What it does not encrypt: your downloaded and synced files (they are your files, in your
+    folders), and three small preferences that the locked app must read (menu bar item,
+    encryption threads, the browser for other links). macOS keeps window positions and the
+    last folder of the file dialogs in its own preferences.
+  - Clear text for a short time: a file that you preview with Quick Look, the parts of a video
+    or audio file that you play, and a thumbnail while the engine writes it. They are in the
+    private folders of the app. The app removes them when you close the preview, and at each
+    start, lock and quit. After a crash or a loss of power they stay until the next start.
+  - When you turn the app lock on or off, the app removes the engine databases of the other
+    kind, and the engine loads the account again from MEGA. Data that was on the disk in clear
+    text before that can stay in free disk space.
+  - The strength depends on your password: use a long one. Keep FileVault on, too: it encrypts
+    the full disk, also the data that the app lock does not cover.
 - **Backups**: the list of open links (with their keys) is not in backups.
 - **No App Sandbox**: the MEGA SDK opens sync, backup and download folders by their plain path,
   at any time and after a restart. A sandboxed app needs a security-scoped bookmark for each of
@@ -115,7 +146,9 @@ Without Homebrew, delete the app. Then, in Keychain Access, delete the items
 - **Caches**: thumbnails and previews use private cache folders. A preview becomes viewable only
   after the SDK completes it. The app removes preview files when you close the preview, and
   removes leftovers from a crash at the next start. At logout, the app removes the account
-  thumbnails after the pending SDK writes finish.
+  thumbnails after the pending SDK writes finish. The engine keeps the parts of the media that
+  you play in a cache in its data folder, in clear text. Without the app lock, it keeps them
+  for some days; with the app lock, the app removes them at each start, lock and quit.
 - **Dependencies**: built from source at pinned versions, not from MEGA's prebuilt binaries
   (those have curl 8.1.2 and libsodium 1.0.16). curl 8.23.0 uses OpenSSL 3.6.5 for TLS and has
   only the HTTP and WebSocket protocols. The SDK authenticates the MEGA API by its pinned public
@@ -131,7 +164,7 @@ Requirements: Apple Silicon, macOS 26 or later, Command Line Tools, and Homebrew
 `cmake pkgconf autoconf automake libtool icu4c@78`.
 
 ```zsh
-./scripts/bootstrap.sh    # MEGA SDK (pinned), patches, ICU headers, desktop config.h
+./scripts/bootstrap.sh    # MEGA SDK (pinned), patches, ICU headers, desktop config.h, SQLite3 Multiple Ciphers
 ./scripts/build-deps.sh   # curl, OpenSSL, Crypto++, libsodium, libuv from source (a few minutes)
 ./scripts/build-app.sh    # build/app.noindex/MegaGlass.app (--install copies it to /Applications)
 ```
@@ -159,9 +192,24 @@ Engine check without the UI (crypto speed, 100 MB public test download, folder l
 SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk swift run -c release megaglass-bench
 ```
 
+With `--lock`, the bench checks only the database encryption of the app lock: it loads MEGA's
+public test folder without a key and with a key, and looks for the file names in the files
+that the engine wrote.
+
 The [stabilization report](docs/MACOS_ALPHA_STABILIZATION_REPORT.md) has the build evidence,
 the open risks and the manual beta gates. The screenshot driver is a separate tool and uses a
 saved account.
+
+App lock check with the real app and no account (a locked start, a wrong password, an unlock, a
+lock, a second unlock), in a data folder of its own:
+
+```zsh
+swift build --product MegaGlass -Xswiftc -DMEGAGLASS_TESTS
+MEGAGLASS_TEST_DATA=/tmp/megaglass-lock/data MEGAGLASS_TEST_OUTPUT=/tmp/megaglass-lock/out \
+  MEGAGLASS_TEST_LOCK_PASSWORD="a test password" .build/out/Products/Debug/MegaGlass
+```
+
+Make the two folders first. The log and the window images are in the output folder.
 
 </details>
 
@@ -210,9 +258,9 @@ saved account.
 | Path | Contents |
 |---|---|
 | `Package.swift` | SDK targets (desktop settings, sync on), bridge, app, bench |
-| `Sources/MEGABridge` | Objective-C++: sync and backup API, thumbnail processor, engine tuning |
-| `Sources/MegaGlass/Engine` | SDK wrapper, async requests, node snapshots, thumbnails |
-| `Sources/MegaGlass/Features` | Browser, transfers, sync, links, contacts, account, settings, preview |
+| `Sources/MEGABridge` | Objective-C++: sync and backup API, thumbnail processor, engine tuning, Argon2id and the database key of the app lock |
+| `Sources/MegaGlass/Engine` | SDK wrapper, async requests, node snapshots, thumbnails, the vault of the app lock |
+| `Sources/MegaGlass/Features` | Browser, transfers, sync, links, contacts, account, settings, preview, app lock |
 | `patches/` | SDK patches: logout signature with sync on; sync safety (failed folder listings, changed volumes); local names in folder downloads; no diagnostic events, journey ID or analytics tag; a new key for a resumed upload of a changed file; no CORS header on the local stream server |
 | `scripts/` | Bootstrap, dependency build, app build, icon, signing identity, release, tap |
 

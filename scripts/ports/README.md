@@ -6,7 +6,12 @@ They select curl 8.23.0, OpenSSL 3.6.5#1, libsodium 1.0.22#1, and zlib 1.3.2#2, 
 upstream download checksums and patches. One change: `openssl/unix/portfile.cmake` sets
 ENGINESDIR and MODULESDIR to system folders, so libcrypto does not contain the install folder
 of the build machine. The remaining dependencies stay pinned by the SDK manifest baseline.
-SQLite comes from macOS.
+
+SQLite is not a port: it is SQLite3 Multiple Ciphers 2.7.1 (SQLite 3.54.1 with page
+encryption), for the app lock. `scripts/bootstrap.sh` downloads the release source file,
+checks its pinned SHA-256 and puts it in `Vendor/sqlite3mc`. `Package.swift` builds it with only
+the ChaCha20-Poly1305 cipher. For an update, change the version and the SHA-256 in
+`bootstrap.sh` and the version in `Resources/ThirdPartyNotices.txt`.
 
 The SDK's original baseline selected curl 8.14.1 with Apple Secure Transport. curl 8.14.1 has
 subsequently published security advisories, and curl 8.15.0 removed Secure Transport. curl 8.23.0

@@ -107,6 +107,8 @@ MegaRequestListener *completionListener(MGRequestCompletion completion)
                    workerThreads:(NSUInteger)workerThreads
                 uploadThumbnails:(BOOL)uploadThumbnails
 {
+    // Before the engine exists: it must not open a database without the app lock decision.
+    [MGVault prepare];
     MEGASdk *sdk = [[MEGASdk alloc] initWithAppKey:@"" userAgent:userAgent basePath:basePath];
     if (!sdk) return nil;
 

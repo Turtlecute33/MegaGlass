@@ -72,6 +72,10 @@ struct MenuBarView: View {
                     NSApp.activate()
                 }
                 .buttonStyle(.glassProminent)
+                if app.lock.phase == .unlocked {
+                    Button("Lock") { app.lockNow() }
+                        .buttonStyle(.glass)
+                }
                 if app.transfers.hasActivity || app.transfers.isPaused {
                     Button(app.transfers.isPaused ? "Resume" : "Pause") { app.transfers.togglePauseAll() }
                         .buttonStyle(.glass)
@@ -91,5 +95,37 @@ struct MenuBarView: View {
         if app.transfers.hasActivity { return "\(app.transfers.activeCount) transfers" }
         if app.syncs.isSyncing { return "Syncing" }
         return app.session.isSignedIn ? "Up to date" : "Logged out"
+    }
+}
+
+/// The menu bar item while the app is locked.
+struct LockedMenuBarView: View {
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Image(systemName: "lock.fill").foregroundStyle(Color.megaRed)
+                Text("MegaGlass").font(.headline)
+                Spacer()
+                Text("Locked").font(.caption).foregroundStyle(.secondary)
+            }
+            Text("Transfers and syncs continue after you unlock the app.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            Divider()
+            HStack {
+                Button("Unlock…") {
+                    openWindow(id: "main")
+                    NSApp.activate()
+                }
+                .buttonStyle(.glassProminent)
+                Spacer()
+                Button("Quit") { NSApp.terminate(nil) }
+                    .buttonStyle(.glass)
+            }
+        }
+        .padding(16)
+        .frame(width: 320)
     }
 }

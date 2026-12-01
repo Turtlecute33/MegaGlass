@@ -95,9 +95,9 @@ struct KeychainSessionCredentials: SessionCredentials {
     private let removeToken: () throws -> Void
 
     init(defaults: UserDefaults = .standard,
-         load: @escaping () throws -> String? = { try Keychain.load(account: "session") },
-         save: @escaping (String) throws -> Void = { try Keychain.save($0, account: "session") },
-         remove: @escaping () throws -> Void = { try Keychain.delete(account: "session") }) {
+         load: @escaping () throws -> String? = { try Secrets.shared.load(account: "session", service: Keychain.sessionService) },
+         save: @escaping (String) throws -> Void = { try Secrets.shared.save($0, account: "session", service: Keychain.sessionService) },
+         remove: @escaping () throws -> Void = { try Secrets.shared.delete(account: "session", service: Keychain.sessionService) }) {
         self.defaults = defaults
         loadToken = load
         saveToken = save
@@ -119,7 +119,7 @@ struct KeychainSessionCredentials: SessionCredentials {
 
     func delete() throws {
         // Keychain ACL denial must not turn local logout into auto-login on relaunch.
-        // This is a nonsensitive boolean; tokens remain exclusively in the Keychain.
+        // This is a nonsensitive boolean; tokens remain exclusively in the Keychain or the app lock.
         defaults.set(true, forKey: Self.restoreDisabledKey)
         try removeToken()
     }

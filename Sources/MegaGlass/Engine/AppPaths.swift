@@ -38,6 +38,18 @@ nonisolated enum AppPaths {
         try? FileManager.default.removeItem(at: url)
     }
 
+    /// Removes the clear-text files that the engines keep for a short time: the files of open
+    /// previews, and the parts of media that the engines streamed. With the app lock on, they
+    /// go at each start, lock and quit.
+    static func removeClearCaches() {
+        removeAll(at: caches.appending(path: "previews"))
+        removeAll(at: support.appending(path: "engine/file-service"))
+        let links = caches.appending(path: "links", directoryHint: .isDirectory)
+        for link in (try? FileManager.default.contentsOfDirectory(at: links, includingPropertiesForKeys: nil)) ?? [] {
+            removeAll(at: link.appending(path: "file-service"))
+        }
+    }
+
     /// Empties a folder and keeps it (an engine still uses the folder).
     static func removeContents(of url: URL) {
         for item in (try? FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: nil)) ?? [] {

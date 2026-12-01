@@ -80,4 +80,30 @@ fi
 
 cmake -DSDK_DIR="$SDK_DIR" -DOUT_DIR="$VENDOR/config" -P "$ROOT/scripts/macos-config.cmake"
 
-print "Vendor ready: MEGA SDK ${SDK_COMMIT:0:10}, ICU $SYS_ICU_MAJOR headers"
+# SQLite3 Multiple Ciphers: SQLite with page encryption. The app lock encrypts the SDK
+# databases with it (the SQLite of macOS has no encryption). The release file is pinned by its
+# SHA-256; the package builds the one C file.
+MC_VERSION="2.7.1"
+MC_SQLITE="3.54.1"
+MC_SHA256="d6bc59678e015c5ac6d3ec5d7b657c351230b36c8052b185e446c9d52ba01af0"
+MC_DIR="$VENDOR/sqlite3mc"
+if [[ ! -f "$MC_DIR/PIN" || "$(<"$MC_DIR/PIN")" != "$MC_SHA256" ]]; then
+  print "Fetching SQLite3 Multiple Ciphers $MC_VERSION"
+  MC_TMP="$(mktemp -d)"
+  curl -fsSL --proto '=https' --tlsv1.2 -o "$MC_TMP/sqlite3mc.zip" \
+    "https://github.com/utelle/SQLite3MultipleCiphers/releases/download/v$MC_VERSION/sqlite3mc-$MC_VERSION-sqlite-$MC_SQLITE-amalgamation.zip"
+  if [[ "$(shasum -a 256 "$MC_TMP/sqlite3mc.zip" | cut -d' ' -f1)" != "$MC_SHA256" ]]; then
+    rm -rf "$MC_TMP"
+    print -u2 "SQLite3 Multiple Ciphers $MC_VERSION: the download does not match the pinned SHA-256."
+    exit 1
+  fi
+  unzip -q -j "$MC_TMP/sqlite3mc.zip" sqlite3mc_amalgamation.c sqlite3.h -d "$MC_TMP/files"
+  rm -rf "$MC_DIR"
+  mkdir -p "$MC_DIR/include"
+  mv "$MC_TMP/files/sqlite3mc_amalgamation.c" "$MC_DIR/"
+  mv "$MC_TMP/files/sqlite3.h" "$MC_DIR/include/"
+  print -r -- "$MC_SHA256" > "$MC_DIR/PIN"
+  rm -rf "$MC_TMP"
+fi
+
+print "Vendor ready: MEGA SDK ${SDK_COMMIT:0:10}, ICU $SYS_ICU_MAJOR headers, SQLite3 Multiple Ciphers $MC_VERSION"

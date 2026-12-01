@@ -13,6 +13,8 @@ import PackageDescription
 //  - The dependencies are built from source (scripts/build-deps.sh), not MEGA's prebuilt
 //    xcframeworks (curl 8.1.2, libsodium 1.0.16, Crypto++ without hardware AES on M2+).
 //  - The ICU C++ headers come from Vendor/icu and link to the system libicucore.
+//  - SQLite is SQLite3 Multiple Ciphers (Vendor/sqlite3mc), not the SQLite of macOS: the app
+//    lock encrypts the SDK databases, which keep file names in clear text.
 
 let sdkDefines: [CXXSetting] = [
     .define("ENABLE_SYNC"),
@@ -21,6 +23,24 @@ let sdkDefines: [CXXSetting] = [
     .define("NDEBUG", .when(configuration: .release)),
     // The SDK log macros put __FILE__ in the binary: no build-machine path in it.
     .unsafeFlags(["-fmacro-prefix-map=" + Context.packageDirectory + "/="]),
+]
+
+// The ChaCha20 and Poly1305 code inside SQLite3 Multiple Ciphers comes from libsodium and keeps
+// its global names. The app also links libsodium, so these names get a prefix: each library
+// must call its own code. The list is the same as in MegaGlass for Windows (with the x86 names).
+let sqliteCipherSymbols = [
+    "crypto_onetimeauth_poly1305_donna_implementation",
+    "crypto_onetimeauth_poly1305_sse2_implementation",
+    "crypto_stream_chacha20_dolbeau_avx2_implementation",
+    "crypto_stream_chacha20_dolbeau_avx512_implementation",
+    "crypto_stream_chacha20_dolbeau_neon_implementation",
+    "crypto_stream_chacha20_dolbeau_ssse3_implementation",
+    "crypto_stream_chacha20_ietf_ext",
+    "crypto_stream_chacha20_ietf_ext_xor_ic",
+    "crypto_stream_chacha20_ietf_xor_ic",
+    "crypto_stream_chacha20_pick_best_implementation",
+    "crypto_stream_chacha20_ref_implementation",
+    "crypto_stream_chacha20_xor_ic",
 ]
 
 // Static libraries built from source by scripts/build-deps.sh.
@@ -34,8 +54,29 @@ let package = Package(
         .executable(name: "megaglass-bench", targets: ["MegaGlassBench"]),
     ],
     targets: [
+        // Only the ChaCha20-Poly1305 cipher; temporary data never goes to a file.
+        .target(
+            name: "SQLite3MC",
+            path: "Vendor/sqlite3mc",
+            exclude: ["PIN"],
+            sources: ["sqlite3mc_amalgamation.c"],
+            cSettings: [
+                .define("SQLITE_THREADSAFE", to: "1"),
+                .define("SQLITE_TEMP_STORE", to: "3"),
+                .define("SQLITE_OMIT_LOAD_EXTENSION"),
+                .define("HAVE_CIPHER_AES_128_CBC", to: "0"),
+                .define("HAVE_CIPHER_AES_256_CBC", to: "0"),
+                .define("HAVE_CIPHER_SQLCIPHER", to: "0"),
+                .define("HAVE_CIPHER_RC4", to: "0"),
+                .define("HAVE_CIPHER_ASCON128", to: "0"),
+                .define("HAVE_CIPHER_AEGIS", to: "0"),
+                .define("NDEBUG"),
+                .unsafeFlags(["-w", "-O2"]),
+            ] + sqliteCipherSymbols.map { .define($0, to: "sqlite3mc_" + $0) }
+        ),
         .target(
             name: "MEGASdkCpp",
+            dependencies: ["SQLite3MC"],
             path: "Vendor/mega-sdk",
             exclude: [
                 "Package.swift",
@@ -75,6 +116,7 @@ let package = Package(
                 .headerSearchPath("third_party"),
                 .headerSearchPath("../deps/include"),
                 .headerSearchPath("../icu/include"),
+                .headerSearchPath("../sqlite3mc/include"),
                 .define("U_DISABLE_RENAMING", to: "1"),
                 .define("MEGA_USE_WSUPLOAD"),
                 .define("USE_POLL"),
@@ -101,7 +143,6 @@ let package = Package(
                 .linkedFramework("SystemConfiguration"),
                 .linkedFramework("UniformTypeIdentifiers"),
                 .linkedLibrary("z"),
-                .linkedLibrary("sqlite3"),
                 .linkedLibrary("icucore"),
             ]
         ),
@@ -117,13 +158,14 @@ let package = Package(
         ),
         .target(
             name: "MEGABridge",
-            dependencies: ["MEGASdk", "MEGASdkCpp"],
+            dependencies: ["MEGASdk", "MEGASdkCpp", "SQLite3MC"],
             path: "Sources/MEGABridge",
             cxxSettings: sdkDefines + [
                 .headerSearchPath("../../Vendor/mega-sdk/include"),
                 .headerSearchPath("../../Vendor/mega-sdk/bindings/ios/Private"),
                 .headerSearchPath("../../Vendor/mega-sdk/bindings/ios/include"),
                 .headerSearchPath("../../Vendor/deps/include"),
+                .headerSearchPath("../../Vendor/sqlite3mc/include"),
             ],
             linkerSettings: [
                 .linkedFramework("AVFoundation"),
@@ -144,7 +186,7 @@ let package = Package(
         ),
         .testTarget(
             name: "MegaGlassTests",
-            dependencies: ["MegaGlass"],
+            dependencies: ["MegaGlass", "SQLite3MC"],
             path: "Tests/MegaGlassTests",
             swiftSettings: [
                 .unsafeFlags(["-Xcc", "-DHAVE_LIBUV"]),

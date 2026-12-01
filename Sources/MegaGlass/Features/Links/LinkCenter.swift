@@ -281,29 +281,23 @@ final class LinkCenter {
 
     /// The links as you opened them. A password-protected link stays protected: the
     /// password is not stored, and the app asks for it again.
-    private static let savedFile = AppPaths.support.appending(path: "open-links.json")
+    static let savedFile = SealedFile(plain: AppPaths.support.appending(path: "open-links.json"), name: "open-links")
 
     private struct Saved: Codable {
         let id: UUID
         let link: String
     }
 
+    /// The links hold their keys: the file is private, not in backups, and sealed with the app lock.
     private func save() {
         guard let data = try? JSONEncoder().encode(sessions.map { Saved(id: $0.id, link: $0.link) }) else { return }
-        AppPaths.ensure(AppPaths.support)
-        try? data.write(to: Self.savedFile, options: .atomic)
-        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: Self.savedFile.path)
-        // The links hold their keys: not in backups. Each write makes a new file.
-        var file = Self.savedFile
-        var values = URLResourceValues()
-        values.isExcludedFromBackup = true
-        try? file.setResourceValues(values)
+        try? Self.savedFile.write(data)
     }
 
     /// Shows the links of the last run again: file links open, folder links open when you
     /// select them. Links that started the app (they arrive before this) are kept after them.
     func restore(account: MegaEngine, workerThreads: Int) {
-        let saved = (try? Data(contentsOf: Self.savedFile)).flatMap { try? JSONDecoder().decode([Saved].self, from: $0) } ?? []
+        let saved = (try? Self.savedFile.read()).flatMap { try? JSONDecoder().decode([Saved].self, from: $0) } ?? []
         // Engine folders of links that are closed (or of runs before links were kept).
         let folders = AppPaths.caches.appending(path: "links", directoryHint: .isDirectory)
         let kept = Set(saved.map(\.id.uuidString) + sessions.map(\.id.uuidString))

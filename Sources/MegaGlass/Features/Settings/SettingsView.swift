@@ -13,6 +13,8 @@ struct SettingsView: View {
                 .tabItem { Label("Links", systemImage: "link") }
             BypassSettings()
                 .tabItem { Label("Bypass", systemImage: "wand.and.sparkles") }
+            LockSettings()
+                .tabItem { Label("Security", systemImage: "lock.shield") }
             PrivacySettings()
                 .tabItem { Label("Privacy", systemImage: "hand.raised") }
         }
