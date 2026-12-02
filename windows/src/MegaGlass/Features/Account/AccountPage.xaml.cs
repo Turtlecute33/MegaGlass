@@ -65,7 +65,7 @@ public sealed partial class AccountPage : UserControl
     private void OnSessionChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (e.PropertyName is nameof(SessionModel.Account) or nameof(SessionModel.DisplayName)
-            or nameof(SessionModel.Email) or nameof(SessionModel.TwoFactorEnabled))
+            or nameof(SessionModel.Email) or nameof(SessionModel.TwoFactorEnabled) or nameof(SessionModel.TwoFactorCheckFailed))
         {
             Update();
         }
@@ -144,9 +144,20 @@ public sealed partial class AccountPage : UserControl
     private void UpdateTwoFactor()
     {
         bool? enabled = Session.TwoFactorEnabled;
-        TwoFactorLoading.IsActive = enabled is null;
-        TwoFactorLoading.Visibility = enabled is null ? Visibility.Visible : Visibility.Collapsed;
-        TwoFactorState.Visibility = TwoFactorButton.Visibility = enabled is null ? Visibility.Collapsed : Visibility.Visible;
+        // No answer from MEGA: not a ring that turns without end, but a way to ask again.
+        bool failed = enabled is null && Session.TwoFactorCheckFailed;
+        bool loading = enabled is null && !failed;
+        TwoFactorLoading.IsActive = loading;
+        TwoFactorLoading.Visibility = loading ? Visibility.Visible : Visibility.Collapsed;
+        TwoFactorState.Visibility = TwoFactorButton.Visibility = loading ? Visibility.Collapsed : Visibility.Visible;
+        if (failed)
+        {
+            TwoFactorState.Text = "Not checked";
+            TwoFactorState.Foreground = Resource<Brush>("TextFillColorSecondaryBrush");
+            TwoFactorButton.Content = "Try again";
+            TwoFactorButton.ClearValue(StyleProperty);
+            return;
+        }
         if (enabled is not { } on) return;
         TwoFactorState.Text = on ? "On" : "Off";
         TwoFactorState.Foreground = Resource<Brush>(on ? "SystemFillColorSuccessBrush" : "SystemFillColorCautionBrush");
@@ -196,6 +207,9 @@ public sealed partial class AccountPage : UserControl
                 break;
             case false:
                 await Dialogs.Show(new TwoFactorSetupDialog(app), Root);
+                break;
+            default:
+                await Session.RefreshTwoFactor();
                 break;
         }
     }

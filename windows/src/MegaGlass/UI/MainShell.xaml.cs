@@ -198,7 +198,10 @@ public sealed partial class MainShell : UserControl
             title.Text = session.Title;
             // The content is a grid: without a name, Narrator reads "NavigationViewItem".
             AutomationProperties.SetName(item, session.Title);
-            ToolTipService.SetToolTip(item, session.Link.Length > 80 ? session.Title : session.Link);
+            // The address without the key (the part after #): a key on the screen is a key in a
+            // screenshot or a screen share. An old-form link has only its key after the host.
+            string address = LinkPresentation.WithoutKeys([session.Link])[0];
+            ToolTipService.SetToolTip(item, address.Length > 80 || address.EndsWith('/') ? session.Title : address);
             size.Text = session.TotalSize is { } bytes ? Format.Bytes(bytes) : "";
             icon.Glyph = session.State switch
             {

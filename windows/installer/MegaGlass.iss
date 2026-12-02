@@ -95,8 +95,14 @@ const
 
 { A command that starts a MegaGlass from this folder: the installed one or one that the portable exe unpacked. }
 function IsOwnCommand(const Command: String): Boolean;
+var
+  Text: String;
 begin
-  Result := Pos(Lowercase(ExpandConstant('{app}\')), Lowercase(Command)) > 0;
+  { The program of the command is in this folder: the command starts with it, in quotes or not.
+    A command of another program that only names this folder (in an argument) is not ours. }
+  Text := Lowercase(Trim(Command));
+  if (Length(Text) > 0) and (Text[1] = '"') then Delete(Text, 1, 1);
+  Result := Pos(Lowercase(ExpandConstant('{app}\')), Text) = 1;
 end;
 
 { The app folders that the portable exe unpacked here (app-<version> with its marker), and its unpacking leftovers. }
@@ -104,14 +110,18 @@ procedure RemoveUnpackedCopies;
 var
   Root: String;
   Found: TFindRec;
+  Unpacking: Boolean;
 begin
   Root := ExpandConstant('{app}');
+  { The portable exe holds this mutex while it unpacks (Launcher\Program.cs): its .unpack folder
+    is then work in progress, not a leftover. }
+  Unpacking := CheckForMutexes('Local\app.megaglass.launcher');
   if not FindFirst(Root + '\*', Found) then Exit;
   try
     repeat
       if ((Found.Attributes and FILE_ATTRIBUTE_DIRECTORY) <> 0)
         and (((Pos('app-', Lowercase(Found.Name)) = 1) and FileExists(Root + '\' + Found.Name + '\.megaglass-payload'))
-          or (Pos('.unpack-', Found.Name) = 1)) then
+          or ((Pos('.unpack-', Found.Name) = 1) and not Unpacking)) then
         DelTree(Root + '\' + Found.Name, True, True, True);
     until not FindNext(Found);
   finally

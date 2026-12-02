@@ -182,8 +182,23 @@ public sealed unsafe partial class MegaEngine : ObservableObject
                                          kind == EngineKind.Account ? 1 : 0,
                                          (nint)(delegate* unmanaged<nint, MgEvent*, void>)&OnEngineEvent,
                                          GCHandle.ToIntPtr(self));
-        if (engine == 0) throw new MegaFailure(MegaError.Internal, "The MEGA engine could not start.");
-        Thumbnails = new ThumbnailStore(this, thumbnailDirectory ?? AppPaths.Thumbnails(id));
+        if (engine == 0)
+        {
+            self.Free();
+            throw new MegaFailure(MegaError.Internal, "The MEGA engine could not start.");
+        }
+        try
+        {
+            Thumbnails = new ThumbnailStore(this, thumbnailDirectory ?? AppPaths.Thumbnails(id));
+        }
+        catch
+        {
+            // The native engine runs already (threads, open files): nobody could stop it later.
+            stopped = true;
+            Native.mg_engine_destroy(Interlocked.Exchange(ref engine, 0));
+            self.Free();
+            throw;
+        }
     }
 
     /// The native engine; 0 after Destroy.
@@ -396,7 +411,12 @@ public sealed unsafe partial class MegaEngine : ObservableObject
             pendingHandles = [];
             pendingFull = false;
         }
-        if (stopped || generation != Volatile.Read(ref eventGeneration)) return;
+        if (stopped) return;
+        // ResetEvents empties the lists. A call that was posted before it finds in them only
+        // changes of the new login, which posted no call of their own (this one was waiting):
+        // they must not be lost.
+        bool stale = generation != Volatile.Read(ref eventGeneration);
+        if (stale && parents.Count == 0 && handles.Count == 0 && !full) return;
         NodeChange = new NodeChange(NodeChange.Serial + 1, parents, handles, full);
     }
 

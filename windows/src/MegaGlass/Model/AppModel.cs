@@ -62,8 +62,9 @@ public sealed partial class AppModel : ObservableObject
     [ObservableProperty] public partial Guid? LinkToShow { get; set; }
     /// Many links from a copy or from another app: they open after you say yes.
     [ObservableProperty] public partial PendingLinks? PendingLinks { get; set; }
-    /// Preview windows that stream from the local HTTP server.
-    public int StreamingClients { get; set; }
+    /// The preview windows that stream from the local HTTP server of each engine. The server of
+    /// an engine stops with its last window: it serves decrypted data.
+    public Dictionary<MegaEngine, int> StreamingEngines { get; } = [];
     /// Open preview windows for each engine ID. A folder link with one keeps its engine.
     public Dictionary<string, int> PreviewEngines { get; } = [];
     /// Opens the main window, or brings it to the front (set by the app).
@@ -75,6 +76,8 @@ public sealed partial class AppModel : ObservableObject
 
     private CancellationTokenSource? toastTimer;
     private LinkSorter.Result schemeLinks = new();
+    /// The most links that wait for the 500 ms window or for your answer.
+    private const int PendingLimit = 1000;
     private CancellationTokenSource? schemeTimer;
     private bool started;
     /// A sealed file was changed, and was removed at this unlock: the app says so.
@@ -99,6 +102,7 @@ public sealed partial class AppModel : ObservableObject
         Links = new LinkCenter();
         Bypass = new BypassCenter(Settings);
         Links.IsInUse = id => PreviewEngines.GetValueOrDefault(id) > 0;
+        Links.Failed = (title, message) => Alert = new AlertItem(title, message);
 
         Session.OnError = error => Show(error, "Session operation failed");
         Transfers.OnError = error => Show(error, "Transfer operation failed");
@@ -176,8 +180,9 @@ public sealed partial class AppModel : ObservableObject
                 + "change these files, another person or app did.");
         }
         else if (Settings.SealedError is { } settingsError) Show(settingsError, "The settings could not be read");
-        // Recover plaintext cache leftovers from a crash before starting any writers.
-        AppPaths.RemoveAll(AppPaths.Previews);
+        // Recover plaintext cache leftovers from a crash before starting any writers. Off the UI
+        // thread: the folder can hold large files.
+        await Task.Run(() => AppPaths.RemoveAll(AppPaths.Previews));
         // The login first: the engine ends the requests that wait when a login starts ("You do
         // not have access"), and the links of the last run ask the account engine for their file
         // or their name. Start sends the login before it waits.
@@ -300,6 +305,14 @@ public sealed partial class AppModel : ObservableObject
         var fresh = sorted with { Mega = sorted.Mega.Where(l => !open.Contains(LinkParser.Identity(l))).ToList() };
         if (!confirmed && source is LinkSource.Clipboard or LinkSource.Scheme && fresh.Mega.Count > LinkCenter.AskAbove)
         {
+            // A question that does not show yet takes these links too: one question for all.
+            if (PendingLinks is { } waiting)
+            {
+                var all = new LinkSorter.Result();
+                all.Add(waiting.Sorted);
+                if (all.Mega.Count + all.Protected.Count < PendingLimit) all.Add(fresh);
+                fresh = all;
+            }
             PendingLinks = new PendingLinks(fresh, source);
             ShowMainWindow();
             return;
@@ -338,7 +351,8 @@ public sealed partial class AppModel : ObservableObject
     /// together, for the question and the limit.
     public void ReceiveFromOtherApp(LinkSorter.Result sorted)
     {
-        schemeLinks.Add(sorted);
+        // A page can send links without end: the links above the limit do not count.
+        if (schemeLinks.Mega.Count + schemeLinks.Protected.Count < PendingLimit) schemeLinks.Add(sorted);
         schemeTimer?.Cancel();
         var timer = schemeTimer = new CancellationTokenSource();
         _ = Task.Delay(500, timer.Token).ContinueWith(t =>
@@ -359,7 +373,9 @@ public sealed partial class AppModel : ObservableObject
     public async Task OpenLinksFromClipboard()
     {
         if (await Pasteboard.ReadText() is { Length: > 0 } text) HandleIncoming(text, LinkSource.Paste);
-        else Alert = new AlertItem("No text in the clipboard", "The clipboard has no text. You can paste the links in Open Links.");
+        else Alert = new AlertItem("No text in the clipboard",
+                                   $"The clipboard has no text, or more than {Pasteboard.MaxPasteLength / 1_000_000} million characters of it. "
+                                   + "You can paste the links in Open Links.");
     }
 
     // MARK: Transfers
@@ -507,6 +523,9 @@ public sealed partial class AppModel : ObservableObject
             foreach (var handle in await WithoutNested(handles, source))
             {
                 await validate();
+                // Again, right before each item goes: another device can restore it while the
+                // items before it are deleted.
+                if (fromRubbish) await RequireInRubbish([handle], source);
                 await source.Remove(handle);
             }
         });

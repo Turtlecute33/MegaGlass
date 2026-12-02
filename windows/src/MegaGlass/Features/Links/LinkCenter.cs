@@ -58,6 +58,9 @@ public sealed partial class LinkCenter : ObservableObject
     /// of this user, out of the search index, and sealed with the app lock.
     public static SealedFile SavedFile => new(Path.Combine(AppPaths.Support, "open-links.json"), "open-links");
     private readonly SealedFile savedFile;
+    /// The list could not be read or saved (title, message). At most once for each in a run.
+    public Action<string, string>? Failed { get; set; }
+    private bool saveFailed;
 
     /// `savedFile`: the list of open links (tests use their own).
     public LinkCenter(string? savedFile = null)
@@ -72,13 +75,23 @@ public sealed partial class LinkCenter : ObservableObject
         try
         {
             savedFile.Write(JsonSerializer.SerializeToUtf8Bytes(saved, LinkJson.Default.ListSavedLink));
+            saveFailed = false;
         }
-        catch (IOException) { }
-        catch (UnauthorizedAccessException) { }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            // Once, not for each change of the list.
+            if (saveFailed) return;
+            saveFailed = true;
+            Failed?.Invoke("The open links were not saved",
+                           "MegaGlass could not write the list of open links. The links that are open now may not come back the next time the app starts.");
+        }
+        // The app locks: the list on disk stays as it is.
         catch (VaultException) { }
     }
 
-    private List<SavedLink> Load()
+    /// Null when the file is there but cannot be read now (in use, no access). A file with
+    /// damaged or changed content is an empty list: the next save replaces it.
+    private List<SavedLink>? Load()
     {
         try
         {
@@ -86,8 +99,11 @@ public sealed partial class LinkCenter : ObservableObject
             return JsonSerializer.Deserialize(data.AsSpan(), LinkJson.Default.ListSavedLink)?
                 .Where(s => s is { Link: not null }).ToList() ?? [];
         }
-        catch (Exception error) when (error is JsonException or IOException or UnauthorizedAccessException or NotSupportedException
-                                          or VaultException)
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+        catch (Exception error) when (error is JsonException or NotSupportedException or VaultException)
         {
             return [];
         }
@@ -97,13 +113,23 @@ public sealed partial class LinkCenter : ObservableObject
     /// them. Links that started the app (they arrive before this) are kept after them.
     public void Restore(MegaEngine account, int workerThreads)
     {
-        var saved = Load();
+        if (Load() is not { } saved)
+        {
+            // The list is not known: it is not saved over in this run, and no cache is removed
+            // (the links of the list can own them).
+            Failed?.Invoke("The open links did not come back",
+                           "MegaGlass could not read the list of open links. The list stays as it is: links that you open now are not kept for the next start.");
+            return;
+        }
         var kept = saved.Select(s => s.Id).Concat(sessions.Select(s => s.Id)).ToHashSet();
         // Password-protected links ask for the password again: their decrypted thumbnails go.
         var locked = saved.Where(s => LinkParser.IsPasswordProtected(s.Link)).Select(s => s.Id).ToHashSet();
-        // Off the UI thread: an engine cache can be large. The folders of links that stay open
-        // are not touched, and a link opened later gets a new ID.
-        Task.Run(() => RemoveLeftovers(kept, locked)).Forget();
+        // Both lists now, before a link can open: the folders of a link that opens later (it gets
+        // a new ID) are not in them. The removal is off the UI thread: an engine cache can be
+        // large. The folders of links that stay open are not touched.
+        var engines = Folders(Path.Combine(AppPaths.Caches, "links"));
+        var thumbnails = Folders(Path.Combine(AppPaths.Caches, "thumbnails"));
+        Task.Run(() => RemoveLeftovers(kept, locked, engines, thumbnails)).Forget();
 
         var seen = sessions.Select(s => s.Id).ToHashSet();
         var open = sessions.Select(s => LinkParser.Identity(s.Link)).ToHashSet();
@@ -120,12 +146,8 @@ public sealed partial class LinkCenter : ObservableObject
         }
     }
 
-    private static void RemoveLeftovers(HashSet<Guid> kept, HashSet<Guid> locked)
+    private static void RemoveLeftovers(HashSet<Guid> kept, HashSet<Guid> locked, List<string> engines, List<string> thumbnails)
     {
-        // Both lists before the first removal, which can take a while: the folders of a link
-        // that opens meanwhile are not in them.
-        var engines = Folders(Path.Combine(AppPaths.Caches, "links"));
-        var thumbnails = Folders(Path.Combine(AppPaths.Caches, "thumbnails"));
         // Engine folders of links that are closed (or of runs before links were kept).
         foreach (var folder in engines)
         {

@@ -79,6 +79,8 @@ public sealed partial class PreviewWindow : Window
     /// The download of the shown file, and its decrypted copy once it is ready.
     private PreviewDownload? download;
     private string? localFile;
+    /// The local file has the Mark of the Web: only then another app opens it.
+    private bool localFileMarked;
     /// A .ts or .mts file that is TypeScript.
     private bool isText;
     private CardAction[] cardActions = [];
@@ -212,6 +214,8 @@ public sealed partial class PreviewWindow : Window
             this.item = null;
             shownSource = null;
             UpdateChrome();
+            // The stream of the file shown before is not used any more.
+            ReleaseStream();
             ShowFailed("The file is not available.");
             return;
         }
@@ -247,6 +251,8 @@ public sealed partial class PreviewWindow : Window
             this.item = null;
             shownSource = null;
             UpdateChrome();
+            // The stream of the file shown before is not used any more.
+            ReleaseStream();
             ShowFailed("The file is not available.");
             return;
         }
@@ -346,7 +352,7 @@ public sealed partial class PreviewWindow : Window
             });
             if (Stale(token) || this.download != download) return null;
             // As a browser marks its downloads: the app that opens the file checks it.
-            LocalFileSafety.MarkOfTheWeb(path);
+            localFileMarked = LocalFileSafety.MarkOfTheWeb(path);
             localFile = path;
             UpdateChrome();
             return path;
@@ -421,6 +427,8 @@ public sealed partial class PreviewWindow : Window
         invalidated = true;
         Stop();
         item = null;
+        // The closed session (its engine, its nodes) is not kept by this window.
+        shownSource = null;
         ShowFailed("This session has closed. Open the file again to preview it.");
     }
 
@@ -637,12 +645,30 @@ public sealed partial class PreviewWindow : Window
             if (path is null) return;
         }
         if (localFile is not { } file) return;
-        string? name = choose ? null : DefaultApps.Name(Path.GetExtension(file).TrimStart('.').ToLowerInvariant());
-        if (await DefaultApps.OpenFile(file, hwnd, choose))
+        string localType = NodeItem.ExtensionOf(file);
+        // The name of the copy on this PC decides, not only the name in MEGA.
+        if (PreviewRules.IsRunnable(localType))
+        {
+            ShowNote("Windows can run this kind of file. Download it to open it.", InfoBarSeverity.Warning);
+            return;
+        }
+        if (!localFileMarked)
+        {
+            // Without the mark, the app that opens the file does not check it (SmartScreen,
+            // the Protected View of Office).
+            ShowNote("Windows could not mark the temporary copy as a file from the internet, so MegaGlass does not open it in another app. Download the file to open it.",
+                     InfoBarSeverity.Warning);
+            return;
+        }
+        string? name = choose ? null : DefaultApps.Name(localType);
+        var result = await DefaultApps.OpenFile(file, hwnd, choose);
+        // The window can show another file now, or be closed: the note is for this file.
+        if (closed || invalidated || localFile != file) return;
+        if (result == DefaultApps.OpenResult.Opened)
         {
             ShowNote($"Opened in {name ?? "another app"}. This is a temporary copy: it goes when you move to another file or close this window. Download the file to keep it.");
         }
-        else if (!choose)
+        else if (result == DefaultApps.OpenResult.NotOpened && !choose)
         {
             ShowNote("No app opened the file. Download it to open it.", InfoBarSeverity.Warning);
         }
@@ -686,7 +712,10 @@ public sealed partial class PreviewWindow : Window
             uint width = decoder.PixelWidth, height = decoder.PixelHeight;
             if (width == 0 || height == 0) return null;
             double scale = Math.Min(1, (double)maxPixelSize / Math.Max(width, height));
-            if (decoder.DecoderInformation.CodecId == BitmapDecoder.GifDecoderId && decoder.FrameCount > 1)
+            // A very large animated GIF shows its first picture only: an animation is a copy
+            // of the whole file in memory, whatever the size of its pictures.
+            if (decoder.DecoderInformation.CodecId == BitmapDecoder.GifDecoderId && decoder.FrameCount > 1
+                && stream.Size <= PreviewRules.MaxAnimatedBytes)
             {
                 // XAML plays the frames; it reads them from memory, not from the file.
                 var memory = new InMemoryRandomAccessStream();
@@ -732,6 +761,8 @@ public sealed partial class PreviewWindow : Window
     {
         bool first = phase != Phase.Picture;
         SetPicture(picture);
+        // Narrator reads the name of the file for the picture, not "image".
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(Picture, item?.Name ?? "Picture");
         SetPhase(Phase.Picture);
         // The view has no size until its layout, when it was hidden: the reset waits for it.
         if (first) zoomResetPending = true;
@@ -933,7 +964,8 @@ public sealed partial class PreviewWindow : Window
     private void OnActivated(object sender, WindowActivatedEventArgs args)
     {
         isActive = args.WindowActivationState != WindowActivationState.Deactivated;
-        if (!isActive) ToastHost.Opacity = 0;
+        // A confirmation that is still there shows again when the window comes back.
+        ShowToast();
         if (isActive && !focusedOnce)
         {
             focusedOnce = true;
@@ -958,7 +990,11 @@ public sealed partial class PreviewWindow : Window
     /// The confirmations of the app show here while this window is in front.
     private void OnAppChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName != nameof(AppModel.Toast)) return;
+        if (e.PropertyName == nameof(AppModel.Toast)) ShowToast();
+    }
+
+    private void ShowToast()
+    {
         if (app.Toast is { } toast && isActive)
         {
             ToastGlyph.Glyph = toast.Glyph;

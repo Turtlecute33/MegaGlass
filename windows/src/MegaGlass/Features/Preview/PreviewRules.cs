@@ -16,6 +16,8 @@ public static partial class PreviewRules
     public const long LargePicture = 60_000_000;
     /// The longest side of a decoded picture, in pixels.
     public const uint MaxPicturePixels = 6000;
+    /// A larger animated GIF shows its first picture only: an animation is the whole file in memory.
+    public const ulong MaxAnimatedBytes = 64_000_000;
 
     /// How the window shows a file.
     public enum Viewer
@@ -122,7 +124,7 @@ public static partial class PreviewRules
         "exe", "com", "scr", "pif", "cpl", "dll", "sys", "drv", "ocx", "msi", "msp", "mst", "msix", "msixbundle", "appx",
         "appxbundle", "appinstaller", "application", "appref-ms", "jar", "gadget", "msc", "chm", "hta", "scf", "xll",
         "diagcab", "settingcontent-ms", "library-ms", "search-ms", "searchconnector-ms",
-        "msu", "ppkg", "rdp", "theme", "themepack", "deskthemepack", "wsb", "vsto", "jnlp", "shb", "shs",
+        "msu", "ppkg", "rdp", "theme", "themepack", "deskthemepack", "wsb", "vsto", "jnlp", "shb", "shs", "xbap",
     ];
 
     /// Scripts (and registry files) show as text, but they run when Windows opens them.

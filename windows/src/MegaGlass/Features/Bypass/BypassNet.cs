@@ -92,6 +92,10 @@ public static class PublicAddress
         // and 6to4 (2002::/16). The IPv4 rule decides for them.
         bool nat64 = bytes[0] == 0 && bytes[1] == 0x64 && bytes[2] == 0xff && bytes[3] == 0x9b
                      && bytes.AsSpan(4, 8).IndexOfAnyExcept((byte)0) < 0;
+        // The NAT64 prefix for local use (64:ff9b:1::/48, RFC 8215) reaches the IPv4 networks of
+        // the operator of the network, private ones too, and the place of the IPv4 address in
+        // it is not fixed: no address of it is allowed.
+        if (bytes[0] == 0 && bytes[1] == 0x64 && bytes[2] == 0xff && bytes[3] == 0x9b && bytes[4] == 0 && bytes[5] == 1) return false;
         if (nat64 || bytes.AsSpan(0, 12).IndexOfAnyExcept((byte)0) < 0)
         {
             return IsPublicV4((uint)(bytes[12] << 24 | bytes[13] << 16 | bytes[14] << 8 | bytes[15]));
@@ -178,7 +182,10 @@ public sealed class RedirectGuard(string? keyHeader = null)
             return null;
         }
         request.RequestUri = PublicAddress.Secure(next);
-        if (keyHeader is null || (next.Host == original?.Host && next.Scheme.Equals("https", StringComparison.OrdinalIgnoreCase))) return request;
+        // The same host on another port is another server: it does not get the key.
+        bool sameServer = original is not null && next.Host.Equals(original.Host, StringComparison.OrdinalIgnoreCase)
+                          && next.Port == original.Port && next.Scheme.Equals("https", StringComparison.OrdinalIgnoreCase);
+        if (keyHeader is null || sameServer) return request;
         request.Headers.Remove(keyHeader);
         return request;
     }

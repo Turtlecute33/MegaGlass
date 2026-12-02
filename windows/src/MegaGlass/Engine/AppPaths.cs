@@ -168,27 +168,29 @@ public static partial class CredentialStore
     public static unsafe void Save(string value, string account, string service = SessionService)
     {
         byte[] blob = Encoding.UTF8.GetBytes(value);
-        fixed (byte* data = blob)
-        fixed (char* target = Target(service, account))
-        fixed (char* user = account)
+        try
         {
-            var credential = new Credential
+            fixed (byte* data = blob)
+            fixed (char* target = Target(service, account))
+            fixed (char* user = account)
             {
-                Type = 1, // CRED_TYPE_GENERIC
-                TargetName = target,
-                CredentialBlobSize = (uint)blob.Length,
-                CredentialBlob = data,
-                Persist = 2, // CRED_PERSIST_LOCAL_MACHINE: this PC only, never roams
-                UserName = user,
-            };
-            if (!CredWriteW(&credential, 0)) throw new Failure(Marshal.GetLastPInvokeError());
+                var credential = new Credential
+                {
+                    Type = 1, // CRED_TYPE_GENERIC
+                    TargetName = target,
+                    CredentialBlobSize = (uint)blob.Length,
+                    CredentialBlob = data,
+                    Persist = 2, // CRED_PERSIST_LOCAL_MACHINE: this PC only, never roams
+                    UserName = user,
+                };
+                if (!CredWriteW(&credential, 0)) throw new Failure(Marshal.GetLastPInvokeError());
+            }
         }
-        CryptographicZero(blob);
-    }
-
-    public static string? Read(string account, string service = SessionService)
-    {
-        try { return Load(account, service); } catch (Failure) { return null; }
+        finally
+        {
+            // Also after a failure.
+            CryptographicZero(blob);
+        }
     }
 
     public static unsafe string? Load(string account, string service = SessionService)
@@ -203,7 +205,11 @@ public static partial class CredentialStore
         try
         {
             if (credential->CredentialBlob == null || credential->CredentialBlobSize == 0) return "";
-            return Encoding.UTF8.GetString(credential->CredentialBlob, (int)credential->CredentialBlobSize);
+            var blob = new Span<byte>(credential->CredentialBlob, (int)credential->CredentialBlobSize);
+            string value = Encoding.UTF8.GetString(blob);
+            // CredFree does not clear the copy that Windows made for this read.
+            System.Security.Cryptography.CryptographicOperations.ZeroMemory(blob);
+            return value;
         }
         finally
         {

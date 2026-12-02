@@ -214,7 +214,6 @@ internal static unsafe partial class Native
     [LibraryImport(Lib)] public static partial nint mg_request_text(nint request);
     [LibraryImport(Lib)] public static partial nint mg_request_name(nint request);
     [LibraryImport(Lib)] public static partial nint mg_request_email(nint request);
-    [LibraryImport(Lib)] public static partial nint mg_request_session_key(nint request);
     [LibraryImport(Lib)] public static partial long mg_request_number(nint request);
     [LibraryImport(Lib)] public static partial int mg_request_flag(nint request);
     [LibraryImport(Lib)] public static partial int mg_request_param_type(nint request);

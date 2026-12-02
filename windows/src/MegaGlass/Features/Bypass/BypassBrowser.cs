@@ -528,17 +528,20 @@ public sealed partial class BypassBrowser : ObservableObject
 
     private const string ScanScript = """
         const megaRe = /https?:\/\/(?:www\.)?mega\.(?:nz|co\.nz|app|io)\/(?:(?:file|folder)\/[A-Za-z0-9_-]+(?:#[A-Za-z0-9_-]+)?(?:\/(?:file|folder)\/[A-Za-z0-9_-]+)?|#[!FP]*![A-Za-z0-9_!-]+)/gi;
+        // A page decides how much it shows: the answer to the app has limits (the number of
+        // addresses, their length, the text that is searched).
         const urls = new Set(), inputs = new Set();
-        for (const a of document.querySelectorAll('a[href]')) { if (/^https?:/i.test(a.href)) urls.add(a.href); }
+        const add = (set, v, max) => { if (set.size < max && v.length <= 8192) set.add(v); };
+        for (const a of document.querySelectorAll('a[href]')) { if (/^https?:/i.test(a.href)) add(urls, a.href, 5000); }
         for (const i of document.querySelectorAll('input, textarea')) {
-          const v = (i.value || '').trim();
-          if (/^https?:\/\//i.test(v)) inputs.add(v);
+          const v = (i.value || '').slice(0, 16384).trim();
+          if (/^https?:\/\//i.test(v)) add(inputs, v, 500);
         }
-        const text = document.body ? document.body.innerText : '';
-        for (const m of (text.match(/https?:\/\/[^\s"'<>]+/g) || [])) urls.add(m);
+        const text = (document.body ? document.body.innerText : '').slice(0, 4000000);
+        for (const m of (text.match(/https?:\/\/[^\s"'<>]+/g) || [])) add(urls, m, 5000);
         const all = [...urls, ...inputs].join('\n') + '\n' + text;
         // Also links in attributes and scripts, percent-encoded, or in Base64 (safelink pages).
-        const source = document.documentElement ? document.documentElement.innerHTML.replace(/\\\//g, '/').replace(/&amp;/g, '&') : '';
+        const source = document.documentElement ? document.documentElement.innerHTML.slice(0, 8000000).replace(/\\\//g, '/').replace(/&amp;/g, '&') : '';
         const found = new Set((all + '\n' + source).match(megaRe) || []);
         // Each encoded address alone: a '%' in other text (CSS '100%') does not stop the decoding.
         for (const u of ((all + '\n' + source).match(/https?(?::|%3A)[^\s"'<>&]+/gi) || []).filter(u => u.includes('%')).slice(0, 2000)) {
@@ -547,11 +550,11 @@ public sealed partial class BypassBrowser : ObservableObject
         for (const b of ((all + '\n' + source).match(/aHR0c[A-Za-z0-9+\/_-]{16,}={0,2}/g) || []).slice(0, 500)) {
           try { for (const m of (atob(b.replace(/-/g, '+').replace(/_/g, '/')).match(megaRe) || [])) found.add(m); } catch (e) {}
         }
-        const mega = [...found];
+        const mega = [...found].slice(0, 2000);
         let result = null;
         if (resultSelector) {
           const el = document.querySelector(resultSelector);
-          if (el) { const v = (el.value || el.href || el.textContent || '').trim(); if (/^https?:\/\//i.test(v)) result = v; }
+          if (el) { const v = (el.value || el.href || el.textContent || '').trim(); if (/^https?:\/\//i.test(v) && v.length <= 8192) result = v; }
         }
         // Turnstile can be in a closed shadow root: its empty response field shows it.
         const unsolved = ['cf-turnstile-response', 'h-captcha-response', 'g-recaptcha-response']

@@ -173,6 +173,13 @@ public sealed class Vault
         }
         try
         {
+            // The real file has a few hundred bytes. A file of any size in its place must not
+            // be read into memory at each start.
+            if (new FileInfo(headerFile).Length > MaximumHeaderSize)
+            {
+                isDamaged = true;
+                return;
+            }
             var read = JsonSerializer.Deserialize(File.ReadAllBytes(headerFile).AsSpan(), VaultJson.Default.VaultHeader);
             if (read is not null && IsValid(read)) header = read;
             else isDamaged = true;
@@ -449,9 +456,12 @@ public sealed class Vault
         }
     }
 
+    private const long MaximumHeaderSize = 64 * 1024;
+
+    /// A wrapped key of another length is a damaged file, not a wrong password.
     private static bool IsValid(VaultHeader value)
-        => value.Version == 1 && value.Kdf == KdfName && value.Salt is { Length: 16 } && value.WrappedKey is not null
-           && value.Cost.IsInLimits;
+        => value.Version == 1 && value.Kdf == KdfName && value.Salt is { Length: 16 }
+           && value.WrappedKey is { Length: NonceSize + KeySize + TagSize } && value.Cost.IsInLimits;
 
     /// Sets the master key; the old one goes to zero. Call it under the lock.
     private void Replace(byte[]? key)
@@ -720,6 +730,11 @@ public sealed class Secrets
         {
             throw new VaultException(VaultError.Damaged);
         }
+        finally
+        {
+            // The clear text of all the secrets: it does not wait in memory for the collector.
+            CryptographicOperations.ZeroMemory(data);
+        }
     }
 
     /// Takes clear copies that an interrupted change of the app lock left in the Credential
@@ -741,7 +756,9 @@ public sealed class Secrets
         {
             var values = SealedValues();
             change(values);
-            Storage.Write(JsonSerializer.SerializeToUtf8Bytes(values, VaultJson.Default.DictionaryStringString));
+            byte[] clear = JsonSerializer.SerializeToUtf8Bytes(values, VaultJson.Default.DictionaryStringString);
+            try { Storage.Write(clear); }
+            finally { CryptographicOperations.ZeroMemory(clear); }
         }
     }
 }

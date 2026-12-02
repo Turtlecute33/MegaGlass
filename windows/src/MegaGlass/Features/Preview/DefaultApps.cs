@@ -24,29 +24,40 @@ internal static partial class DefaultApps
         return name.Length == 0 ? null : name;
     }
 
+    /// `Asked`: the Open with dialog of Windows shows; the app does not learn what you chose.
+    public enum OpenResult { NotOpened, Opened, Asked }
+
     /// Opens a local file with its default app, or with the app that you choose.
-    public static async Task<bool> OpenFile(string path, nint window, bool choose)
+    public static async Task<OpenResult> OpenFile(string path, nint window, bool choose)
     {
+        // The launcher did not answer (it is not there on this Windows): the shell opens the
+        // file as File Explorer does.
+        bool answered = false;
         try
         {
             var file = await StorageFile.GetFileFromPathAsync(path);
             var options = new LauncherOptions { DisplayApplicationPicker = choose };
             Initialize(options, window);
-            if (await Launcher.LaunchFileAsync(file, options)) return true;
+            if (await Launcher.LaunchFileAsync(file, options)) return OpenResult.Opened;
+            answered = true;
         }
         catch (Exception error)
         {
             System.Diagnostics.Debug.WriteLine($"Launcher: {error}");
         }
-        // The shell opens it as File Explorer does ("openas": the Open with dialog).
+        // You closed the app picker: not a second dialog.
+        if (answered && choose) return OpenResult.NotOpened;
+        // The launcher said no: there is no app for the file, or Windows does not open this
+        // type for an app (it can run). The Open with dialog asks you; nothing runs by itself.
+        bool ask = choose || answered;
         try
         {
-            using var process = Process.Start(new ProcessStartInfo(path) { UseShellExecute = true, Verb = choose ? "openas" : "" });
-            return true;
+            using var process = Process.Start(new ProcessStartInfo(path) { UseShellExecute = true, Verb = ask ? "openas" : "" });
+            return ask ? OpenResult.Asked : OpenResult.Opened;
         }
         catch (Exception)
         {
-            return false;
+            return OpenResult.NotOpened;
         }
     }
 

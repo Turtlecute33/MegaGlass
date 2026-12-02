@@ -117,13 +117,16 @@ internal sealed unsafe partial class AutoLock : IDisposable
             if (wParam != 0) sessionEnds();
             return;
         }
-        if (!locks || !settings.LockOnSleep) return;
+        if (!settings.LockOnSleep) return;
         if (message == WM_POWERBROADCAST && wParam == PBT_APMSUSPEND)
         {
+            // The state of the lock now, not at the start of the app: the lock can be turned on
+            // in this run, and the PC can sleep before the app starts again.
             // Not later: the PC sleeps before a posted call runs to its end.
             if (Vault.Shared.State == VaultState.Unlocked) lockAtOnce();
             return;
         }
+        if (!locks) return;
         bool session = message == WM_WTSSESSION_CHANGE
                        && (wParam == WTS_SESSION_LOCK || wParam == WTS_CONSOLE_DISCONNECT || wParam == WTS_REMOTE_DISCONNECT);
         // Later: the lock ends the process, and the window message must return first.
@@ -133,6 +136,9 @@ internal sealed unsafe partial class AutoLock : IDisposable
     private void CheckIdle()
     {
         if (disposed) return;
+        // Right after the sign-in to Windows the session service can refuse the window: without
+        // this, the app would never lock with the screen in this run.
+        if (locks && !registered && window != 0) registered = WTSRegisterSessionNotification(window, NOTIFY_FOR_THIS_SESSION);
         if (pending)
         {
             Request();

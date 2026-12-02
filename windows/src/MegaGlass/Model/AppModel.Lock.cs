@@ -123,9 +123,13 @@ public sealed partial class AppModel
             await Task.Run(() => vault.Verify(password));
             var secrets = Secrets.Shared.SealedValues();
             byte[]? links = LinkCenter.SavedFile.Read();
+            string clearLinks = LinkCenter.SavedFile.Plain;
             var saved = new List<(string Service, string Account)>();
             try
             {
+                // The list of open links first: the sealed list is removed below, so a list
+                // that cannot be written in clear form stops the change.
+                if (links is not null) SealedFile.WritePrivate(clearLinks, links);
                 foreach (var (name, value) in secrets)
                 {
                     int slash = name.IndexOf('/');
@@ -134,23 +138,20 @@ public sealed partial class AppModel
                     saved.Add((name[..slash], name[(slash + 1)..]));
                 }
             }
-            catch (CredentialStore.Failure)
+            catch (Exception error) when (error is CredentialStore.Failure or IOException or UnauthorizedAccessException)
             {
-                // The lock stays on: no clear copy stays in the Credential Manager.
+                // The lock stays on: no clear copy stays in the Credential Manager or on disk.
                 foreach (var (service, account) in saved)
                 {
                     try { CredentialStore.Delete(account, service); }
                     catch (CredentialStore.Failure) { }
                 }
-                throw;
+                AppPaths.RemoveAll(clearLinks);
+                AppPaths.RemoveAll(clearLinks + ".tmp");
+                if (error is CredentialStore.Failure) throw;
+                throw new IOException("MegaGlass could not write the list of open links. The app lock stays on.", error);
             }
             Settings.UseClear();
-            if (links is not null)
-            {
-                try { SealedFile.WritePrivate(LinkCenter.SavedFile.Plain, links); }
-                catch (IOException) { }
-                catch (UnauthorizedAccessException) { }
-            }
             // The sealed files go before the vault: a vault that is gone while they stay looks
             // like a removed key file. (A turn-off that stops in the middle leaves the lock on:
             // the next unlock takes the Credential Manager items back into the sealed file.)
@@ -221,9 +222,11 @@ public sealed partial class AppModel
             try
             {
                 Secrets.Shared.Adopt(leftovers);
-                // The sealed file has them now.
+                // The sealed file has them now. Only the items that were read: an item that the
+                // Credential Manager did not give stays for the next unlock.
                 foreach (var (service, account) in SecretItems())
                 {
+                    if (!leftovers.ContainsKey(service + "/" + account)) continue;
                     try { CredentialStore.Delete(account, service); }
                     catch (CredentialStore.Failure) { }
                 }
@@ -233,8 +236,30 @@ public sealed partial class AppModel
                 // The clear copies stay until the sealed file takes them.
             }
         }
-        // The sealed list of open links is the one that counts.
-        AppPaths.RemoveAll(LinkCenter.SavedFile.Plain);
+        FinishLinkMigration(LinkCenter.SavedFile);
+    }
+
+    /// The sealed list of open links is the one that counts. With no sealed list (the lock was
+    /// turned on, and the app stopped before it sealed the list), the clear list is sealed. No
+    /// clear copy stays, also not the temporary file of a write that did not end.
+    internal static void FinishLinkMigration(SealedFile links)
+    {
+        AppPaths.RemoveAll(links.Plain + ".tmp");
+        if (!File.Exists(links.Plain)) return;
+        if (!File.Exists(links.Sealed))
+        {
+            try
+            {
+                // This write removes the clear file.
+                links.Write(File.ReadAllBytes(links.Plain));
+                return;
+            }
+            catch (Exception error) when (error is VaultException or IOException or UnauthorizedAccessException)
+            {
+                // It cannot be read: it cannot be kept.
+            }
+        }
+        AppPaths.RemoveAll(links.Plain);
     }
 
     /// For a forgotten app password, before any model exists: removes the app lock and all the

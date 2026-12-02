@@ -76,8 +76,7 @@ public sealed partial class PreviewWindow
 
     private MediaPlayer? player;
     private Playback? playback;
-    /// This window counts in AppModel.StreamingClients.
-    private bool isStreaming;
+    /// The engines whose local server this window uses: it counts for each in AppModel.StreamingEngines.
     private readonly HashSet<MegaEngine> streamedEngines = [];
     private bool playingElsewhere;
     /// Playing, or waiting to play (not paused).
@@ -108,7 +107,10 @@ public sealed partial class PreviewWindow
         }
         if (routes.Count == 0 || await Address(routes[0], token) is not { } url)
         {
-            if (!Stale(token)) ShowFailed("The local stream did not start.");
+            if (Stale(token)) return;
+            // Nothing plays: this window does not keep the server.
+            ReleaseStream();
+            ShowFailed("The local stream did not start.");
             return;
         }
         // The window went on to another file while the server made the address.
@@ -137,26 +139,38 @@ public sealed partial class PreviewWindow
     {
         // A closed window released the server: a late step of its load must not start it again.
         if (Stale(token)) return null;
-        if (!isStreaming)
+        if (streamedEngines.Add(route.Engine))
         {
-            isStreaming = true;
-            app.StreamingClients++;
+            app.StreamingEngines[route.Engine] = app.StreamingEngines.GetValueOrDefault(route.Engine) + 1;
         }
-        streamedEngines.Add(route.Engine);
         return await StreamServer.Link(route.Engine, route.Node);
     }
 
-    /// The local server runs only while a window plays media: it serves decrypted data.
+    /// The local server of an engine runs only while a window plays media from it: it serves
+    /// decrypted data. This window lets go of the servers that it used (of the account, of a
+    /// link, or both); each one stops when no other window uses it.
     private void ReleaseStream()
     {
-        if (!isStreaming) return;
-        isStreaming = false;
-        app.StreamingClients--;
-        if (app.StreamingClients > 0) return;
-        app.StreamingClients = 0;
-        // This window can have used the server of the account and of a link.
-        StreamServer.Stop([app.Engine, .. app.Links.Sessions.Select(s => s.Engine).OfType<MegaEngine>(), .. streamedEngines]);
+        if (streamedEngines.Count == 0) return;
+        var unused = new List<MegaEngine>();
+        foreach (var engine in streamedEngines)
+        {
+            int left = app.StreamingEngines.GetValueOrDefault(engine) - 1;
+            if (left > 0)
+            {
+                app.StreamingEngines[engine] = left;
+                continue;
+            }
+            app.StreamingEngines.Remove(engine);
+            unused.Add(engine);
+        }
         streamedEngines.Clear();
+        // No window streams: every server stops, also one that no count knows.
+        if (app.StreamingEngines.Count == 0)
+        {
+            unused = [app.Engine, .. app.Links.Sessions.Select(s => s.Engine).OfType<MegaEngine>(), .. unused];
+        }
+        if (unused.Count > 0) StreamServer.Stop(unused);
     }
 
     /// Plays a stream. When the player fails, or does not open the stream in 12 s, the window
@@ -173,12 +187,14 @@ public sealed partial class PreviewWindow
         if (isActive) StageHost.Focus(FocusState.Programmatic);
         Open(playback, start, token).Forget();
         PlayWhenLoadingKeepsUp(playback, token).Forget();
-        bool patient = false;
+        // A stream that gives data while the player still opens it gets more time, but not
+        // without end: a player that never answers must not leave the ring turning.
+        int patience = 0;
         while (!Stale(token) && this.playback == playback)
         {
             if (playback.Status == PlaybackStatus.Unknown)
             {
-                await Task.WhenAny(playback.Settled, Task.Delay(patient ? Timeout.InfiniteTimeSpan : TimeSpan.FromSeconds(12), token));
+                await Task.WhenAny(playback.Settled, Task.Delay(TimeSpan.FromSeconds(patience > 0 ? 60 : 12), token));
             }
             // Also later: the transfer limit can end in the middle of a video.
             if (playback.Status == PlaybackStatus.Ready) await Task.WhenAny(playback.Failed, Task.Delay(Timeout.InfiniteTimeSpan, token));
@@ -193,10 +209,10 @@ public sealed partial class PreviewWindow
                 await Play(other, working, [.. routes.Where(r => !r.Is(route))], position, token);
                 return;
             }
-            if (check.Route is not null && playback.Status == PlaybackStatus.Unknown)
+            if (check.Route is not null && playback.Status == PlaybackStatus.Unknown && patience < 2)
             {
                 // The stream gives data and the player still opens it: a slow start.
-                patient = true;
+                patience++;
                 continue;
             }
             // With data but no picture, Windows cannot play the file; another player can.
@@ -208,7 +224,8 @@ public sealed partial class PreviewWindow
                 if (!giving.Is(route) || !giving.Is(ExternalOrder(routes)[0])) stream = (await ExternalStream(routes, token)).Stream ?? stream;
             }
             if (Stale(token) || this.playback != playback) return;
-            string failure = playback.Failure ?? FormatFailure(0, null, null);
+            string failure = playback.Failure
+                ?? (playback.Status == PlaybackStatus.Unknown ? "The player did not open the stream in time." : FormatFailure(0, null, null));
             StopPlayer();
             ShowCannotPlay(check.Route is null ? check.Reason : failure + KeyNote(stream?.Route), stream?.Url);
             return;
@@ -233,30 +250,38 @@ public sealed partial class PreviewWindow
             return;
         }
         if (Stale(token) || this.playback != playback) return;
-        var media = start > TimeSpan.Zero ? new MediaPlaybackItem(playback.Source, start) : new MediaPlaybackItem(playback.Source);
-        Describe(media);
-        if (UnsupportedTracks(media) is { } problem)
+        try
         {
-            playback.Fail(problem);
-            return;
-        }
-        NoteSilentVideo(media);
-        // Tracks can also arrive when the player loads the stream.
-        void Recheck()
-        {
-            if (this.playback == playback && playback.Status == PlaybackStatus.Ready && UnsupportedTracks(media) is { } late)
+            var media = start > TimeSpan.Zero ? new MediaPlaybackItem(playback.Source, start) : new MediaPlaybackItem(playback.Source);
+            Describe(media);
+            if (UnsupportedTracks(media) is { } problem)
             {
-                playback.Fail(late);
+                playback.Fail(problem);
+                return;
             }
+            NoteSilentVideo(media);
+            // Tracks can also arrive when the player loads the stream.
+            void Recheck()
+            {
+                if (this.playback == playback && playback.Status == PlaybackStatus.Ready && UnsupportedTracks(media) is { } late)
+                {
+                    playback.Fail(late);
+                }
+            }
+            media.VideoTracksChanged += (_, _) => MainThread.Post(Recheck);
+            media.AudioTracksChanged += (_, _) => MainThread.Post(Recheck);
+            var player = EnsurePlayer();
+            wantsToPlay = true;
+            player.Source = media;
+            player.Play();
+            MediaRing.IsActive = false;
+            playback.Ready();
         }
-        media.VideoTracksChanged += (_, _) => MainThread.Post(Recheck);
-        media.AudioTracksChanged += (_, _) => MainThread.Post(Recheck);
-        var player = EnsurePlayer();
-        wantsToPlay = true;
-        player.Source = media;
-        player.Play();
-        MediaRing.IsActive = false;
-        playback.Ready();
+        catch (Exception error)
+        {
+            // The stream opened, but the player did not take it: the wait in Play must end.
+            if (this.playback == playback) playback.Fail(FormatFailure(error.HResult, null, null));
+        }
     }
 
     /// The name in the media overlay of Windows (the volume keys, the taskbar).
@@ -519,9 +544,12 @@ public sealed partial class PreviewWindow
         int hresult = args.ExtendedErrorCode?.HResult ?? 0;
         var error = args.Error;
         string? message = args.ErrorMessage;
+        // The playback of now: when the call below runs, the window can show another file, and
+        // this failure is not the failure of that one.
+        var failed = playback;
         MainThread.Post(() =>
         {
-            if (playback is { Status: PlaybackStatus.Ready } current) current.Fail(FormatFailure(hresult, error, message));
+            if (failed is { Status: PlaybackStatus.Ready } && ReferenceEquals(playback, failed)) failed.Fail(FormatFailure(hresult, error, message));
         });
     }
 
@@ -609,6 +637,8 @@ public sealed partial class PreviewWindow
             actions.Add(new("Choose a player…", () => PlayElsewhere(stream, choose: true).Forget()));
         }
         if (CanDownload) actions.Add(new("Download", DownloadShown, Primary: stream is null));
+        // No stream for another player: this window does not keep the local server.
+        if (stream is null) ReleaseStream();
         ShowCard(shown, playingElsewhere ? CardMessage.Text : message, actions);
     }
 

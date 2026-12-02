@@ -80,17 +80,19 @@ public static class LocalFileSafety
 
     /// Marks a downloaded file as from the internet, as a browser does (the Mark of the Web):
     /// SmartScreen and Office then check it before it runs or opens. No origin URL: a link
-    /// holds its key.
-    public static void MarkOfTheWeb(string path)
+    /// holds its key. False when the file has no mark after the call.
+    public static bool MarkOfTheWeb(string path)
     {
         try
         {
-            if (!File.Exists(path)) return;
+            if (!File.Exists(path)) return false;
             File.WriteAllText(path + ":Zone.Identifier", "[ZoneTransfer]\r\nZoneId=3\r\n", Encoding.ASCII);
+            return true;
         }
         catch (Exception)
         {
             // A file system without alternate data streams (FAT, exFAT, some network shares).
+            return false;
         }
     }
 

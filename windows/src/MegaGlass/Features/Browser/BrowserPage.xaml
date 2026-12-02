@@ -367,6 +367,7 @@
                 <ProgressRing
                     x:Name="LoadingRing"
                     Grid.Row="1"
+                    AutomationProperties.Name="Loading items"
                     Width="40"
                     Height="40"
                     IsActive="False"

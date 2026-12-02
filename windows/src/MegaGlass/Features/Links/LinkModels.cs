@@ -199,6 +199,13 @@ public sealed partial class LinkSession : ObservableObject
         catch (Exception error)
         {
             if (Stopped()) return;
+            // The engine of a folder link that did not open stops: it must not count as a
+            // running engine, or keep its connections. A new attempt starts a new one.
+            if (Engine is { } failed)
+            {
+                Engine = null;
+                suspending = StopEngine(failed, suspending);
+            }
             FailureMessage = error is MegaFailure { Code: MegaError.Incomplete }
                 ? "The link has no decryption key. Open the link again with its key (the part after #)."
                 : error.Message;
@@ -217,7 +224,7 @@ public sealed partial class LinkSession : ObservableObject
         if (closed) return;
         try
         {
-            // The SDK decrypts the link on this PC: a failure is a wrong password (or a damaged link).
+            // The SDK decrypts the link on this PC: a key error is a wrong password.
             var request = await account.DecryptLink(resolvedLink, password);
             if (closed || cancellation.IsCancellationRequested) return;
             if (request.Text is not { Length: > 0 } plain) throw new MegaFailure(MegaError.Key, "The password is not correct.");
@@ -227,12 +234,23 @@ public sealed partial class LinkSession : ObservableObject
             // Not "Wrong password" while it opens, or when it does not open.
             Title = Kind == LinkKind.Folder ? "Folder link" : "File link";
         }
-        catch (Exception)
+        catch (MegaFailure error) when (error.Code == MegaError.Key)
         {
             if (closed) return;
             State = LinkState.NeedsPassword;
             Title = "Wrong password";
             PasswordRejected = true;
+            return;
+        }
+        catch (Exception error)
+        {
+            // Not a wrong password (a damaged link, an engine that stopped): the reason shows.
+            if (closed || cancellation.IsCancellationRequested) return;
+            PasswordRejected = false;
+            FailureMessage = error is MegaFailure { Code: MegaError.Args }
+                ? "The link is damaged: MEGA cannot read it. Copy the full link again."
+                : error.Message;
+            State = LinkState.Failed;
             return;
         }
         await Open(account, workerThreads, cancellation);

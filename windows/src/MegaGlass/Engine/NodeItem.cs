@@ -42,7 +42,12 @@ public sealed record NodeItem
     /// A hash of the MEGA fingerprint (size, content samples, date). Equal: the same file. 0: none.
     public ulong Fingerprint { get; init; }
 
-    public string FileExtension => Path.GetExtension(Name).TrimStart('.').ToLowerInvariant();
+    public string FileExtension => ExtensionOf(Name);
+
+    /// The extension that the file has on this PC, in lower case and with no dot. Windows
+    /// removes the dots and spaces at the end of a name: "setup.exe." is saved as "setup.exe",
+    /// so it is a program here too, not a file with no type.
+    public static string ExtensionOf(string name) => Path.GetExtension(name.TrimEnd('.', ' ')).TrimStart('.').ToLowerInvariant();
     public bool IsShared => IsOutShare || IsInShare;
     public string SizeText => IsFolder && Size <= 0 ? "–" : Format.Bytes(Size);
     public string ModifiedText => Format.Date(Modified);
@@ -51,7 +56,7 @@ public sealed record NodeItem
                                 ulong fingerprint = 0)
     {
         string clean = LocalFileSafety.DisplayName(name);
-        string ext = Path.GetExtension(clean).TrimStart('.').ToLowerInvariant();
+        string ext = ExtensionOf(clean);
         var kind = isFolder ? FileKind.Folder : FileKinds.Of(ext);
         var date = modified ?? DateTimeOffset.MinValue;
         return new NodeItem
@@ -65,7 +70,7 @@ public sealed record NodeItem
     {
         string name = LocalFileSafety.DisplayName(Native.Utf8(info.Name) ?? "Untitled");
         bool folder = (info.Flags & Native.NodeFolder) != 0;
-        string ext = Path.GetExtension(name).TrimStart('.').ToLowerInvariant();
+        string ext = ExtensionOf(name);
         var kind = folder ? FileKind.Folder : FileKinds.Of(ext);
         var created = Format.FromUnix(info.Created);
         return new NodeItem

@@ -36,7 +36,7 @@ public sealed class MegaFailure : Exception
         MegaError.Args => "The request is not valid.",
         MegaError.Again or MegaError.RateLimit or MegaError.TempUnavail => "The server is busy. Try again in a moment.",
         MegaError.Expired => "This link or item has expired.",
-        MegaError.NoEnt => "The item does not exist or the email or password is incorrect.",
+        MegaError.NoEnt => "The item does not exist.",
         MegaError.Access => "You do not have access to this item.",
         MegaError.Exist => "An item with this name already exists.",
         MegaError.Incomplete => "The account setup is not complete.",
@@ -96,7 +96,6 @@ public sealed class RequestResult
     public string? Text { get; init; }
     public string? Name { get; init; }
     public string? Email { get; init; }
-    public string? SessionKey { get; init; }
     public long Number { get; init; }
     public bool Flag { get; init; }
     public int ParamType { get; init; }
@@ -116,7 +115,6 @@ public sealed class RequestResult
             Text = Native.Utf8(Native.mg_request_text(request)),
             Name = Native.Utf8(Native.mg_request_name(request)),
             Email = Native.Utf8(Native.mg_request_email(request)),
-            SessionKey = Native.Utf8(Native.mg_request_session_key(request)),
             Number = Native.mg_request_number(request),
             Flag = Native.mg_request_flag(request) != 0,
             ParamType = Native.mg_request_param_type(request),

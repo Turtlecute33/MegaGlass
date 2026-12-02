@@ -44,7 +44,18 @@ internal sealed class SdkSessionAuthentication(MegaEngine engine) : ISessionAuth
 {
     public string? Email => engine.MyEmailNow;
     public Task Restore(string token) => engine.FastLogin(token);
-    public Task Login(string email, string password, string? code) => engine.Login(email, password, code);
+    public async Task Login(string email, string password, string? code)
+    {
+        try
+        {
+            await engine.Login(email, password, code);
+        }
+        catch (MegaFailure error) when (error.Code == MegaError.NoEnt)
+        {
+            // MEGA gives "not found" for an unknown account and for a wrong password.
+            throw new MegaFailure(MegaError.NoEnt, "The email or password is incorrect.");
+        }
+    }
     public Task FetchNodes(Action<long, long> progress) => engine.FetchNodes(progress);
     public Task Logout() => RequestTimeout.Run(TimeSpan.FromSeconds(10), _ => engine.Logout());
     public Task LocalLogout() => RequestTimeout.Run(TimeSpan.FromSeconds(10), _ => engine.LocalLogout());
@@ -100,6 +111,9 @@ public sealed partial class Session : ObservableObject
     [ObservableProperty] public partial string? DisplayName { get; private set; }
     [ObservableProperty] public partial AccountSummary? Account { get; private set; }
     [ObservableProperty] public partial bool? TwoFactorEnabled { get; private set; }
+    /// The last check of two-factor authentication got no answer (no network): TwoFactorEnabled
+    /// is null, and no check runs. The account page offers to try again.
+    [ObservableProperty] public partial bool TwoFactorCheckFailed { get; private set; }
     [ObservableProperty] public partial string? StartupMessage { get; set; }
     [ObservableProperty] public partial bool IsSigningOut { get; private set; }
     [ObservableProperty] public partial Guid Generation { get; private set; } = Guid.NewGuid();
@@ -242,7 +256,10 @@ public sealed partial class Session : ObservableObject
             authenticating = false;
         }
         // Only a login that loaded the account is remembered for the next launch.
-        if (await EngineQueue.Run(authentication.DumpSession) is { } token)
+        string? token = await EngineQueue.Run(authentication.DumpSession);
+        // A logout that started meanwhile removed the saved login: this token must not come back.
+        if (generation != Generation || IsSigningOut) return;
+        if (token is not null)
         {
             // Failure to remember a session must be visible, but need not lose a login.
             try { credentials.Save(token); } catch (Exception error) { OnError?.Invoke(error); }
@@ -331,6 +348,7 @@ public sealed partial class Session : ObservableObject
         DisplayName = null;
         Account = null;
         TwoFactorEnabled = null;
+        TwoFactorCheckFailed = false;
         IsGuest = false;
         Phase = SessionPhase.SignedOut;
         OnSignedOut?.Invoke();
@@ -412,9 +430,11 @@ public sealed partial class Session : ObservableObject
         if (Email is not { } email || !IsSignedIn || IsSigningOut) return;
         var generation = Generation;
         bool? enabled = null;
+        TwoFactorCheckFailed = false;
         try { enabled = (await Engine.MultiFactorCheck(email)).Flag; } catch (Exception) { }
         if (generation != Generation || !IsSignedIn || IsSigningOut) return;
         TwoFactorEnabled = enabled;
+        TwoFactorCheckFailed = enabled is null;
     }
 
     /// The shared secret for the authenticator app.

@@ -320,14 +320,33 @@ public sealed partial class BypassCenter : ObservableObject
 
     // MARK: Queue
 
+    /// The most links that wait or run: a page or another app can send links without end, and
+    /// each one is a request to third-party services.
+    public const int QueueLimit = 200;
+
     public void Enqueue(IReadOnlyList<string> links)
     {
         if (shutDown) return;
         var known = Jobs.Where(j => !j.IsFinished).Select(j => j.Link).ToHashSet();
+        int left = QueueLimit - known.Count;
+        bool full = false;
         // A link to this PC or the local network never goes to a third-party service.
         foreach (var link in links)
         {
-            if (PublicAddress.Allows(link) && known.Add(link)) Jobs.Add(new BypassJob(link));
+            if (!PublicAddress.Allows(link) || known.Contains(link)) continue;
+            if (left <= 0)
+            {
+                full = true;
+                break;
+            }
+            known.Add(link);
+            left--;
+            Jobs.Add(new BypassJob(link));
+        }
+        if (full)
+        {
+            OnError?.Invoke(new InvalidOperationException($"Bypass keeps at most {QueueLimit} links that are not done. The other links were not added."),
+                            "Too many links for Bypass");
         }
         StartIfNeeded();
     }
@@ -606,6 +625,13 @@ public sealed partial class BypassCenter : ObservableObject
     /// The API services, then the web services.
     private async Task<List<string>> ViaServices(string link, BypassJob job, int depth, List<BypassProvider> assist, CancellationToken token)
     {
+        // Also a result of a service or of a page: an address of this PC or the local network
+        // never goes to a third-party service.
+        if (!PublicAddress.Allows(link))
+        {
+            job.Attempts.Add("The address is not on the internet: no service gets it");
+            return [];
+        }
         var apis = Providers.Where(p => IsEnabled(p) && p.IsAPI && !p.WithYouOnly && p.Supports(link)).ToList();
         var links = await ViaAPIs(apis, link, job, depth, assist, token);
         if (links.Count > 0 || depth > PageDepth || !usesWebViews) return links;
@@ -968,6 +994,8 @@ public sealed partial class BypassCenter : ObservableObject
         {
             var redirects = new RedirectGuard(api.KeyHeader);
             var reply = await ReadReply(session, request, redirects, limit.Token);
+            // A redirect to a MEGA link stops there (see RedirectGuard): the link is the answer.
+            if (redirects.MegaLink is { } mega) return new Outcome.Result(mega);
             return await Task.Run(() => OutcomeOf(reply));
         }
         catch (OperationCanceledException) when (!token.IsCancellationRequested)

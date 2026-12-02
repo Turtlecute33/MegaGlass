@@ -12,6 +12,9 @@ public static class Pasteboard
 {
     /// The clipboard sequence number after the app's last copy.
     public static uint OwnSequenceNumber { get; private set; }
+    /// A paste command reads at most this much text: more is not a list of links, and the app
+    /// would hold a second copy of it in memory.
+    public const int MaxPasteLength = 2_000_000;
 
     /// True when the text is on the clipboard. Call it on the UI thread: the clipboard window of
     /// the app owns the copy.
@@ -27,10 +30,16 @@ public static class Pasteboard
             if (copied)
             {
                 // The markers of Windows: no clipboard history, no cloud clipboard, and
-                // clipboard managers leave the copy alone.
-                ClipboardNative.SetDword(ClipboardNative.ExcludeFromMonitors, 0);
-                ClipboardNative.SetDword(ClipboardNative.CanIncludeInHistory, 0);
-                ClipboardNative.SetDword(ClipboardNative.CanUploadToCloud, 0);
+                // clipboard managers leave the copy alone. All three, or no copy: a link with
+                // its key must not go to the history or the cloud because a marker failed.
+                bool marked = ClipboardNative.SetDword(ClipboardNative.ExcludeFromMonitors, 0);
+                marked &= ClipboardNative.SetDword(ClipboardNative.CanIncludeInHistory, 0);
+                marked &= ClipboardNative.SetDword(ClipboardNative.CanUploadToCloud, 0);
+                if (!marked)
+                {
+                    ClipboardNative.EmptyClipboard();
+                    copied = false;
+                }
             }
         }
         finally
@@ -41,12 +50,13 @@ public static class Pasteboard
         return copied;
     }
 
-    /// The text on the clipboard, or null. Off the UI thread: the app that copied can render the
-    /// text only now, and a slow app must not stop this one.
+    /// The text on the clipboard; null when there is none, or more than `MaxPasteLength`
+    /// characters. Off the UI thread: the app that copied can render the text only now, and a
+    /// slow app must not stop this one.
     public static Task<string?> ReadText() => Task.Run(() =>
     {
         if (!ClipboardNative.Open(0)) return null;
-        try { return ClipboardNative.ReadText(int.MaxValue / 2); }
+        try { return ClipboardNative.ReadText(MaxPasteLength); }
         finally { ClipboardNative.CloseClipboard(); }
     });
 }
@@ -270,20 +280,24 @@ internal static unsafe partial class ClipboardNative
         return false;
     }
 
-    public static void SetDword(uint format, uint value)
+    /// True when the value is on the open clipboard.
+    public static bool SetDword(uint format, uint value)
     {
-        if (format == 0) return;
+        if (format == 0) return false;
         nint memory = GlobalAlloc(0x0002, sizeof(uint));
-        if (memory == 0) return;
+        if (memory == 0) return false;
         uint* target = (uint*)GlobalLock(memory);
         if (target == null)
         {
             GlobalFree(memory);
-            return;
+            return false;
         }
         *target = value;
         GlobalUnlock(memory);
-        if (SetClipboardData(format, memory) == 0) GlobalFree(memory);
+        // The clipboard owns the memory after a success.
+        if (SetClipboardData(format, memory) != 0) return true;
+        GlobalFree(memory);
+        return false;
     }
 
     /// A copy that its app marks as secret (password managers) or as not for clipboard

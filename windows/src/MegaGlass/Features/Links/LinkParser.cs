@@ -28,6 +28,9 @@ public static partial class LinkParser
         {
             // The query goes; the key after it stays.
             string link = Query().Replace(match.Value, "", 1);
+            // The pattern takes any case, but the rest of the app (and MEGA) reads "file/",
+            // "folder/", "#F!" and "#P!" in one case only. Handles and keys keep their case.
+            link = PathStart().Replace(link, m => m.Value[0] == '#' ? m.Value.ToUpperInvariant() : m.Value.ToLowerInvariant(), 1);
             if (link.StartsWith("mega://", StringComparison.OrdinalIgnoreCase))
             {
                 link = "https://mega.nz/" + link["mega://".Length..];
@@ -49,9 +52,10 @@ public static partial class LinkParser
         var start = PathStart().Match(link);
         if (!start.Success) return link;
         string path = link[start.Index..];
+        if (start.Value[0] != '#') return start.Value.ToLowerInvariant() + path[start.Length..];
         foreach (var (old, form) in OldForms)
         {
-            if (!path.StartsWith(old, StringComparison.Ordinal)) continue;
+            if (!path.StartsWith(old, StringComparison.OrdinalIgnoreCase)) continue;
             string rest = path[old.Length..];
             int bang = rest.IndexOf('!');
             return bang < 0 ? form + rest : form + rest[..bang] + "#" + rest[(bang + 1)..];
@@ -65,7 +69,7 @@ public static partial class LinkParser
         => link.Contains("/folder/", StringComparison.OrdinalIgnoreCase) || link.Contains("#f!", StringComparison.OrdinalIgnoreCase)
             ? LinkKind.Folder : LinkKind.File;
 
-    public static bool IsPasswordProtected(string link) => link.Contains("#P!", StringComparison.Ordinal);
+    public static bool IsPasswordProtected(string link) => link.Contains("#P!", StringComparison.OrdinalIgnoreCase);
 }
 
 /// Sorts text from any source (clipboard, mega:// links, drag and drop, the browser router) into
@@ -80,7 +84,9 @@ public static partial class LinkSorter
 
         public void Add(Result other)
         {
-            foreach (var link in other.Mega.ToList()) if (!Mega.Contains(link)) Mega.Add(link);
+            // The same file in another form of its link (old and new form, another host) counts once.
+            var known = Mega.Select(LinkParser.Identity).ToHashSet(StringComparer.Ordinal);
+            foreach (var link in other.Mega.ToList()) if (known.Add(LinkParser.Identity(link))) Mega.Add(link);
             foreach (var link in other.Protected.ToList()) if (!Protected.Contains(link)) Protected.Add(link);
         }
     }

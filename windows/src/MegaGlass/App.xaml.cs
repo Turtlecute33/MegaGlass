@@ -37,6 +37,7 @@ public partial class App : Application
     private AppSettings? startSettings;
     /// Links from other apps that came while the app was locked.
     private readonly List<Uri> waiting = [];
+    private const int WaitingLimit = 1000;
 
     public App()
     {
@@ -66,6 +67,8 @@ public partial class App : Application
             // the engine opens its databases as soon as it is made. Also at a start with no window.
             // The removal of clear text needs no key: it does not wait for the unlock.
             AppPaths.RemoveClearData();
+            // A write of the clear list of open links that did not end (the links have their keys).
+            AppPaths.RemoveAll(LinkCenter.SavedFile.Plain + ".tmp");
             ShowUnlockWindow();
             Receive(urls, fromOtherLaunch: false);
             // One more time, a moment later: a part of the last copy that ends late (a web view
@@ -130,6 +133,12 @@ public partial class App : Application
         {
             if (started || quitting) return;
             quitting = true;
+            // The second removal of clear text did not run yet: it runs now, not never.
+            if (cleanupTimer is { IsRunning: true } timer)
+            {
+                timer.Stop();
+                AppPaths.RemoveClearData();
+            }
             Exit();
         };
         window.Activate();
@@ -210,7 +219,16 @@ public partial class App : Application
             }
         }
         if (!incoming.IsEmpty || empty) Model.ReceiveFromOtherApp(incoming);
-        if (forward.Count > 0) BrowserRouter.Forward(forward, Model.Settings);
+        if (forward.Count > 0)
+        {
+            BrowserRouter.Forward(forward, Model.Settings, () => MainThread.Post(() =>
+            {
+                Model.Alert = new AlertItem("The link did not open",
+                    "MegaGlass could not start your web browser for a link that is not for MegaGlass. "
+                    + "Choose the browser for other links in the settings, or choose another default browser in Windows.");
+                ShowMainWindow();
+            }));
+        }
     }
 
     /// Locked: your list of protector hosts is sealed, so the default list decides. Links for
@@ -223,7 +241,8 @@ public partial class App : Application
         {
             string scheme = url.Scheme.ToLowerInvariant();
             bool forApp = scheme == "mega" || ((scheme == "http" || scheme == "https") && !LinkSorter.Incoming(url, hosts).IsEmpty);
-            if (forApp) waiting.Add(url);
+            // A page can send links without end while the app waits for the password.
+            if (forApp) { if (waiting.Count < WaitingLimit) waiting.Add(url); }
             else forward.Add(url);
         }
         if (forward.Count > 0 && startSettings is not null) BrowserRouter.Forward(forward, startSettings);

@@ -238,8 +238,9 @@ public static unsafe partial class BrowserRouter
     }
 
     /// Opens the addresses in the browser of `Target`, each as one argument of its command: the
-    /// shell does not read the address.
-    public static void Forward(IReadOnlyList<Uri> urls, AppSettings settings)
+    /// shell does not read the address. `onFailure`: no browser, or it did not start (called
+    /// once, not on the UI thread): the link must not vanish with no sign.
+    public static void Forward(IReadOnlyList<Uri> urls, AppSettings settings, Action? onFailure = null)
     {
         if (urls.Count == 0) return;
         string saved = settings.ForwardBrowser, previous = settings.PreviousBrowser;
@@ -249,25 +250,30 @@ public static unsafe partial class BrowserRouter
             if (browser is null)
             {
                 Debug.WriteLine("Forward: no browser");
+                onFailure?.Invoke();
                 return;
             }
-            foreach (var url in urls) Launch(browser.Command, url);
+            bool failed = false;
+            foreach (var url in urls) failed |= !Launch(browser.Command, url);
+            if (failed) onFailure?.Invoke();
         }).Forget();
     }
 
-    private static void Launch(string command, Uri url)
+    private static bool Launch(string command, Uri url)
     {
-        if (Split(command, Address(url)) is not { } start) return;
+        if (Split(command, Address(url)) is not { } start) return false;
         try
         {
             var info = new ProcessStartInfo(start.Program) { UseShellExecute = false };
             foreach (string argument in start.Arguments) info.ArgumentList.Add(argument);
             if (Path.GetDirectoryName(start.Program) is { Length: > 0 } folder) info.WorkingDirectory = folder;
             Process.Start(info)?.Dispose();
+            return true;
         }
         catch (Exception error) when (error is System.ComponentModel.Win32Exception or InvalidOperationException or IOException)
         {
             Debug.WriteLine($"Forward: {error}");
+            return false;
         }
     }
 

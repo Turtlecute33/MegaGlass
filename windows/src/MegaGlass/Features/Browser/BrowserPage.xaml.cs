@@ -495,11 +495,26 @@ public sealed partial class BrowserPage : UserControl
         Placeholder.Visibility = placeholder ? Visibility.Visible : Visibility.Collapsed;
         LoadingRing.Visibility = ring ? Visibility.Visible : Visibility.Collapsed;
         LoadingRing.IsActive = ring;
+        AnnounceState(placeholder ? PlaceholderTitle.Text : "", placeholder ? PlaceholderMessage.Text : "");
         // The header stays with an empty list, as File Explorer's does.
         ListHeader.Visibility = showingGrid || failed ? Visibility.Collapsed : Visibility.Visible;
         ItemList.Visibility = !showingGrid && !failed ? Visibility.Visible : Visibility.Collapsed;
         ItemGrid.Visibility = showingGrid && !failed ? Visibility.Visible : Visibility.Collapsed;
     }
+
+    /// The focus stays in the list when the message over it changes ("This folder is empty",
+    /// an error): Narrator reads a changed text only when the app sends it.
+    private void AnnounceState(string title, string message)
+    {
+        string text = title.Length == 0 || message.Length == 0 ? title : title + ". " + message;
+        if (text == announcedState) return;
+        announcedState = text;
+        if (text.Length == 0) return;
+        var peer = FrameworkElementAutomationPeer.FromElement(PlaceholderTitle) ?? FrameworkElementAutomationPeer.CreatePeerForElement(PlaceholderTitle);
+        peer?.RaiseNotificationEvent(AutomationNotificationKind.Other, AutomationNotificationProcessing.MostRecent, text, "MegaGlass.Browser.State");
+    }
+
+    private string announcedState = "";
 
     private void ShowEmptyState()
     {
@@ -555,11 +570,14 @@ public sealed partial class BrowserPage : UserControl
 
     private void UpdateSortIndicators()
     {
-        foreach (var (key, arrow) in new[] { (SortKey.Name, NameArrow), (SortKey.Modified, ModifiedArrow), (SortKey.Kind, KindArrow), (SortKey.Size, SizeArrow) })
+        foreach (var (key, arrow, header) in new[] { (SortKey.Name, NameArrow, NameHeader), (SortKey.Modified, ModifiedArrow, ModifiedHeader),
+                                                     (SortKey.Kind, KindArrow, KindHeader), (SortKey.Size, SizeArrow, SizeHeader) })
         {
             bool sorted = key == model.SortKey;
             arrow.Visibility = sorted ? Visibility.Visible : Visibility.Collapsed;
             arrow.Glyph = model.Ascending ? BrowserGlyphs.ChevronUp : BrowserGlyphs.ChevronDown;
+            // The arrow is a picture only: Narrator reads the order after the name of the column.
+            AutomationProperties.SetHelpText(header, !sorted ? "" : model.Ascending ? "Sorted, ascending" : "Sorted, descending");
         }
     }
 
@@ -649,6 +667,10 @@ public sealed partial class BrowserPage : UserControl
         UploadSpeed.Text = Format.Speed(transfers.UploadSpeed);
         UploadSlot.Opacity = transfers.UploadSpeed > 0 ? 1 : 0.4;
         TransferCount.Text = transfers.ActiveCount.ToString();
+        // What the button shows, for Narrator (after its name, when it gets the focus).
+        string help = (transfers.ActiveCount == 1 ? "1 transfer" : $"{transfers.ActiveCount} transfers")
+                      + $", download {DownloadSpeed.Text}, upload {UploadSpeed.Text}";
+        if (AutomationProperties.GetHelpText(TransferButton) != help) AutomationProperties.SetHelpText(TransferButton, help);
     }
 
     private void OnTransfersClick(object sender, RoutedEventArgs e) => app.TransfersRequested = true;
@@ -1197,7 +1219,8 @@ public sealed partial class BrowserPage : UserControl
         }
         catch (Exception error)
         {
-            System.Diagnostics.Debug.WriteLine($"Drop: {error.Message}");
+            // The drop was accepted: an upload that does not start must say so.
+            app.Show(error, "The upload did not start");
             return;
         }
         finally
@@ -1219,6 +1242,9 @@ public sealed partial class BrowserPage : UserControl
 /// Applies a new listing to the shown collection with few changes.
 internal static class ItemsDiff
 {
+    /// The most single changes of the shown collection for one reload.
+    public const int MaxChanges = 512;
+
     /// False when the changes are many or reorder items: the caller replaces the collection,
     /// which is faster than many moves.
     public static bool Apply(ObservableCollection<NodeItem> target, IReadOnlyList<NodeItem> source)
@@ -1237,7 +1263,9 @@ internal static class ItemsDiff
             kept++;
         }
         int changes = (target.Count - kept) + (source.Count - kept);
-        if (changes > Math.Max(64, source.Count / 4)) return false;
+        // Each change is one event of the collection, and moves the items after it: above a
+        // fixed number, also in a very large folder, one replacement is faster.
+        if (changes > Math.Min(Math.Max(64, source.Count / 4), MaxChanges)) return false;
         for (int i = target.Count - 1; i >= 0; i--)
         {
             if (!positions.ContainsKey(target[i].Id)) target.RemoveAt(i);

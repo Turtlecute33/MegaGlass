@@ -107,7 +107,12 @@ internal static partial class Program
         {
             string name = Path.GetFileName(folder);
             if (string.Equals(folder, target, StringComparison.OrdinalIgnoreCase) || running.Contains(Path.GetFullPath(folder))) continue;
-            if (name.StartsWith("app-", StringComparison.OrdinalIgnoreCase)) TryRemoveApp(root, folder);
+            if (name.StartsWith("app-", StringComparison.OrdinalIgnoreCase))
+            {
+                // Only a folder that is a copy of the app: one that this exe unpacked (its
+                // marker) or that has the app in it. Another folder with such a name stays.
+                if (File.Exists(Path.Combine(folder, Marker)) || File.Exists(Path.Combine(folder, "MegaGlass.exe"))) TryRemoveApp(root, folder);
+            }
             else if (name.StartsWith(".unpack-", StringComparison.Ordinal)) TryDelete(folder);
         }
     }

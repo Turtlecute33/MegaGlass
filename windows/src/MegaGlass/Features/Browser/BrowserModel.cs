@@ -232,6 +232,8 @@ public sealed partial class BrowserModel : ObservableObject
     {
         Location = target;
         RestoreView();
+        // The error of the place before is not an error of this one.
+        ErrorMessage = null;
         Items = [];
         itemIds = [];
         Crumbs = [];
@@ -310,6 +312,8 @@ public sealed partial class BrowserModel : ObservableObject
         {
             listing = listingProvider is not null ? await listingProvider(target, key, ascending)
                                                   : await ReadListing(Engine, target, key, ascending, RootTitle);
+            // A listing that nobody waits for is not sorted.
+            if (cancellation.IsCancellationRequested || serial != loadSerial) return;
             if (key.SortsInApp() || !EngineSorted(target))
             {
                 var unsorted = listing.Items;
@@ -407,6 +411,8 @@ public sealed partial class BrowserModel : ObservableObject
             return;
         }
         IsSearching = true;
+        // With no items to show, the page says that it searches, not "No results".
+        IsLoading = true;
         var cancel = searchCancel = new CancellationTokenSource();
         SearchAsync(serial, term, immediately, SortKey, Ascending, cancel.Token).Forget();
     }
@@ -439,14 +445,16 @@ public sealed partial class BrowserModel : ObservableObject
                 ulong? folder = CurrentFolder;
                 bool inFolderLink = IsFolderLink;
                 int order = key.EngineOrder(ascending);
-                results = await EngineQueue.Run<IReadOnlyList<NodeItem>>(() =>
+                var found = await EngineQueue.Run<IReadOnlyList<NodeItem>>(() =>
                 {
                     ulong? parent = folder;
                     if (parent is null && inFolderLink && source.RootHandleNow is var root && root != Native.InvalidHandle) parent = root;
                     // No folder: the Cloud Drive, Backups and incoming shares (not the Rubbish Bin).
-                    var items = source.SearchNow(term, parent, order, token);
-                    return key.SortsInApp() ? Sort(items, key, ascending) : items;
+                    return source.SearchNow(term, parent, order, token);
                 });
+                // Not on the engine thread: other reads wait for it.
+                bool sorts = key.SortsInApp() && !cancellation.IsCancellationRequested && !token.IsCancelled;
+                results = sorts ? await Task.Run(() => Sort(found, key, ascending)) : found;
             }
         }
         catch (Exception error) when (error is not OperationCanceledException)

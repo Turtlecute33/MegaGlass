@@ -139,10 +139,21 @@ public sealed partial class MainWindow : Window
 
     private async Task AskPendingLinks()
     {
-        if (showingPendingLinks || app.PendingLinks is not { } pending) return;
+        if (showingPendingLinks) return;
         showingPendingLinks = true;
         try
         {
+            while (app.PendingLinks is { } pending) await Ask(pending);
+        }
+        finally
+        {
+            showingPendingLinks = false;
+        }
+
+        async Task Ask(PendingLinks pending)
+        {
+            // Taken now: links that arrive while the question shows are the next question.
+            app.PendingLinks = null;
             int count = pending.Sorted.Mega.Count;
             string message = (pending.Source == LinkSource.Clipboard ? $"You copied {count} MEGA links." : $"Another app sent {count} MEGA links.")
                 + (count > LinkCenter.OpenLimit ? $" Only the first {LinkCenter.OpenLimit} open." : "");
@@ -155,12 +166,7 @@ public sealed partial class MainWindow : Window
                 DefaultButton = ContentDialogButton.Primary,
             };
             var result = await Dialogs.Show(dialog, Root.XamlRoot);
-            app.PendingLinks = null;
             if (result == ContentDialogResult.Primary) app.HandleIncoming(pending.Sorted, pending.Source, confirmed: true);
-        }
-        finally
-        {
-            showingPendingLinks = false;
         }
     }
 
