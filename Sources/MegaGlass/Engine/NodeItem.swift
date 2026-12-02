@@ -225,11 +225,13 @@ nonisolated enum Format {
         date == .distantPast ? "–" : date.formatted(date: .abbreviated, time: .shortened)
     }
 
-    /// Length of a video or audio file, as a player shows it: 4:05, 1:02:03.
-    static func playtime(_ seconds: Double) -> String {
+    /// Length of a video or audio file, as a player shows it: 4:05, 1:02:03. With `longest` (the
+    /// length of the file), a time in a file of one hour or more also shows the hours: 0:04:05.
+    static func playtime(_ seconds: Double, longest: Double = 0) -> String {
         guard seconds.isFinite, seconds >= 0, seconds < Double(Int.max) else { return "–" }
         let time = Duration.seconds(Int(seconds.rounded(.down)))
-        return time.formatted(.time(pattern: seconds >= 3600 ? .hourMinuteSecond : .minuteSecond))
+        let hours = max(seconds, longest.isFinite ? longest : 0) >= 3600
+        return time.formatted(.time(pattern: hours ? .hourMinuteSecond : .minuteSecond))
     }
 
     static func duration(_ seconds: Double) -> String {

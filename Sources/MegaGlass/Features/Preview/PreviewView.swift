@@ -8,11 +8,14 @@ import UniformTypeIdentifiers
 /// Preview window and media viewer. Video and audio stream through the engine's local
 /// HTTP server (127.0.0.1 only, and only for links it made), so playback starts at once.
 /// Other files are decrypted to a private cache folder and shown with Quick Look.
-/// Keys: pictures ← → go to the previous or next media file; video and audio ← → skip
-/// 10 s and show the bar for a moment; ⌥ or ⌘ + ← → go to the previous or next media file everywhere.
+/// Keys: pictures ← → go to the previous or next media file; video and audio ← → (and J L) skip
+/// 10 s and show the player's bar, and a held key moves a target in the bar that the player
+/// goes to at the release; Space plays and pauses, Esc ends full screen; ⌥ or ⌘ + ← → go to
+/// the previous or next media file everywhere.
 struct PreviewView: View {
     let request: PreviewRequest?
     @Environment(AppModel.self) private var app
+    @Environment(\.appearsActive) private var appearsActive
     @State private var current: UInt64?
     @State private var state: Phase = .loading(nil)
     @State private var item: NodeItem?
@@ -21,8 +24,8 @@ struct PreviewView: View {
     @State private var isStreaming = false
     @State private var download: PreviewDownload?
     @State private var allowLargeDownload = false
-    @State private var seek: SeekState?
-    @State private var seekHide: Task<Void, Never>?
+    /// The bar of the player.
+    @State private var controls = PlayerControls()
     @State private var playingElsewhere = false
     @State private var invalidated = false
     /// This window counts in `AppModel.previewEngines` for this engine ID.
@@ -64,7 +67,7 @@ struct PreviewView: View {
     }
 
     var body: some View {
-        content
+        withKeys(content
             .frame(minWidth: 480, minHeight: 360)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(.black.opacity(isMedia ? 1 : 0))
@@ -74,25 +77,9 @@ struct PreviewView: View {
             .focusEffectDisabled()
             .focused($focused)
             .onAppear { focused = true }
-            .onChange(of: isMedia) { _, media in
-                // The player had the keyboard; give it back to the viewer.
-                if !media { focused = true }
-            }
-            .onKeyPress(keys: [.leftArrow, .rightArrow]) { press in
-                let direction = press.key == .leftArrow ? -1 : 1
-                let jump = press.modifiers.contains(.option) || press.modifiers.contains(.command)
-                if isMedia, !jump, player != nil {
-                    skip(by: Double(direction) * MediaPlayerView.skipSeconds)
-                } else {
-                    navigate(direction)
-                }
-                return .handled
-            }
-            .onKeyPress(characters: ["j", "l"]) { press in
-                guard isMedia, player != nil else { return .ignored }
-                skip(by: (press.characters == "j" ? -1 : 1) * MediaPlayerView.skipSeconds)
-                return .handled
-            }
+            .onChange(of: focused) { _, value in if !value { refocus() } }
+            .onChange(of: appearsActive) { _, active in if active { refocus() } }
+            .onChange(of: isMedia) { refocus() })
             .task(id: LoadKey(handle: shown, allowLarge: allowLargeDownload, attempt: attempt)) {
                 if let shown, !invalidated { await load(shown) }
             }
@@ -108,6 +95,37 @@ struct PreviewView: View {
                 if let request, usedEngine != nil, app.engine(id: request.engineID) == nil { invalidate() }
             }
             .onDisappear(perform: stop)
+    }
+
+    /// The keys of the viewer and of the player.
+    private func withKeys(_ view: some View) -> some View {
+        view
+            .onKeyPress(keys: [.leftArrow, .rightArrow], phases: .all) { press in
+                if press.phase == .up { return controls.endSkip() ? .handled : .ignored }
+                let direction = press.key == .leftArrow ? -1 : 1
+                let jump = press.modifiers.contains(.option) || press.modifiers.contains(.command)
+                if isMedia, !jump, player != nil {
+                    controls.skip(by: Double(direction) * MediaPlayerView.skipSeconds, isRepeat: press.phase == .repeat)
+                } else if press.phase == .down || !isMedia {
+                    // A held key goes through pictures, but loads no stream for each video it passes.
+                    navigate(direction)
+                }
+                return .handled
+            }
+            .onKeyPress(.space, phases: .down) { _ in
+                guard isMedia, player != nil else { return .ignored }
+                controls.togglePlay()
+                return .handled
+            }
+            .onKeyPress(.escape) {
+                isMedia && controls.exitFullScreen() ? .handled : .ignored
+            }
+            .onKeyPress(characters: ["j", "l"], phases: .all) { press in
+                if press.phase == .up { return controls.endSkip() ? .handled : .ignored }
+                guard isMedia, player != nil else { return .ignored }
+                controls.skip(by: (press.characters == "j" ? -1 : 1) * MediaPlayerView.skipSeconds, isRepeat: press.phase == .repeat)
+                return .handled
+            }
     }
 
     @ToolbarContentBuilder
@@ -140,22 +158,12 @@ struct PreviewView: View {
         return false
     }
 
-    /// Skips in the video and shows the bar for a moment, so you see where you are.
-    private func skip(by seconds: Double) {
-        guard let player else { return }
-        // Quick presses add up from the last target: the player can still be on its way there.
-        let base = seek.map { $0.time + Date().timeIntervalSince($0.at) * Double(player.rate) }
-        guard let time = MediaPlayerView.skip(player, by: seconds, from: base) else { return }
-        let start = seek?.start ?? base ?? player.currentTime().seconds
-        withAnimation(.easeOut(duration: 0.15)) {
-            seek = SeekState(time: time, start: start, duration: player.currentItem?.duration.seconds ?? .nan, at: Date())
-        }
-        seekHide?.cancel()
-        seekHide = Task {
-            try? await Task.sleep(for: .seconds(1.6))
-            guard !Task.isCancelled, !invalidated else { return }
-            withAnimation(.easeIn(duration: 0.3)) { seek = nil }
-        }
+    /// SwiftUI drops the focus of the viewer when a view of AppKit in it comes or goes (the
+    /// spinner, the player, Quick Look). Then the window itself has the keyboard and no key works.
+    /// The focus goes back to the viewer only then: Quick Look or a control can keep it.
+    private func refocus() {
+        guard let window = NSApp.keyWindow, window.firstResponder === window else { return }
+        focused = true
     }
 
     /// Goes to the previous (-1) or next (+1) media file of the folder.
@@ -188,15 +196,14 @@ struct PreviewView: View {
                 .padding()
         case .media:
             if let player {
-                PlayerView(player: player, navigate: navigate, skip: skip)
+                PlayerView(player: player, controls: controls)
                     .overlay(alignment: .bottom) {
-                        if let seek {
-                            SeekBar(seek: seek)
-                                .padding(.horizontal, 40)
-                                .padding(.bottom, 28)
-                                .allowsHitTesting(false)
-                                .transition(.opacity.combined(with: .offset(y: 8)))
-                        }
+                        PlayerBar(controls: controls)
+                            .padding(.horizontal, 24)
+                            .padding(.bottom, 24)
+                    }
+                    .onContinuousHover { phase in
+                        if case .active = phase { controls.pointer(inVideo: true) } else { controls.pointer(inVideo: false) }
                     }
             }
         case let .cannotPlay(message, stream):
@@ -267,7 +274,7 @@ struct PreviewView: View {
         download = nil
         player?.pause()
         player = nil
-        seek = nil
+        controls.detach()
         playingElsewhere = false
         // The picture of the last file must not stay under the name of this one.
         state = .loading(nil)
@@ -407,6 +414,7 @@ struct PreviewView: View {
                                                        AVAssetReferenceRestrictions.forbidAll.rawValue])
         let player = AVPlayer(playerItem: AVPlayerItem(asset: asset))
         self.player = player
+        controls.attach(player, isAudio: item?.kind == .audio)
         state = .media
         player.play()
         Task { await playWhenLoadingKeepsUp(player) }
@@ -453,6 +461,7 @@ struct PreviewView: View {
             guard !Task.isCancelled, !invalidated, self.player === player else { return }
             player.pause()
             self.player = nil
+            controls.detach()
             state = check.route == nil ? .cannotPlay(check.reason, stream: nil)
                 : .cannotPlay(Self.formatFailure(playerItem.error) + keyNote(stream?.route, routes: routes), stream: stream?.url)
             return
@@ -628,7 +637,7 @@ struct PreviewView: View {
         player = nil
         download?.cancel()
         download = nil
-        seekHide?.cancel()
+        controls.detach()
         releaseStream()
         if let usedEngine {
             self.usedEngine = nil
@@ -752,28 +761,24 @@ nonisolated final class PreviewDownload: NSObject, MEGATransferDelegate, @unchec
     }
 }
 
-/// AppKit's player view. SwiftUI's VideoPlayer (_AVKit_SwiftUI) aborts at metadata
-/// setup on macOS 27 when the app is built with the macOS 26.5 SDK.
+/// AppKit's player view, for the picture only: the bar is PlayerBar. SwiftUI's VideoPlayer
+/// (_AVKit_SwiftUI) aborts at metadata setup on macOS 27 when the app is built with the
+/// macOS 26.5 SDK.
 private struct PlayerView: NSViewRepresentable {
     let player: AVPlayer
-    let navigate: (Int) -> Void
-    let skip: (Double) -> Void
+    let controls: PlayerControls
 
     func makeNSView(context: Context) -> MediaPlayerView {
         let view = MediaPlayerView()
         view.player = player
-        view.controlsStyle = .floating
-        view.showsFullScreenToggleButton = true
-        view.allowsPictureInPicturePlayback = true
-        view.navigate = navigate
-        view.onSkip = skip
+        view.controlsStyle = .none
+        controls.view = view
         return view
     }
 
     func updateNSView(_ view: MediaPlayerView, context: Context) {
         if view.player !== player { view.player = player }
-        view.navigate = navigate
-        view.onSkip = skip
+        controls.view = view
     }
 
     static func dismantleNSView(_ view: MediaPlayerView, coordinator: ()) {
@@ -781,107 +786,23 @@ private struct PlayerView: NSViewRepresentable {
     }
 }
 
-/// ← → and J L skip 10 seconds (AVKit changes the playback speed instead).
-/// ⌥ or ⌘ + ← → go to the previous or next media file.
+/// The picture of the player: PreviewView has the keys of the player. AVKit's view has keys of
+/// its own (→ pauses and goes one frame forward), and Tab can give it the keyboard: then the
+/// keyboard goes back to the SwiftUI view of the window.
 final class MediaPlayerView: AVPlayerView {
     static let skipSeconds: Double = 10
     /// Containers that AVFoundation does not open.
     static let unsupported: Set<String> = ["mkv", "avi", "webm", "wmv", "flv"]
-    private static let leftArrow: UInt16 = 123
-    private static let rightArrow: UInt16 = 124
-    private static let keyJ: UInt16 = 38
-    private static let keyL: UInt16 = 37
-    private static let handledKeys: Set<UInt16> = [leftArrow, rightArrow, keyJ, keyL]
-    var navigate: ((Int) -> Void)?
-    var onSkip: ((Double) -> Void)?
+    private var responderWatch: NSKeyValueObservation?
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        window?.makeFirstResponder(self)
-    }
-
-    override func keyDown(with event: NSEvent) {
-        guard Self.handledKeys.contains(event.keyCode) else {
-            super.keyDown(with: event)
-            return
-        }
-        let direction = (event.keyCode == Self.leftArrow || event.keyCode == Self.keyJ) ? -1 : 1
-        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-        let isArrow = event.keyCode == Self.leftArrow || event.keyCode == Self.rightArrow
-        if isArrow, flags.contains(.option) || flags.contains(.command) {
-            if !event.isARepeat { navigate?(direction) }
-        } else {
-            onSkip?(Double(direction) * Self.skipSeconds)
-        }
-    }
-
-    override func keyUp(with event: NSEvent) {
-        if Self.handledKeys.contains(event.keyCode) { return }
-        super.keyUp(with: event)
-    }
-
-    /// Returns the new time. `base` is the time to count from (default: the player's time).
-    @discardableResult
-    static func skip(_ player: AVPlayer, by seconds: Double, from base: Double? = nil) -> Double? {
-        guard let item = player.currentItem else { return nil }
-        var target = (base ?? player.currentTime().seconds) + seconds
-        let duration = item.duration.seconds
-        if duration.isFinite { target = min(target, max(0, duration - 0.5)) }
-        target = max(0, target)
-        let tolerance = CMTime(seconds: 0.25, preferredTimescale: 600)
-        player.seek(to: CMTime(seconds: target, preferredTimescale: 600),
-                    toleranceBefore: tolerance, toleranceAfter: tolerance)
-        return target
-    }
-}
-
-/// The bar that shows for a moment after a skip with the keys.
-struct SeekState: Equatable {
-    var time: Double
-    /// The time before the first skip of this series.
-    var start: Double
-    var duration: Double
-    var at: Date
-
-    var fraction: Double? {
-        guard duration.isFinite, duration > 0 else { return nil }
-        return min(1, max(0, time / duration))
-    }
-}
-
-private struct SeekBar: View {
-    let seek: SeekState
-
-    private var moved: String {
-        let delta = seek.time - seek.start
-        guard delta.isFinite, abs(delta) < 1e9 else { return "" }
-        let amount = abs(delta) >= 60 ? Format.playtime(abs(delta)) : "\(Int(abs(delta).rounded())) s"
-        return (delta < 0 ? "−" : "+") + amount
-    }
-
-    var body: some View {
-        HStack(spacing: 12) {
-            Label(moved, systemImage: seek.time < seek.start ? "gobackward" : "goforward")
-                .frame(minWidth: 76, alignment: .leading)
-            Text(Format.playtime(seek.time))
-            if let fraction = seek.fraction {
-                GeometryReader { proxy in
-                    ZStack(alignment: .leading) {
-                        Capsule().fill(.white.opacity(0.25))
-                        Capsule().fill(.white).frame(width: max(5, proxy.size.width * fraction))
-                    }
-                }
-                .frame(height: 5)
-                Text(Format.playtime(seek.duration))
-                    .foregroundStyle(.secondary)
+        responderWatch = window?.observe(\.firstResponder) { [weak self] window, _ in
+            Task { @MainActor in
+                guard let self, let responder = window.firstResponder as? NSView, responder.isDescendant(of: self) else { return }
+                window.makeFirstResponder(window.contentView)
             }
         }
-        .font(.callout.weight(.medium).monospacedDigit())
-        .padding(.horizontal, 18)
-        .padding(.vertical, 12)
-        .frame(maxWidth: 560)
-        .glassEffect(.regular, in: .capsule)
-        .environment(\.colorScheme, .dark)
     }
 }
 
