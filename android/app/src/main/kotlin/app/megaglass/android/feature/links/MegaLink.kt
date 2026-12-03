@@ -60,11 +60,16 @@ private fun replaceKey(url: String, key: String): String {
 /**
  * The first MEGA link in [text], for example a link shared from a browser or a chat. Brackets,
  * quotes and sentence punctuation around a link are not part of it: handles and keys are base64url.
+ * Shared text is untrusted and is read on the main thread, so only its first [MAX_SHARED_TEXT]
+ * characters are read. The word at the cut is not read: a cut key can look like a valid link.
  */
 fun findMegaLink(text: String): String? =
-    text.split(Regex("\\s+"))
+    (if (text.length > MAX_SHARED_TEXT) text.substring(0, MAX_SHARED_TEXT).trimEnd { !it.isWhitespace() } else text)
+        .splitToSequence(Regex("\\s+"))
         .map { it.trimStart('(', '[', '<', '"', '\'', '“', '‘', '«', '‹').trimEnd('.', ',', ';', ':', ')', ']', '>', '"', '\'', '”', '’', '»', '›') }
         .firstOrNull { it.isNotEmpty() && parseMegaLink(it) !is MegaLink.Invalid }
+
+internal const val MAX_SHARED_TEXT = 16_384
 
 /**
  * Parses https://mega.nz links (also mega.co.nz, www., and mega:// forms):

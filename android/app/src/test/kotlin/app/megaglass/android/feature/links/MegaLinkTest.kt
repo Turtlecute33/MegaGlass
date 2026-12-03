@@ -28,6 +28,19 @@ class MegaLinkTest {
         assertNull(findMegaLink(""))
     }
 
+    @Test fun onlyTheStartOfALongSharedTextIsRead() {
+        val link = "https://mega.nz/file/handle#key"
+        val tail = " word".repeat(10_000)
+        assertEquals(link, findMegaLink(link + tail))
+        assertNull(findMegaLink(tail + " " + link))
+        // A link that ends before the limit is read; a link that the limit cuts is not.
+        val before = "a".repeat(MAX_SHARED_TEXT - link.length - 2) + " "
+        assertEquals(link, findMegaLink(before + link + tail))
+        // Without the guard, the text inside the limit ends with "…#ke": a valid link with a wrong key.
+        val cut = "a".repeat(MAX_SHARED_TEXT - link.length) + " "
+        assertNull(findMegaLink(cut + link + tail))
+    }
+
     @Test fun punctuationAroundASharedLinkIsNotPartOfIt() {
         assertEquals("https://mega.nz/file/h#k", findMegaLink("See (https://mega.nz/file/h#k) here"))
         assertEquals("https://mega.nz/folder/h#k", findMegaLink("Open https://mega.nz/folder/h#k."))
