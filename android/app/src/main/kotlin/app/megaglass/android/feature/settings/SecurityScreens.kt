@@ -428,14 +428,17 @@ fun ChangePasswordScreen() {
     val strength = rememberPasswordStrength(new, api)
     val mismatch = confirm.isNotEmpty() && confirm != new
     val valid = old.isNotEmpty() && strength >= MegaApiJava.PASSWORD_STRENGTH_WEAK && new == confirm && new != old
+    // The passwords that submit() checked: an edit during the checks does not change the request.
+    var checked by remember { mutableStateOf("" to "") }
 
     fun change(pin: String?) {
+        val (oldPassword, newPassword) = checked
         busy = true
         scope.launch {
             catching {
                 withContext(Dispatchers.IO) {
-                    if (pin == null) api.await { changePassword(old, new, it) }
-                    else api.await { multiFactorAuthChangePassword(old, new, pin, it) }
+                    if (pin == null) api.await { changePassword(oldPassword, newPassword, it) }
+                    else api.await { multiFactorAuthChangePassword(oldPassword, newPassword, pin, it) }
                 }
             }.onSuccess {
                 graph.messenger.show(resources.getString(R.string.security_password_changed))
@@ -446,10 +449,14 @@ fun ChangePasswordScreen() {
     }
 
     fun submit() {
+        // The Done key works also while a request runs.
+        if (busy) return
         busy = true
         error = null
+        val oldPassword = old
+        checked = oldPassword to new
         scope.launch {
-            val correct = withContext(Dispatchers.IO) { api.checkPassword(old) }
+            val correct = withContext(Dispatchers.IO) { api.checkPassword(oldPassword) }
             if (!correct) {
                 error = resources.getString(R.string.security_wrong_password)
                 busy = false
@@ -510,11 +517,13 @@ fun ChangeEmailScreen() {
     val current = remember { api.myEmail.orEmpty() }
     val valid = email.contains('@') && email.contains('.') && !email.trim().equals(current, ignoreCase = true)
 
+    // The address at the tap: an edit during the 2FA check does not change the request.
+    var target by remember { mutableStateOf("") }
+
     fun change(pin: String?) {
         busy = true
         error = null
         scope.launch {
-            val target = email.trim()
             catching {
                 withContext(Dispatchers.IO) {
                     if (pin == null) api.await { changeEmail(target, it) } else api.await { multiFactorAuthChangeEmail(target, pin, it) }
@@ -558,8 +567,14 @@ fun ChangeEmailScreen() {
         if (error != null) Text(error!!, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 8.dp))
         Gap(24)
         FormButton(stringResource(R.string.security_send_confirmation), busy, valid) {
+            // The button stays off during the 2FA check, so that a second tap sends no second request.
+            busy = true
+            error = null
+            target = email.trim()
             scope.launch {
-                when (twoFactorEnabled()) {
+                val has2fa = twoFactorEnabled()
+                busy = false
+                when (has2fa) {
                     true -> askCode = true
                     false -> change(null)
                     null -> error = resources.getString(R.string.security_2fa_check_error)
