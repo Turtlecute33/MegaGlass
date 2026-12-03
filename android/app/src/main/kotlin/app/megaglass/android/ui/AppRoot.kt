@@ -21,6 +21,8 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.LoadingIndicator
@@ -124,6 +126,7 @@ fun AppRoot(incoming: MutableStateFlow<IncomingAction?>) {
                     ) { key ->
                         when (key) {
                             "starting" -> Box(Modifier.fillMaxSize())
+                            "closing" -> ClosingSession()
                             "out" -> AuthScreen()
                             "loading" -> LoadingSession(session as? SessionState.Loading, onOffline = { showOffline = true })
                             "blocked" -> BlockedScreen((session as? SessionState.Blocked)?.message.orEmpty())
@@ -166,7 +169,7 @@ fun AppRoot(incoming: MutableStateFlow<IncomingAction?>) {
 
 private fun SessionState.screenKey() = when (this) {
     SessionState.Starting -> "starting"
-    SessionState.Closing -> "starting"
+    SessionState.Closing -> "closing"
     SessionState.LoggedOut -> "out"
     is SessionState.Loading -> "loading"
     is SessionState.Blocked -> "blocked"
@@ -272,6 +275,20 @@ private fun OfflineButton(onClick: () -> Unit) {
     if (offline.isNotEmpty()) TextButton(onClick = onClick) { Text(stringResource(R.string.offline_open)) }
 }
 
+/** The server logout and the local cleanup can take some seconds (up to 15 s offline). */
+@Composable
+private fun ClosingSession() {
+    Column(
+        Modifier.fillMaxSize().padding(32.dp),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        LoadingIndicator(Modifier.size(96.dp))
+        Spacer(Modifier.height(24.dp))
+        Text(stringResource(R.string.logging_out), style = MaterialTheme.typography.titleMedium)
+    }
+}
+
 @Composable
 private fun LoadingSession(state: SessionState.Loading?, onOffline: () -> Unit) {
     var offerOffline by remember { mutableStateOf(false) }
@@ -306,8 +323,9 @@ private fun LoadingSession(state: SessionState.Loading?, onOffline: () -> Unit) 
 private fun ResumeFailedScreen(message: String, onOffline: () -> Unit) {
     val scope = rememberCoroutineScope()
     var confirmLogout by remember { mutableStateOf(false) }
+    // Scrolls when the window is short (landscape, large text), so that all the actions stay reachable.
     Column(
-        Modifier.fillMaxSize().padding(32.dp),
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(32.dp),
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
@@ -342,8 +360,9 @@ private fun ResumeFailedScreen(message: String, onOffline: () -> Unit) {
 @Composable
 private fun BlockedScreen(message: String) {
     val scope = rememberCoroutineScope()
+    // Scrolls when the window is short (landscape, large text), so that all the actions stay reachable.
     Column(
-        Modifier.fillMaxSize().padding(32.dp),
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(32.dp),
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {

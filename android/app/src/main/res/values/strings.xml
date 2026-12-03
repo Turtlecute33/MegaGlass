@@ -58,6 +58,7 @@
     <!-- Session -->
     <string name="logging_in">Logging in…</string>
     <string name="loading_files">Loading your files…</string>
+    <string name="logging_out">Logging out…</string>
     <string name="account_blocked">Account blocked</string>
     <string name="logout">Log out</string>
     <string name="resume_failed">Cannot connect to MEGA</string>
