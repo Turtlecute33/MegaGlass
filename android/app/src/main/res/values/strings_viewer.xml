@@ -18,6 +18,7 @@
     <string name="viewer_stream_error">Cannot start streaming. Try again.</string>
     <string name="viewer_page">Page %1$d of %2$d</string>
     <string name="viewer_pdf_error">This PDF cannot be opened. It may be damaged or protected with a password.</string>
+    <string name="viewer_page_error">This page cannot be shown.</string>
 
     <string name="editor_read_only">Read only</string>
     <string name="editor_editable">Tap to edit</string>

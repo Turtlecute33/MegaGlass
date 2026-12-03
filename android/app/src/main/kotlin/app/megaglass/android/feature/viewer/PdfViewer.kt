@@ -74,6 +74,7 @@ import app.megaglass.android.R
 import app.megaglass.android.core.storage.displayName
 import app.megaglass.android.ui.components.BackButton
 import app.megaglass.android.ui.components.ErrorState
+import app.megaglass.android.ui.components.Ic
 import app.megaglass.android.ui.components.IconAction
 import app.megaglass.android.ui.nav.LocalNavigator
 import app.megaglass.android.ui.nav.PdfViewer
@@ -323,7 +324,14 @@ private fun PdfPages(doc: PdfDocument, listState: androidx.compose.foundation.la
 @Composable
 private fun PdfPage(doc: PdfDocument, index: Int, width: Int) {
     var bitmap by remember(index) { mutableStateOf<Bitmap?>(null) }
-    LaunchedEffect(index, width) { bitmap = catching { doc.render(index, width) }.getOrNull() }
+    // A page that cannot render shows an error, not a spinner that never stops.
+    // A failed render at a new width keeps the page that is already shown.
+    var failed by remember(index) { mutableStateOf(false) }
+    LaunchedEffect(index, width) {
+        catching { doc.render(index, width) }
+            .onSuccess { bitmap = it; failed = false }
+            .onFailure { failed = bitmap == null }
+    }
     Surface(
         shape = MaterialTheme.shapes.small,
         shadowElevation = 2.dp,
@@ -331,10 +339,12 @@ private fun PdfPage(doc: PdfDocument, index: Int, width: Int) {
         modifier = Modifier.fillMaxWidth().aspectRatio(doc.ratios[index]),
     ) {
         val b = bitmap
-        if (b != null) {
-            Image(b.asImageBitmap(), contentDescription = null, modifier = Modifier.fillMaxSize())
-        } else {
-            Box(contentAlignment = Alignment.Center) {
+        when {
+            b != null -> Image(b.asImageBitmap(), contentDescription = null, modifier = Modifier.fillMaxSize())
+            failed -> Box(contentAlignment = Alignment.Center) {
+                Ic(R.drawable.ic_error, stringResource(R.string.viewer_page_error), Modifier.size(40.dp), MaterialTheme.colorScheme.error)
+            }
+            else -> Box(contentAlignment = Alignment.Center) {
                 Surface(shape = CircleShape, color = Color.Transparent) { LoadingIndicator(Modifier.size(40.dp)) }
             }
         }
