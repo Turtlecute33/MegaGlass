@@ -3,6 +3,8 @@
     <string name="transfers">Transfers</string>
     <string name="transfers_active">Active (%1$d)</string>
     <string name="transfers_finished">Finished (%1$d)</string>
+    <string name="transfers_downloads">Downloads</string>
+    <string name="transfers_uploads">Uploads</string>
     <string name="pause">Pause</string>
     <string name="resume">Resume</string>
     <string name="pause_all">Pause all</string>

@@ -46,6 +46,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -194,8 +195,8 @@ private fun Summary(state: TransfersState) {
     ) {
         Column(Modifier.padding(20.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                SpeedBlock(R.drawable.ic_arrow_downward, state.downloadSpeed, state.downloads, Modifier.weight(1f))
-                SpeedBlock(R.drawable.ic_arrow_upward, state.uploadSpeed, state.uploads, Modifier.weight(1f))
+                SpeedBlock(R.drawable.ic_arrow_downward, R.string.transfers_downloads, state.downloadSpeed, state.downloads, Modifier.weight(1f))
+                SpeedBlock(R.drawable.ic_arrow_upward, R.string.transfers_uploads, state.uploadSpeed, state.uploads, Modifier.weight(1f))
             }
             Spacer(Modifier.height(16.dp))
             LinearWavyProgressIndicator(progress = { state.progress }, modifier = Modifier.fillMaxWidth())
@@ -212,13 +213,14 @@ private fun Summary(state: TransfersState) {
     }
 }
 
+/** TalkBack reads the direction, the speed and the count of a block as one item. */
 @Composable
-private fun SpeedBlock(icon: Int, speed: Long, count: Int, modifier: Modifier) {
-    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+private fun SpeedBlock(icon: Int, label: Int, speed: Long, count: Int, modifier: Modifier) {
+    Row(modifier.semantics(mergeDescendants = true) {}, verticalAlignment = Alignment.CenterVertically) {
         Box(
             Modifier.size(40.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surface.copy(alpha = 0.6f)),
             contentAlignment = Alignment.Center,
-        ) { Ic(icon, null) }
+        ) { Ic(icon, stringResource(label)) }
         Spacer(Modifier.width(12.dp))
         Column {
             Text(Format.speed(speed), style = MaterialTheme.typography.titleMedium)

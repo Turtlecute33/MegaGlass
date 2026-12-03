@@ -70,6 +70,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -445,7 +447,7 @@ private fun AlbumGrid(album: LinkUi.AlbumLink, vm: PublicLinkViewModel, preparin
                 Box(contentAlignment = Alignment.Center) {
                     PublicImage(
                         item, vm, large = false,
-                        modifier = Modifier.fillMaxSize().clickable { vm.openCached(item.id) },
+                        modifier = Modifier.fillMaxSize().semantics { contentDescription = item.name }.clickable { vm.openCached(item.id) },
                         iconSize = 48.dp,
                     )
                     if (item.type == FileType.VIDEO) Ic(R.drawable.ic_play_circle_fill, null, Modifier.size(32.dp), Color.White)
