@@ -83,7 +83,7 @@ class MainActivity : ComponentActivity() {
                 return
             }
         }
-        incoming.value = when (intent.action) {
+        val action = when (intent.action) {
             Intent.ACTION_VIEW -> intent.dataString?.takeIf(::isMegaLink)?.let { IncomingAction.OpenLink(it) }
             Intent.ACTION_SEND -> IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)
                 ?.let { IncomingAction.Upload(listOf(it)) } ?: sharedText(intent)
@@ -92,6 +92,8 @@ class MainActivity : ComponentActivity() {
             ACTION_TRANSFERS -> IncomingAction.ShowTransfers
             else -> null
         }
+        // A launcher tap or a text without a link must not drop an action that waits for the unlock.
+        if (action != null) incoming.value = action
     }
 
     /** A shared text, for example a link from a browser or a chat: opens the first MEGA link in it. */
