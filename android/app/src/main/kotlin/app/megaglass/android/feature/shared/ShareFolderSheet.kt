@@ -143,7 +143,8 @@ private class ShareFolderModel(private val handle: Long, private val scope: Coro
     fun setAccess(member: ShareMember, access: Int) = scope.launch {
         busy = true
         catching {
-            val node = withContext(Dispatchers.IO) { api.getNodeByHandle(handle) } ?: return@catching
+            val node = withContext(Dispatchers.IO) { api.getNodeByHandle(handle) }
+                ?: throw MegaException(MegaError.API_ENOENT, "Item not found")
             api.await { share(node, member.email, access, it) }
         }.onFailure { graph.messenger.show(error(it)) }
         busy = false
@@ -154,7 +155,8 @@ private class ShareFolderModel(private val handle: Long, private val scope: Coro
     suspend fun share(emails: List<String>, access: Int): Boolean {
         busy = true
         val result = catching {
-            val node = withContext(Dispatchers.IO) { api.getNodeByHandle(handle) } ?: return@catching
+            val node = withContext(Dispatchers.IO) { api.getNodeByHandle(handle) }
+                ?: throw MegaException(MegaError.API_ENOENT, "Item not found")
             api.await { openShareDialog(node, it) }
             coroutineScope {
                 emails.map { email -> async { api.await { share(node, email, access, it) } } }.awaitAll()
