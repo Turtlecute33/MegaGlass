@@ -53,7 +53,19 @@ class AppLock(private val settings: Settings) : DefaultLifecycleObserver {
 
     override fun onStart(owner: LifecycleOwner) {
         // Each return ends the grace, also when the lock is off or already shows.
-        if (grace.consume()) return
+        if (!grace.consume()) lockIfDue()
+    }
+
+    /**
+     * Call when the activity gets a new intent. A launcher tap, a link, a share or a notification
+     * also removes a picker above the activity, but it is not the return from that picker: the
+     * grace ends, and a return that the grace let through locks when the timeout is due.
+     */
+    fun cancelReturn() {
+        if (grace.cancel()) lockIfDue()
+    }
+
+    private fun lockIfDue() {
         val s = settings.current
         if (s.passcodeHash == null || _locked.value || backgroundSince == 0L) return
         if (SystemClock.elapsedRealtime() - backgroundSince >= s.lockTimeout * 1000L) _locked.value = true
@@ -219,6 +231,7 @@ internal class ReturnGrace(
     @Volatile private var since = 0L
     @Volatile private var until = 0L
     @Volatile private var left = false
+    @Volatile private var used = false
 
     fun expect() {
         left = false
@@ -243,7 +256,17 @@ internal class ReturnGrace(
     fun consume(): Boolean {
         val end = until
         until = 0L
-        return end != 0L && left && clock() < end
+        used = end != 0L && left && clock() < end
+        return used
+    }
+
+    /**
+     * A new intent: ends the grace. True when [consume] let this return through and the activity
+     * did not resume yet, so the lock must be checked now.
+     */
+    fun cancel(): Boolean {
+        until = 0L
+        return used.also { used = false }
     }
 
     /**
@@ -253,5 +276,6 @@ internal class ReturnGrace(
      */
     fun resume() {
         if (left) until = 0L
+        used = false
     }
 }

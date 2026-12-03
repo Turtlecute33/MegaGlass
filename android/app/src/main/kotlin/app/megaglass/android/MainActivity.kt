@@ -34,7 +34,11 @@ class MainActivity : ComponentActivity() {
         window.setHideOverlayWindows(true)
         // The lock grace after a picker follows the pause and the resume of this activity (MEGAGLASS-UX-004).
         lifecycle.addObserver(MegaGlassApp.graph.lock.activityObserver)
-        if (savedInstanceState == null) handle(intent)
+        if (savedInstanceState == null) {
+            // A new activity is not the return from a picker: that return always has a saved state.
+            MegaGlassApp.graph.lock.cancelReturn()
+            handle(intent)
+        }
 
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.CREATED) {
@@ -52,6 +56,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        // A launcher tap while a picker is open must not use the picker's return grace.
+        MegaGlassApp.graph.lock.cancelReturn()
         handle(intent)
     }
 

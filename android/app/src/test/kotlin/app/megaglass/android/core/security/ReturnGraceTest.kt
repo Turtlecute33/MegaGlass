@@ -69,4 +69,34 @@ class ReturnGraceTest {
         grace.expect()
         assertFalse(grace.consume())
     }
+
+    @Test fun aNewIntentAfterTheStartTellsTheLockToCheck() {
+        // Picker open, Home, then the launcher icon: the start uses the grace, then the new intent comes.
+        grace.expect()
+        grace.leave()
+        assertTrue(grace.consume())
+        assertTrue(grace.cancel())
+        assertFalse(grace.cancel())
+    }
+
+    @Test fun aNewIntentBeforeTheStartEndsTheGrace() {
+        grace.expect()
+        grace.leave()
+        assertFalse(grace.cancel())
+        assertFalse(grace.consume())
+    }
+
+    @Test fun aNewIntentAfterTheResumeDoesNotLock() {
+        // The return from the picker is complete; a link that comes later is not a return.
+        grace.expect()
+        grace.leave()
+        assertTrue(grace.consume())
+        grace.resume()
+        assertFalse(grace.cancel())
+    }
+
+    @Test fun aNewIntentWithoutAGraceDoesNotLock() {
+        assertFalse(grace.consume())
+        assertFalse(grace.cancel())
+    }
 }
