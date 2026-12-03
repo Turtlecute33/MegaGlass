@@ -379,7 +379,9 @@ class PublicLinkViewModel(rawUrl: String) : ViewModel() {
             when (val ui = _ui.value) {
                 is LinkUi.FileLink -> fileNode?.let { items.add(it, dir.absolutePath + File.separator, localFileName(it.name ?: "file"), Purpose.DOWNLOAD) }
                 is LinkUi.AlbumLink -> {
-                    val albumDir = File(dir, safeName(ui.name.ifBlank { "Album" })).apply { mkdirs() }
+                    // A file with the album name gets a numbered folder; an existing album folder is used again.
+                    val name = availableName(safeName(ui.name.ifBlank { "Album" }), folder = true) { File(dir, it).isFile }
+                    val albumDir = File(dir, name).ensureDirectory()
                     ui.items.mapNotNull { albumNodes[it.id] }
                         .forEach { items.add(it, albumDir.absolutePath + File.separator, localFileName(it.name ?: "file"), Purpose.DOWNLOAD) }
                 }
