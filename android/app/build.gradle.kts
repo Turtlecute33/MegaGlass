@@ -26,8 +26,8 @@ android {
         applicationId = "app.megaglass.android"
         minSdk = 35
         targetSdk = 37
-        versionCode = 17
-        versionName = "0.2.12"
+        versionCode = 18
+        versionName = "0.2.13"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk { abiFilters += "arm64-v8a" }
     }
