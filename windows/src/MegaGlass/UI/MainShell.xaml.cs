@@ -276,6 +276,8 @@ public sealed partial class MainShell : UserControl
         if (!signedIn) return;
         AccountName.Text = session.DisplayName ?? session.Email ?? "Account";
         AccountPlan.Text = session.Account?.Plan ?? "";
+        // No empty badge while the account loads.
+        AccountPlanBadge.Visibility = AccountPlan.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         if (session.Account is { } account)
         {
             StorageBar.Value = account.StorageFraction;

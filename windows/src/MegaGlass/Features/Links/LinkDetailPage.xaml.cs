@@ -74,8 +74,17 @@ public sealed partial class LinkDetailPage : UserControl
         var state = session.State;
         bool folderReady = state == LinkState.Ready && session.Browser is not null;
         bool fileReady = state == LinkState.Ready && !folderReady && session is { FileItem: not null, FileNode: not null, FileThumbnails: not null };
+        bool askedPassword = PasswordPanel.Visibility == Visibility.Visible;
         Show(OpeningPanel, state is LinkState.Idle or LinkState.Opening);
         Show(PasswordPanel, state == LinkState.NeedsPassword);
+        // The password field gets the focus when the panel shows, after this update.
+        if (!askedPassword && state == LinkState.NeedsPassword)
+        {
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                if (loaded && session.State == LinkState.NeedsPassword) PasswordInput.Focus(FocusState.Programmatic);
+            });
+        }
         Show(FailedPanel, state == LinkState.Failed);
         Show(FilePanel, fileReady);
         Show(FolderHost, folderReady);

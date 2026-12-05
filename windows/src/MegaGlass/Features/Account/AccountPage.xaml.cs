@@ -56,8 +56,10 @@ public sealed partial class AccountPage : UserControl
 
     private async Task Appear()
     {
+        // The versions switch does not wait for the account details.
+        var versions = LoadVersionsOption();
         await RefreshAccount();
-        await LoadVersionsOption();
+        await versions;
         // The check after login can fail (no network): try again here.
         if (Session.TwoFactorEnabled is null) await Session.RefreshTwoFactor();
     }

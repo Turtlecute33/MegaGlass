@@ -231,14 +231,14 @@ public sealed partial class LinkSession : ObservableObject
             resolvedLink = plain;
             PasswordRejected = false;
             Kind = LinkParser.Kind(plain);
-            // Not "Wrong password" while it opens, or when it does not open.
+            // The kind of a protected link is known only after the decryption.
             Title = Kind == LinkKind.Folder ? "Folder link" : "File link";
         }
         catch (MegaFailure error) when (error.Code == MegaError.Key)
         {
             if (closed) return;
+            // The title stays: the error shows below the password field.
             State = LinkState.NeedsPassword;
-            Title = "Wrong password";
             PasswordRejected = true;
             return;
         }

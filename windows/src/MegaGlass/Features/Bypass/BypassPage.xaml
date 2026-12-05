@@ -39,6 +39,7 @@
                 DefaultLabelPosition="Right"
                 IsOpen="False">
                 <AppBarButton
+                    x:Name="ClearFinishedButton"
                     Click="OnClearFinished"
                     Label="Clear finished"
                     ToolTipService.ToolTip="Remove finished links from the list">

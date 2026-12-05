@@ -89,6 +89,7 @@ public sealed partial class BypassPage : UserControl
         int waiting = center.Jobs.Count(j => !j.IsFinished);
         Subtitle.Text = waiting == 0 ? "Idle" : $"{waiting} in queue";
         EmptyState.Visibility = center.Jobs.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        ClearFinishedButton.IsEnabled = center.Jobs.Count > waiting;
     }
 
     private void UpdateServices()

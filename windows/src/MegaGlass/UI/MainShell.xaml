@@ -39,11 +39,13 @@
                                 Style="{StaticResource BodyStrongTextBlockStyle}"
                                 TextTrimming="CharacterEllipsis" />
                             <Border
+                                x:Name="AccountPlanBadge"
                                 Grid.Column="1"
                                 Padding="6,1"
                                 VerticalAlignment="Center"
                                 Background="{ThemeResource MegaRedSubtleBrush}"
-                                CornerRadius="8">
+                                CornerRadius="8"
+                                Visibility="Collapsed">
                                 <TextBlock x:Name="AccountPlan" FontSize="11" FontWeight="SemiBold" />
                             </Border>
                         </Grid>
