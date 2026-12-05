@@ -159,7 +159,18 @@ public partial class App : Application
     private void EraseLocalData(AppSettings settings)
     {
         if (started) return;
-        AppModel.EraseLocalData(settings);
+        try
+        {
+            AppModel.EraseLocalData(settings);
+        }
+        catch (CredentialStore.Failure error)
+        {
+            // The data is gone, but the lock stays on: say how to remove it, and stay here.
+            unlockWindow?.ShowEraseFailure("The app lock was not removed: the Credential Manager did not remove the sign that it is on. "
+                                           + $"In Credential Manager > Windows Credentials, remove the item “{VaultMarker.Service}/{VaultMarker.Account}”, "
+                                           + $"then erase again. {error.Message}");
+            return;
+        }
         Restart();
     }
 

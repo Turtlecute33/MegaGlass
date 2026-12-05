@@ -67,6 +67,9 @@ public sealed partial class UnlockWindow : Window
         BusyRing.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
     }
 
+    /// "Forgot the Password" did not remove the app lock.
+    public void ShowEraseFailure(string message) => ShowError(message);
+
     private void ShowError(string? message)
     {
         ErrorText.Text = message ?? "";

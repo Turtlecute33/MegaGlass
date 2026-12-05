@@ -42,7 +42,9 @@ public sealed partial class AppModel
         // Without the app lock, the encrypted databases and the sealed thumbnails of a lock that
         // was turned off cannot be used: they go.
         DatabaseSweep.Run([Path.Combine(AppPaths.Support, "engine"), Path.Combine(AppPaths.Caches, "links")], encrypted: false);
-        AppPaths.SweepThumbnails(sealedFiles: false);
+        // Off the UI thread: it reads the names of all the files of the thumbnail caches. With no
+        // lock, no store reads or writes the sealed files that it removes.
+        Task.Run(() => AppPaths.SweepThumbnails(sealedFiles: false)).Forget();
     }
 
     /// Turns the app lock on and moves the saved data into it. The engine databases are clear
@@ -84,7 +86,10 @@ public sealed partial class AppModel
                 Secrets.Shared.Storage.Remove();
                 AppSettings.SealedSettingsFile.Remove();
                 AppPaths.RemoveAll(LinkCenter.SavedFile.Sealed);
-                vault.Erase();
+                // When the sign cannot go, the lock stays on: the password opens it, and the next
+                // unlock takes the Credential Manager items back.
+                try { vault.Erase(); }
+                catch (CredentialStore.Failure) { }
                 throw;
             }
             // The sealed copies exist: remove the clear ones.
@@ -137,6 +142,8 @@ public sealed partial class AppModel
                     CredentialStore.Save(value, name[(slash + 1)..], name[..slash]);
                     saved.Add((name[..slash], name[(slash + 1)..]));
                 }
+                // Before the sealed files go: a sign that stays without them locks the app as damaged.
+                vault.RemoveMarker();
             }
             catch (Exception error) when (error is CredentialStore.Failure or IOException or UnauthorizedAccessException)
             {
@@ -264,7 +271,8 @@ public sealed partial class AppModel
 
     /// For a forgotten app password, before any model exists: removes the app lock and all the
     /// data of MegaGlass on this PC (the session, the keys, the settings, the caches). Your files
-    /// in MEGA and the files that you downloaded stay.
+    /// in MEGA and the files that you downloaded stay. Throws CredentialStore.Failure when the
+    /// sign of the lock cannot go: the data is gone, but the lock stays on.
     public static void EraseLocalData(AppSettings startSettings)
     {
         // The sealed files go before the vault (it also removes the sign in the Credential

@@ -290,6 +290,43 @@ public sealed class VaultTests
     }
 
     [Fact]
+    public void ASignThatCannotBeRemovedKeepsTheKeyFile()
+    {
+        using var folder = new TempFolder();
+        bool[] sign = [false];
+        var refusing = new VaultMarker(() => sign[0], on =>
+        {
+            if (!on) throw new InvalidOperationException("The Credential Manager refused.");
+            sign[0] = true;
+        });
+        var vault = TestVaults.New(folder.Path, marker: refusing);
+        vault.Create(TestVaults.Password);
+        Assert.True(sign[0]);
+        Assert.Throws<InvalidOperationException>(() => vault.Erase());
+        Assert.Throws<InvalidOperationException>(() => vault.TurnOff(TestVaults.Password));
+        Assert.Throws<InvalidOperationException>(() => vault.RemoveMarker());
+        Assert.True(File.Exists(folder.File("vault.json")));
+        // Not "damaged": the next start asks for the password, and the password opens it.
+        var next = TestVaults.New(folder.Path, marker: refusing);
+        Assert.Equal(VaultState.Locked, next.State);
+        next.Unlock(TestVaults.Password);
+        Assert.Equal(VaultState.Unlocked, next.State);
+    }
+
+    [Fact]
+    public void ASignThatCannotBeSetDoesNotStopTheLock()
+    {
+        using var folder = new TempFolder();
+        var refusing = new VaultMarker(() => false, _ => throw new InvalidOperationException("The Credential Manager refused."));
+        var vault = TestVaults.New(folder.Path, marker: refusing);
+        vault.Create(TestVaults.Password);
+        Assert.Equal(VaultState.Unlocked, vault.State);
+        var next = TestVaults.New(folder.Path, marker: refusing);
+        next.Unlock(TestVaults.Password);
+        Assert.Equal(VaultState.Unlocked, next.State);
+    }
+
+    [Fact]
     public void TheKeyLeavesTheVaultWhenItLocks()
     {
         using var folder = new TempFolder();

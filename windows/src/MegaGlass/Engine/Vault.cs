@@ -50,7 +50,8 @@ public delegate bool KeyDerivation(ReadOnlySpan<byte> password, ReadOnlySpan<byt
 
 /// A sign outside the app folder that the app lock is on (the app uses the Credential Manager).
 /// A person who removes the files of the app lock cannot remove it with them: the app then stays
-/// locked and tells you, and does not start with no lock.
+/// locked and tells you, and does not start with no lock. `Set` throws when the Credential Manager
+/// refuses: a sign that stays without the key file locks the app as damaged.
 public sealed record VaultMarker(Func<bool> IsSet, Action<bool> Set)
 {
     public const string Service = "app.megaglass.lock";
@@ -68,12 +69,8 @@ public sealed record VaultMarker(Func<bool> IsSet, Action<bool> Set)
         },
         on =>
         {
-            try
-            {
-                if (on) CredentialStore.Save("1", Account, Service);
-                else CredentialStore.Delete(Account, Service);
-            }
-            catch (CredentialStore.Failure) { }
+            if (on) CredentialStore.Save("1", Account, Service);
+            else CredentialStore.Delete(Account, Service);
         });
 }
 
@@ -242,7 +239,7 @@ public sealed class Vault
                 RemoveHeader();
                 throw new VaultException(VaultError.KeyDerivationFailed);
             }
-            marker?.Set(true);
+            SetMarker();
         }
     }
 
@@ -261,8 +258,15 @@ public sealed class Vault
                 throw new VaultException(VaultError.KeyDerivationFailed);
             }
             // Also for a lock that was turned on before the app had this sign.
-            if (marker is not null && !marker.IsSet()) marker.Set(true);
+            if (marker is not null && !marker.IsSet()) SetMarker();
         }
+    }
+
+    /// The sign is an extra check: when it cannot be set, the lock still works.
+    private void SetMarker()
+    {
+        try { marker?.Set(true); }
+        catch (Exception) { }
     }
 
     public void Verify(string password) => CryptographicOperations.ZeroMemory(Unwrap(password));
@@ -305,13 +309,21 @@ public sealed class Vault
         Erase();
     }
 
-    /// Removes the vault without the password. All sealed data is lost.
+    /// Removes the sign that the lock is on. Do it before the sealed files go: when the
+    /// Credential Manager refuses, the lock must stay on with all its files.
+    public void RemoveMarker()
+    {
+        lock (transition) marker?.Set(false);
+    }
+
+    /// Removes the vault without the password. All sealed data is lost. The sign goes first:
+    /// when it cannot go, this throws, and the key file and the lock stay.
     public void Erase()
     {
         lock (transition)
         {
-            RemoveHeader();
             marker?.Set(false);
+            RemoveHeader();
         }
     }
 
