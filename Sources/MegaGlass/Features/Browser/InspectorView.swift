@@ -111,21 +111,22 @@ struct InspectorView: View {
         let engine = model.engine
         let sdk = engine.sdk
         let handle = item.id
-        let details = await EngineQueue.run { () -> (String?, Int) in
-            guard let node = sdk.node(forHandle: handle) else { return (nil, 0) }
+        // One read of the node for all that follows.
+        let details = await EngineQueue.run { () -> (MEGANode?, String?, Int) in
+            guard let node = sdk.node(forHandle: handle) else { return (nil, nil, 0) }
             let parent = sdk.parentNode(for: node).flatMap { sdk.nodePath(for: $0) }
-            return (parent, node.isFile() ? sdk.numberOfVersions(for: node) : 0)
+            return (node, parent, node.isFile() ? sdk.numberOfVersions(for: node) : 0)
         }
         guard !Task.isCancelled else { return }
-        path = details.0.map(LocalFileSafety.displayName)
-        versionCount = details.1
+        path = details.1.map(LocalFileSafety.displayName)
+        versionCount = details.2
         if item.isFolder {
-            guard let node = await sdk.loadNode(handle),
+            guard let node = details.0,
                   let info = try? await sdk.request({ sdk.getFolderInfo(for: node, delegate: $0) }).megaFolderInfo else { return }
             guard !Task.isCancelled else { return }
             folderInfo = (info.files, info.folders, info.currentSize, info.versions)
         } else if item.hasPreview {
-            let image = await engine.thumbnails.preview(handle)
+            let image = await engine.thumbnails.preview(handle, node: details.0)
             guard !Task.isCancelled else { return }
             preview = image
         }

@@ -87,37 +87,96 @@ struct NodeGrid<Menu: View>: View {
     let open: (Set<UInt64>) -> Void
 
     @State private var anchor: UInt64?
+    /// The item that the arrow keys move from: with Shift, the end of the selection that moves.
+    @State private var cursor: UInt64?
+    @State private var width: CGFloat = 0
+    @FocusState private var focused: Bool
+
+    private let spacing: CGFloat = 12
+    /// The same rule as the adaptive columns of the grid: as many as fit.
+    private var columns: Int { max(1, Int((width + spacing) / (size + spacing))) }
 
     var body: some View {
-        ScrollView {
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: size, maximum: size + 40), spacing: 12)], spacing: 14) {
-                ForEach(model.items) { item in
-                    let selected = model.selection.contains(item.id)
-                    GridCell(item: item, store: model.engine.thumbnails, size: size, selected: selected)
-                        .onTapGesture { click(item) }
-                        // VoiceOver: click() reads the current event, so these actions do not call it.
-                        .accessibilityElement(children: .ignore)
-                        .accessibilityLabel(item.name)
-                        .accessibilityValue(NodeBadges.summary(item))
-                        .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
-                        .accessibilityAction { model.selection = [item.id]; anchor = item.id }
-                        .accessibilityAction(named: "Open") { open([item.id]) }
-                        .contextMenu {
-                            menu(model.selection.contains(item.id) ? model.selection : [item.id])
-                        }
+        ScrollViewReader { scroll in
+            ScrollView {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: size, maximum: size + 40), spacing: spacing)], spacing: 14) {
+                    ForEach(model.items) { item in
+                        let selected = model.selection.contains(item.id)
+                        GridCell(item: item, store: model.engine.thumbnails, size: size, selected: selected)
+                            .onTapGesture { click(item) }
+                            // VoiceOver: click() reads the current event, so these actions do not call it.
+                            .accessibilityElement(children: .ignore)
+                            .accessibilityLabel(item.name)
+                            .accessibilityValue(NodeBadges.summary(item))
+                            .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
+                            .accessibilityAction { model.selection = [item.id]; anchor = item.id }
+                            .accessibilityAction(named: "Open") { open([item.id]) }
+                            .contextMenu {
+                                menu(model.selection.contains(item.id) ? model.selection : [item.id])
+                            }
+                    }
                 }
+                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+                .padding(16)
             }
-            .padding(16)
-        }
-        .background {
-            Color.clear
-                .contentShape(.rect)
-                .onTapGesture { model.selection.removeAll() }
-                .contextMenu { menu([]) }
+            .background {
+                Color.clear
+                    .contentShape(.rect)
+                    .onTapGesture {
+                        model.selection.removeAll()
+                        focused = true
+                    }
+                    .contextMenu { menu([]) }
+            }
+            // The keys go to the grid after a click, as in the list. The selection shows where
+            // the grid is: it needs no focus ring.
+            .focusable(interactions: .edit)
+            .focusEffectDisabled()
+            .focused($focused)
+            .onKeyPress(keys: [.leftArrow, .rightArrow, .upArrow, .downArrow]) { press in
+                guard press.modifiers.isDisjoint(with: [.command, .option, .control]) else { return .ignored }
+                move(press.key, extend: press.modifiers.contains(.shift), scroll: scroll)
+                return .handled
+            }
+            .onKeyPress(.return) {
+                guard !model.selection.isEmpty else { return .ignored }
+                open(model.selection)
+                return .handled
+            }
+            .onCommand(#selector(NSResponder.selectAll(_:))) {
+                model.selection = Set(model.items.map(\.id))
+            }
         }
     }
 
+    private func move(_ key: KeyEquivalent, extend: Bool, scroll: ScrollViewProxy) {
+        let items = model.items
+        guard !items.isEmpty else { return }
+        // The selection can change with no key: then start from its first item.
+        let start = cursor.flatMap { model.selection.contains($0) ? $0 : nil }
+            ?? items.first { model.selection.contains($0.id) }?.id
+        let direction: GridKeys.Direction = switch key {
+        case .leftArrow: .left
+        case .rightArrow: .right
+        case .upArrow: .up
+        default: .down
+        }
+        guard let target = GridKeys.target(from: start.flatMap { id in items.firstIndex { $0.id == id } },
+                                           direction, columns: columns, count: items.count) else { return }
+        let id = items[target].id
+        if extend, let anchor, let first = items.firstIndex(where: { $0.id == anchor }) {
+            model.selection = Set(items[min(first, target)...max(first, target)].map(\.id))
+        } else {
+            model.selection = [id]
+            anchor = id
+        }
+        cursor = id
+        scroll.scrollTo(id)
+    }
+
     private func click(_ item: NodeItem) {
+        focused = true
+        cursor = item.id
         let event = NSApp.currentEvent
         let flags = event?.modifierFlags ?? []
         if event?.clickCount == 2 {
@@ -143,6 +202,29 @@ struct NodeGrid<Menu: View>: View {
     }
 }
 
+/// Where an arrow key goes in a grid of `count` items in rows of `columns`.
+nonisolated enum GridKeys {
+    enum Direction: Sendable { case left, right, up, down }
+
+    /// The index after a move from `from` (nil: nothing is selected). Nil when no item is there.
+    static func target(from: Int?, _ direction: Direction, columns: Int, count: Int) -> Int? {
+        guard count > 0 else { return nil }
+        let columns = max(1, columns)
+        guard let from else { return direction == .left || direction == .up ? count - 1 : 0 }
+        let target: Int
+        switch direction {
+        case .left: target = from - 1
+        case .right: target = from + 1
+        case .up: target = from - columns
+        case .down:
+            // From the row above a short last row, Down goes to the last item.
+            let lastRow = (count - 1) / columns
+            target = from + columns < count || from / columns == lastRow ? from + columns : count - 1
+        }
+        return (0..<count).contains(target) ? target : nil
+    }
+}
+
 /// Length of a video on its thumbnail.
 struct DurationBadge: View {
     let seconds: Int
@@ -152,8 +234,10 @@ struct DurationBadge: View {
             .font(.caption2.weight(.semibold).monospacedDigit())
             .padding(.horizontal, 6)
             .padding(.vertical, 2)
-            .glassEffect(.regular, in: .capsule)
-            .environment(\.colorScheme, .dark)
+            .foregroundStyle(.white)
+            // A plain fill, not glass: a grid has one badge for each video, and each glass
+            // shape is a live blur that the system draws again while the grid scrolls.
+            .background(.black.opacity(0.6), in: .capsule)
     }
 }
 

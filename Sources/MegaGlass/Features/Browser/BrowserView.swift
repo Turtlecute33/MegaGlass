@@ -314,7 +314,11 @@ struct BrowserView: View {
         let handles = items.map(\.id)
         if let first = items.first {
             let single = items.count == 1
-            Button(single && first.isFolder ? "Open" : "Preview") { open(ids) }
+            if single, first.isFolder {
+                Button("Open") { open(ids) }
+            } else if items.contains(where: { !$0.isFolder }) {
+                Button("Preview") { open(ids) }
+            }
             Button("Download") { app.download(handles, from: model.engine) }
             if !isAccount {
                 if app.session.isSignedIn {
@@ -327,8 +331,10 @@ struct BrowserView: View {
             } else {
                 let owned = model.canModify
                 Divider()
-                Button("Copy Link") { Task { await app.copyLinks(handles) } }
-                Button("Manage Link…") { sheet = .link(items) }
+                if model.canMakeLinks(for: items) {
+                    Button("Copy Link") { Task { await app.copyLinks(handles) } }
+                    Button("Manage Link…") { sheet = .link(items) }
+                }
                 if items.contains(where: \.isExported) {
                     Button("Remove Link…") { confirmRemoveLinks = items.filter(\.isExported).map(\.id) }
                 }

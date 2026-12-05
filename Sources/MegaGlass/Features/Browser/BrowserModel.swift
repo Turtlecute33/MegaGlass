@@ -64,6 +64,9 @@ nonisolated struct Listing: Sendable {
     var crumbs: [(Location, String)] = []
     var canWrite = false
     var canModify = false
+    /// False in a folder that another person shares with you: MEGA gives a public link only
+    /// to the owner of an item.
+    var isOwner = true
     var isRubbish = false
     var missing = false
     var errorMessage: String?
@@ -73,6 +76,7 @@ nonisolated struct Listing: Sendable {
     mutating func setAccess(_ access: MEGAShareType) {
         canWrite = access == .accessReadWrite || access == .accessFull || access == .accessOwner
         canModify = access == .accessFull || access == .accessOwner
+        isOwner = access == .accessOwner
     }
 }
 
@@ -89,6 +93,7 @@ final class BrowserModel {
     private(set) var isLoading = false
     private(set) var canWrite = false
     private(set) var canModify = false
+    private(set) var isOwner = true
     private(set) var isRubbish = false
     private(set) var isSearching = false
     var selection: Set<UInt64> = []
@@ -161,6 +166,12 @@ final class BrowserModel {
     var title: String {
         if isSearching { return "Search" }
         return crumbs.last?.title ?? rootTitle
+    }
+
+    /// Copy Link and Manage Link: only for items of your account that you own. A list such as
+    /// Search can also show an item from inside a shared folder: MEGA then refuses with an error.
+    func canMakeLinks(for items: [NodeItem]) -> Bool {
+        engine.kind == .account && !isRubbish && isOwner && !items.contains(where: \.isInShare)
     }
 
     var selectedItems: [NodeItem] {
@@ -261,7 +272,8 @@ final class BrowserModel {
         let serial = loadSerial
         let target = location
         let sdk = engine.sdk
-        let order = sortKey.engineOrder(ascending: ascending)
+        // An order that the app makes itself: the engine does not sort the same list first.
+        let order = sortKey.sortsInApp ? MEGASortOrderType.none : sortKey.engineOrder(ascending: ascending)
         let key = sortKey
         let ascending = ascending
         let rootTitle = rootTitle
@@ -300,6 +312,7 @@ final class BrowserModel {
         crumbs = listing.crumbs.map { Crumb(location: $0.0, title: $0.1) }
         canWrite = listing.canWrite
         canModify = listing.canModify
+        isOwner = listing.isOwner
         isRubbish = listing.isRubbish
         selection.formIntersection(itemIDs)
         isLoading = false
@@ -364,7 +377,8 @@ final class BrowserModel {
         let sdk = engine.sdk
         let folder = currentFolder
         let inFolderLink = isFolderLink
-        let order = sortKey.engineOrder(ascending: ascending)
+        // An order that the app makes itself: the engine does not sort the same list first.
+        let order = sortKey.sortsInApp ? MEGASortOrderType.none : sortKey.engineOrder(ascending: ascending)
         let key = sortKey
         let ascending = ascending
         searchTask = Task {
@@ -448,6 +462,7 @@ final class BrowserModel {
         case .incomingShares:
             listing.items = sdk.nodes(sdk.inShares()).map { item($0, sdk: sdk) }
             listing.crumbs = [(.incomingShares, "Incoming Shares")]
+            listing.isOwner = false
         case .outgoingShares:
             let shares = sdk.outShares(order)
             var seen = Set<UInt64>()

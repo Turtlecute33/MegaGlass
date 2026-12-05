@@ -237,6 +237,7 @@ struct AppCommands: Commands {
             Divider()
             Button("Reload") { browser?.reload() }
                 .keyboardShortcut("r")
+                .disabled(browser == nil)
         }
 
         CommandGroup(before: .toolbar) {
@@ -270,7 +271,7 @@ struct AppCommands: Commands {
 
     /// The same guard as Copy Link in the browser context menu.
     private var canCopyLinks: Bool {
-        browser.map { $0.engine.kind == .account && !$0.isRubbish && !$0.selection.isEmpty } ?? false
+        browser.map { !$0.selection.isEmpty && $0.canMakeLinks(for: $0.selectedItems) } ?? false
     }
 
     private func copyLinks() {
