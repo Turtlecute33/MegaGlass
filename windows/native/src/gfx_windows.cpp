@@ -301,6 +301,37 @@ bool hasTransparentPixels(IWICBitmapSource* source)
     return false;
 }
 
+/// A JPEG has no alpha: the transparent areas become white, not black. The pixels are
+/// premultiplied, so the white behind a pixel adds the part that the pixel does not cover.
+void fillWhiteBehind(IWICBitmap* bitmap)
+{
+    WICPixelFormatGUID format{};
+    if (FAILED(bitmap->GetPixelFormat(&format)) || !IsEqualGUID(format, GUID_WICPixelFormat32bppPBGRA)) return;
+    UINT width = 0, height = 0;
+    if (FAILED(bitmap->GetSize(&width, &height)) || width == 0 || height == 0) return;
+    WICRect rect{0, 0, static_cast<INT>(width), static_cast<INT>(height)};
+    ComPtr<IWICBitmapLock> lock;
+    if (FAILED(bitmap->Lock(&rect, WICBitmapLockWrite, &lock))) return;
+    UINT stride = 0, size = 0;
+    BYTE* data = nullptr;
+    if (FAILED(lock->GetStride(&stride)) || FAILED(lock->GetDataPointer(&size, &data)) || !data) return;
+    if (stride < width * 4 || static_cast<size_t>(stride) * (height - 1) + static_cast<size_t>(width) * 4 > size) return;
+    for (UINT y = 0; y < height; y++)
+    {
+        BYTE* row = data + static_cast<size_t>(y) * stride;
+        for (UINT x = 0; x < width; x++)
+        {
+            BYTE* pixel = row + static_cast<size_t>(x) * 4;
+            int uncovered = 255 - pixel[3];
+            for (int channel = 0; channel < 3; channel++)
+            {
+                pixel[channel] = static_cast<BYTE>(std::min(255, pixel[channel] + uncovered));
+            }
+            pixel[3] = 255;
+        }
+    }
+}
+
 bool encode(IWICImagingFactory* wic, IWICBitmapSource* source, bool png, std::vector<char>& output)
 {
     ComPtr<IStream> stream;
@@ -443,6 +474,7 @@ int GfxProcessor::getBitmapDataSize(int width, int height, int px, int py, int r
     // The SDK allows PNG for every thumbnail. As in the SDK's FreeImage processor, only
     // transparent images use it: opaque photos are much smaller as JPEG.
     bool png = hint == GFX_HINT_FORMAT_PNG && hasTransparentPixels(result.Get());
+    if (!png) fillWhiteBehind(result.Get());
     if (!encode(wic.Get(), result.Get(), png, mOutput)) mOutput.clear();
     return static_cast<int>(mOutput.size());
 }
