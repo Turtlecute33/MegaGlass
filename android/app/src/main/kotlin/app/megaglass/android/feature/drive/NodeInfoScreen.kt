@@ -56,6 +56,7 @@ import app.megaglass.android.R
 import app.megaglass.android.core.mega.FolderInfo
 import app.megaglass.android.core.mega.NodeItem
 import app.megaglass.android.core.mega.showsUploaderImage
+import app.megaglass.android.core.mega.toItem
 import app.megaglass.android.core.media.NodeImage
 import app.megaglass.android.core.util.FileType
 import app.megaglass.android.core.util.Format
@@ -121,7 +122,7 @@ class NodeInfoViewModel(private val handle: Long) : ViewModel() {
     fun load() = viewModelScope.launch {
         val loaded = withContext(Dispatchers.IO) {
             val node = api.getNodeByHandle(handle) ?: return@withContext null
-            val item = graph.nodes.item(handle) ?: return@withContext null
+            val item = node.toItem(api)
             NodeInfoState(
                 item = item,
                 location = graph.nodes.path(node.parentHandle).joinToString(" / ") { it.name },

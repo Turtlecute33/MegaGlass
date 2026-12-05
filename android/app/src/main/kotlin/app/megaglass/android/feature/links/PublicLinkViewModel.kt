@@ -14,6 +14,7 @@ import app.megaglass.android.core.mega.NodeItem
 import app.megaglass.android.core.mega.await
 import app.megaglass.android.core.mega.awaitResult
 import app.megaglass.android.core.mega.keepAlive
+import app.megaglass.android.core.mega.listOrder
 import app.megaglass.android.core.mega.sortedFor
 import app.megaglass.android.core.mega.showsUploaderImage
 import app.megaglass.android.core.mega.toItem
@@ -290,7 +291,7 @@ class PublicLinkViewModel(rawUrl: String) : ViewModel() {
         val order = graph.settings.current.sortOrder
         val items = withContext(Dispatchers.IO) {
             val parent = folderApi.getNodeByHandle(parentHandle) ?: return@withContext emptyList()
-            folderApi.getChildren(parent, order.sdkOrder).map { it.toItem(folderApi) }.sortedFor(order)
+            folderApi.getChildren(parent, order.listOrder).map { it.toItem(folderApi) }.sortedFor(order)
         }
         if (currentParent() == parentHandle) _folder.update { it.copy(items = items, selection = emptySet()) }
         }

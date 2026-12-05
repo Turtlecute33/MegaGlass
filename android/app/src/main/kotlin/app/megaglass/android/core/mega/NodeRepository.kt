@@ -67,6 +67,12 @@ fun SortOrder.dateComparator(): Comparator<NodeItem>? = when (this) {
 fun List<NodeItem>.sortedFor(order: SortOrder): List<NodeItem> = order.dateComparator()?.let(::sortedWith) ?: this
 
 /**
+ * The SDK order for a full list that goes through [sortedFor]: none for the modification orders,
+ * because the app sorts these lists itself. A list in pages needs [SortOrder.sdkOrder].
+ */
+val SortOrder.listOrder: Int get() = if (dateComparator() != null) MegaApiJava.ORDER_NONE else sdkOrder
+
+/**
  * Reads [page] (offset to items) page by page and keeps the items that pass [keep], until
  * [limit] items are kept or a page has fewer than [limit] items (the last page). The items
  * stay in the page order (MEGAGLASS-UX-009).
@@ -121,7 +127,7 @@ class NodeRepository(private val mega: Mega) {
         // A child has the access of its parent, except a nested incoming share: one SDK call
         // for the folder, not one for each child (MEGAGLASS-PERF-007).
         val access = api.getAccess(node)
-        api.getChildren(node, order.sdkOrder)
+        api.getChildren(node, order.listOrder)
             .asSequence()
             .filter { showHidden || inherited || !it.isMarkedSensitive }
             .map { it.toItem(api, access = if (it.isInShare) null else access) }
@@ -396,7 +402,7 @@ class NodeRepository(private val mega: Mega) {
                 cancellable { token -> api.search(filter, order.sdkOrder, token, nz.mega.sdk.MegaSearchPage.createInstance(offset, limit)) }
             }, keep)
         } else {
-            cancellable { token -> api.search(filter, order.sdkOrder, token, null) }.filter(keep)
+            cancellable { token -> api.search(filter, order.listOrder, token, null) }.filter(keep)
         }
         nodes.map { it.toItem(api) }.sortedFor(order)
     }
@@ -430,7 +436,7 @@ class NodeRepository(private val mega: Mega) {
     }
 
     suspend fun publicLinks(order: SortOrder, showHidden: Boolean): List<NodeItem> = io {
-        api.getPublicLinks(order.sdkOrder)
+        api.getPublicLinks(order.listOrder)
             .filter { showHidden || !it.isMarkedSensitive && !api.isSensitiveInherited(it) }
             .map { it.toItem(api) }
             .sortedFor(order)
