@@ -261,6 +261,26 @@ public sealed partial class AppModel : ObservableObject
         }
     }
 
+    /// The engine sends a maximum of 10 000 commands in one message, and a move to the Rubbish
+    /// Bin is two commands.
+    private const int RequestBatch = 256;
+
+    /// Starts one request for each item, up to RequestBatch at a time, and waits for them. The
+    /// engine puts the requests that wait into one message to the server: one request at a time
+    /// is a server round trip for each item. The first error stops the next batches; the
+    /// requests already sent can still finish. `check` runs right before each batch goes.
+    private static async Task SendAll<T>(IReadOnlyList<T> items, Func<Task> validate, Func<T, Task<RequestResult>> start,
+                                         Func<IReadOnlyList<T>, Task>? check = null)
+    {
+        for (int first = 0; first < items.Count; first += RequestBatch)
+        {
+            await validate();
+            var batch = items.Skip(first).Take(RequestBatch).ToList();
+            if (check is not null) await check(batch);
+            await Task.WhenAll(batch.Select(start).ToList());
+        }
+    }
+
     public void Shutdown()
     {
         Clipboard.SetEnabled(false);
@@ -509,7 +529,11 @@ public sealed partial class AppModel : ObservableObject
 
     public async Task MoveToRubbish(IReadOnlyList<ulong> handles)
     {
-        if (await Engine.RubbishHandle() is not { } rubbish) return;
+        if (await Engine.RubbishHandle() is not { } rubbish)
+        {
+            Show(MegaFailure.Missing("The Rubbish Bin is not available. Refresh and try again."), "The item was not moved");
+            return;
+        }
         handles = await WithoutNested(handles, Engine);
         if (!await Move(handles, rubbish, quiet: true)) return;
         Notify(handles.Count == 1 ? "Moved to Rubbish Bin" : $"Moved {handles.Count} items to Rubbish Bin", Glyphs.Delete);
@@ -520,14 +544,10 @@ public sealed partial class AppModel : ObservableObject
         => await Perform("The item was not deleted", async validate =>
         {
             if (fromRubbish) await RequireInRubbish(handles, source);
-            foreach (var handle in await WithoutNested(handles, source))
-            {
-                await validate();
-                // Again, right before each item goes: another device can restore it while the
-                // items before it are deleted.
-                if (fromRubbish) await RequireInRubbish([handle], source);
-                await source.Remove(handle);
-            }
+            // Again, right before each batch goes: another device can restore an item while the
+            // items before it are deleted.
+            await SendAll(await WithoutNested(handles, source), validate, handle => source.Remove(handle),
+                          batch => fromRubbish ? RequireInRubbish(batch, source) : Task.CompletedTask);
         });
 
     /// Moves items from the Rubbish Bin back to where they were.
@@ -583,11 +603,7 @@ public sealed partial class AppModel : ObservableObject
     {
         bool succeeded = await Perform("The item was not moved", async validate =>
         {
-            foreach (var handle in handles.Where(h => h != folder))
-            {
-                await validate();
-                await Engine.Move(handle, folder);
-            }
+            await SendAll(handles.Where(h => h != folder).ToList(), validate, handle => Engine.Move(handle, folder));
         });
         if (succeeded && !quiet) Notify("Moved", Glyphs.Folder);
         return succeeded;
@@ -600,17 +616,21 @@ public sealed partial class AppModel : ObservableObject
         handles = await WithoutNested(handles, source);
         bool succeeded = await Perform(account ? "The item was not copied" : "The item was not imported", async validate =>
         {
-            foreach (var handle in handles)
+            var nodes = await EngineQueue.Run(() => handles
+                .Select(h => account ? source.NodeNow(h) : source.AuthorizedNodeNow(h))
+                .ToList());
+            try
             {
-                await validate();
-                using var node = account ? await source.Node(handle) : await source.AuthorizedNode(handle);
-                if (node is null)
+                if (nodes.Any(n => n is null))
                 {
                     throw account ? MegaFailure.Missing()
                                   : new MegaFailure(MegaError.Access, "This link no longer allows importing the item.");
                 }
-                await validate();
-                await Engine.Copy(node, folder);
+                await SendAll(nodes.OfType<NodeRef>().ToList(), validate, node => Engine.Copy(node, folder));
+            }
+            finally
+            {
+                foreach (var node in nodes) node?.Dispose();
             }
         });
         if (succeeded) Notify(account ? "Copied" : "Imported to your Cloud Drive", Glyphs.Copy);
@@ -661,11 +681,7 @@ public sealed partial class AppModel : ObservableObject
     {
         bool succeeded = await Perform("The link was not removed", async validate =>
         {
-            foreach (var handle in handles)
-            {
-                await validate();
-                await Engine.DisableExport(handle);
-            }
+            await SendAll(handles, validate, handle => Engine.DisableExport(handle));
         });
         if (succeeded) Notify("Link removed", Glyphs.Link);
     }
@@ -674,21 +690,13 @@ public sealed partial class AppModel : ObservableObject
     public async Task SetLabel(IReadOnlyList<ulong> handles, NodeLabel label)
         => await Perform("The label was not changed", async validate =>
         {
-            foreach (var handle in handles)
-            {
-                await validate();
-                await Engine.SetLabel(handle, label);
-            }
+            await SendAll(handles, validate, handle => Engine.SetLabel(handle, label));
         });
 
     public async Task SetFavourite(IReadOnlyList<ulong> handles, bool favourite)
         => await Perform("The favourite was not changed", async validate =>
         {
-            foreach (var handle in handles)
-            {
-                await validate();
-                await Engine.SetFavourite(handle, favourite);
-            }
+            await SendAll(handles, validate, handle => Engine.SetFavourite(handle, favourite));
         });
 
     public async Task EmptyRubbishBin()
