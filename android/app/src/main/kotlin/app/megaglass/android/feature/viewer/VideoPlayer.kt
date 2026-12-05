@@ -146,6 +146,8 @@ fun VideoPlayerScreen(route: VideoPlayer) {
     var title by remember { mutableStateOf("") }
     var loadError by remember { mutableStateOf<String?>(null) }
     var attempt by remember { mutableIntStateOf(0) }
+    // Retry goes on at the time of the failure, not at 0:00.
+    var resumeAt by remember { mutableLongStateOf(0L) }
     val notFound = stringResource(R.string.viewer_not_found)
     val serverError = stringResource(R.string.viewer_stream_error)
 
@@ -172,7 +174,13 @@ fun VideoPlayerScreen(route: VideoPlayer) {
                 return@launchIo
             }
             val link = if (hold.acquire()) api.httpServerGetLocalLink(node) else null
-            if (link == null) loadError = serverError else uri = Uri.parse(link)
+            if (link == null) {
+                // No stream for this screen: the server can stop now.
+                hold.release()
+                loadError = serverError
+            } else {
+                uri = Uri.parse(link)
+            }
         }
         onDispose {
             job.cancel()
@@ -202,7 +210,7 @@ fun VideoPlayerScreen(route: VideoPlayer) {
     LaunchedEffect(uri) {
         val u = uri ?: return@LaunchedEffect
         ui.error = null
-        player.setMediaItem(MediaItem.fromUri(u))
+        player.setMediaItem(MediaItem.fromUri(u), resumeAt)
         player.prepare()
         player.playWhenReady = true
     }
@@ -264,7 +272,11 @@ fun VideoPlayerScreen(route: VideoPlayer) {
         ) {
             ContentFrame(player = player, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
 
-            val error = loadError ?: ui.error
+            // A stream from the SDK server (http) fails when the transfer limit is used up. The
+            // wait at the time of the failure tells the user more than the error of the player.
+            val limitWait = remember(ui.error) { if (ui.error != null && uri?.scheme == "http") api.bandwidthOverquotaDelay else 0L }
+            val limitText = if (limitWait > 0) stringResource(R.string.viewer_transfer_limit, waitMinutes(limitWait)) else null
+            val error = loadError ?: ui.error?.let { limitText ?: it }
             if (error != null) {
                 Column(Modifier.align(Alignment.Center).padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     Ic(R.drawable.ic_error, null, Modifier.size(48.dp))
@@ -272,6 +284,7 @@ fun VideoPlayerScreen(route: VideoPlayer) {
                     Text(error, style = MaterialTheme.typography.bodyLarge)
                     Spacer(Modifier.height(16.dp))
                     Button(onClick = {
+                        resumeAt = player.currentPosition
                         loadError = null
                         ui.error = null
                         uri = null
@@ -426,6 +439,9 @@ private fun SpeedMenu(speed: Float, onSpeed: (Float) -> Unit) {
 }
 
 private fun speedLabel(s: Float) = (if (s % 1f == 0f) s.toInt().toString() else s.toString()) + "×"
+
+/** The wait of the transfer limit ([seconds] from the SDK) in full minutes, at least 1. */
+internal fun waitMinutes(seconds: Long): Long = maxOf(1, (seconds + 59) / 60)
 
 /** One reference on the streaming server; safe when release comes before acquire finishes. */
 private class ServerHold(private val api: nz.mega.sdk.MegaApiJava) {

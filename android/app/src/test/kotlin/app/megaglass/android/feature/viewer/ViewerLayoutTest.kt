@@ -4,6 +4,13 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ViewerLayoutTest {
+    @Test fun transferLimitWaitIsInFullMinutes() {
+        assertEquals(1L, waitMinutes(1))
+        assertEquals(1L, waitMinutes(60))
+        assertEquals(2L, waitMinutes(61))
+        assertEquals(360L, waitMinutes(21_600))
+    }
+
     @Test fun pdfPageRatioStaysMeasurable() {
         assertEquals(0.5f, pdfPageRatio(300, 600), 0f)
         // 3 x 14400 pt: about 5 million px tall at 1000 px wide without the limit.
