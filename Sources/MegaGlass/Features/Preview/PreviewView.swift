@@ -120,6 +120,16 @@ struct PreviewView: View {
             .onKeyPress(.escape) {
                 isMedia && controls.exitFullScreen() ? .handled : .ignored
             }
+            .onKeyPress(characters: ["m"], phases: .down) { _ in
+                guard isMedia, player != nil else { return .ignored }
+                controls.toggleMute()
+                return .handled
+            }
+            .onKeyPress(keys: [.upArrow, .downArrow]) { press in
+                guard isMedia, player != nil else { return .ignored }
+                controls.setVolume(min(1, max(0, controls.volume + (press.key == .upArrow ? 0.1 : -0.1))))
+                return .handled
+            }
             .onKeyPress(characters: ["j", "l"], phases: .all) { press in
                 if press.phase == .up { return controls.endSkip() ? .handled : .ignored }
                 guard isMedia, player != nil else { return .ignored }
@@ -280,6 +290,7 @@ struct PreviewView: View {
         state = .loading(nil)
         guard let request, let engine = app.engine(id: request.engineID) else {
             state = .failed("The file is not available.")
+            releaseStream()
             return
         }
         if usedEngine == nil, !Task.isCancelled, !invalidated {
@@ -291,6 +302,7 @@ struct PreviewView: View {
         guard let node = await EngineQueue.run({ sdk.node(forHandle: handle) }) else {
             guard !Task.isCancelled, !invalidated else { return }
             state = .failed("The file is not available.")
+            releaseStream()
             return
         }
         guard !Task.isCancelled, !invalidated else { return }
@@ -407,12 +419,15 @@ struct PreviewView: View {
 
     /// Plays a stream. When the player fails, or does not start in 12 s, the app checks the
     /// routes of the stream: it goes on with one that gives data, or shows why none does.
-    private func play(_ url: URL, route: StreamRoute, routes: [StreamRoute]) async {
+    /// `start` is the time at which a stream that replaces a failed one goes on.
+    private func play(_ url: URL, route: StreamRoute, routes: [StreamRoute], from start: CMTime = .zero) async {
         // A movie can refer to media data at other addresses or in local files: the player
         // reads only this stream.
         let asset = AVURLAsset(url: url, options: [AVURLAssetReferenceRestrictionsKey:
                                                        AVAssetReferenceRestrictions.forbidAll.rawValue])
         let player = AVPlayer(playerItem: AVPlayerItem(asset: asset))
+        // The jump waits in the player until the stream is ready.
+        if start.isNumeric, start > .zero { player.seek(to: start) { _ in } }
         self.player = player
         controls.attach(player, isAudio: item?.kind == .audio)
         state = .media
@@ -441,7 +456,7 @@ struct PreviewView: View {
             guard !Task.isCancelled, !invalidated, self.player === player else { return }
             if let working = check.route, working != route, let other = await address(working) {
                 player.pause()
-                await play(other, route: working, routes: routes.filter { $0 != route })
+                await play(other, route: working, routes: routes.filter { $0 != route }, from: player.currentTime())
                 return
             }
             if check.route != nil, playerItem.status == .unknown {
@@ -556,6 +571,13 @@ struct PreviewView: View {
     private func workingRoute(_ routes: [StreamRoute]) async -> (route: StreamRoute?, reason: String) {
         var failures: [String] = []
         for route in routes {
+            // A route over its transfer limit still gives the bytes that it has on disk, and
+            // the check asks for the first byte: the check cannot tell.
+            let sdk = route.engine.sdk
+            if await EngineQueue.run({ sdk.bandwidthOverquotaDelay }) > 0 {
+                failures.append("\(route.name): transfer limit used up")
+                continue
+            }
             guard let url = await address(route) else {
                 failures.append("\(route.name): no local server")
                 continue

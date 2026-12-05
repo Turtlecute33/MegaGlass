@@ -50,6 +50,10 @@ final class PlayerControls {
     /// The last skip with the keys. Quick presses add up from its target.
     @ObservationIgnored private var lastSkip: (time: Double, start: Double, at: Date)?
     @ObservationIgnored private var isHolding = false
+    /// The number of jumps, and the jump that the player has not completed. Until then the
+    /// player gives its old time: the bar must not go back to it.
+    @ObservationIgnored private var seeks = 0
+    @ObservationIgnored private var seekInProgress: Int?
     @ObservationIgnored private var holdEnd: Task<Void, Never>?
     @ObservationIgnored private var subtitleGroup: AVMediaSelectionGroup?
     @ObservationIgnored private var audioGroup: AVMediaSelectionGroup?
@@ -77,6 +81,7 @@ final class PlayerControls {
         pending = nil
         lastSkip = nil
         isHolding = false
+        seekInProgress = nil
         isVisible = false
         time = 0
         duration = .nan
@@ -134,7 +139,7 @@ final class PlayerControls {
     private func read() {
         guard let player else { return }
         let now = player.currentTime().seconds
-        if now.isFinite { time = now }
+        if now.isFinite, seekInProgress == nil { time = now }
         duration = player.currentItem?.duration.seconds ?? .nan
         isPlaying = player.timeControlStatus != .paused
         isWaiting = player.timeControlStatus == .waitingToPlayAtSpecifiedRate
@@ -290,9 +295,18 @@ final class PlayerControls {
         guard let player else { return }
         // The bar shows the new time at once; the picture comes when the player has it.
         time = seconds
+        seeks += 1
+        let serial = seeks
+        seekInProgress = serial
         let tolerance = CMTime(seconds: 0.25, preferredTimescale: 600)
         player.seek(to: CMTime(seconds: seconds, preferredTimescale: 600),
-                    toleranceBefore: tolerance, toleranceAfter: tolerance)
+                    toleranceBefore: tolerance, toleranceAfter: tolerance) { [weak self] _ in
+            // A newer jump stops this one: only the last jump lets the bar read the player again.
+            Task { @MainActor in
+                guard let self, self.seekInProgress == serial else { return }
+                self.seekInProgress = nil
+            }
+        }
     }
 }
 
@@ -326,7 +340,7 @@ struct PlayerBar: View {
                     BarSlider(value: controls.isMuted ? 0 : Double(controls.volume)) { controls.setVolume(Float($0)) }
                         .frame(width: 70)
                         .accessibilityLabel("Volume")
-                        .accessibilityValue(Double(controls.volume).formatted(.percent.precision(.fractionLength(0))))
+                        .accessibilityValue((controls.isMuted ? 0 : Double(controls.volume)).formatted(.percent.precision(.fractionLength(0))))
                 }
                 .frame(width: 120, alignment: .leading)
                 Spacer(minLength: 8)
