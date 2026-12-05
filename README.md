@@ -163,8 +163,9 @@ Then, in Keychain Access, delete the items `app.megaglass.session`, `app.megagla
   after the SDK completes it. The app removes preview files when you close the preview, and
   removes leftovers from a crash at the next start. At logout, the app removes the account
   thumbnails after the pending SDK writes finish. The engine keeps the parts of the media that
-  you play in a cache in its data folder, in clear text. Without the app lock, it keeps them
-  for some days; with the app lock, the app removes them at each start, lock and quit.
+  you play in a cache in its data folder, in clear text. Without the app lock, it removes the
+  parts that you did not play for 3 days, and **Clear Cache** in Settings > Privacy removes them
+  at once; with the app lock, the app removes them at each start, lock and quit.
 - **Dependencies**: built from source at pinned versions, not from MEGA's prebuilt binaries
   (those have curl 8.1.2 and libsodium 1.0.16). curl 8.23.0 uses OpenSSL 3.6.5 for TLS and has
   only the HTTP and WebSocket protocols. The SDK authenticates the MEGA API by its pinned public

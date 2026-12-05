@@ -5,18 +5,12 @@ import SwiftUI
 struct SettingsView: View {
     var body: some View {
         TabView {
-            GeneralSettings()
-                .tabItem { Label("General", systemImage: "gearshape") }
-            TransferSettings()
-                .tabItem { Label("Transfers", systemImage: "arrow.up.arrow.down") }
-            LinkSettings()
-                .tabItem { Label("Links", systemImage: "link") }
-            BypassSettings()
-                .tabItem { Label("Bypass", systemImage: "wand.and.sparkles") }
-            LockSettings()
-                .tabItem { Label("Security", systemImage: "lock.shield") }
-            PrivacySettings()
-                .tabItem { Label("Privacy", systemImage: "hand.raised") }
+            Tab("General", systemImage: "gearshape") { GeneralSettings() }
+            Tab("Transfers", systemImage: "arrow.up.arrow.down") { TransferSettings() }
+            Tab("Links", systemImage: "link") { LinkSettings() }
+            Tab("Bypass", systemImage: "wand.and.sparkles") { BypassSettings() }
+            Tab("Security", systemImage: "lock.shield") { LockSettings() }
+            Tab("Privacy", systemImage: "hand.raised") { PrivacySettings() }
         }
         .frame(width: 580)
         .scenePadding()
@@ -74,6 +68,7 @@ private struct GeneralSettings: View {
                 }
             }
         }
+        .formStyle(.grouped)
     }
 }
 
@@ -107,6 +102,7 @@ private struct TransferSettings: View {
                     .foregroundStyle(.secondary)
             }
         }
+        .formStyle(.grouped)
         .onChange(of: settings.downloadConnections) { app.transfers.applyLimits(settings) }
         .onChange(of: settings.uploadConnections) { app.transfers.applyLimits(settings) }
         .onChange(of: settings.downloadLimitKB) { app.transfers.applyLimits(settings) }
@@ -116,7 +112,10 @@ private struct TransferSettings: View {
     private func limitField(_ title: String, value: Binding<Int>) -> some View {
         LabeledContent(title) {
             HStack {
-                TextField("", value: value, format: .number)
+                // A limit below 0 has no meaning: it becomes 0, no limit.
+                TextField(title, value: Binding(get: { value.wrappedValue }, set: { value.wrappedValue = max(0, $0) }),
+                          format: .number)
+                    .labelsHidden()
                     .frame(width: 80)
                     .multilineTextAlignment(.trailing)
                 Text("KB/s (0 = no limit)").foregroundStyle(.secondary)
@@ -131,20 +130,23 @@ private struct PrivacySettings: View {
     var body: some View {
         Form {
             Text("Files are encrypted on this Mac before upload and decrypted after download. MEGA cannot read them.")
-            Text("MegaGlass adds no telemetry or analytics. Cloud storage uses the MEGA SDK, which sends MEGA short diagnostic reports: load times and item counts each time the account or a folder link loads, and error events (for example a file that cannot be decrypted, or a sync or database problem).")
+            Text("MegaGlass adds no telemetry or analytics. Cloud storage uses the MEGA SDK, which usually sends diagnostic events and error reports to MEGA. MegaGlass builds the SDK with a patch that stops them.")
             Text("Bypass: the app opens each protector link and its result pages itself, from your internet address. It sends the link, and each link that a locker gives back (not the MEGA links), to the enabled third-party services and loads their pages; their privacy policies apply. Links from the clipboard watch and from the browser router go to Bypass with no other step. The izen.lol page gets your izen.lol key in its address. Bypass blocks the addresses of this Mac and of your local network by number or by local name (such as .local). It cannot block a public name that points to them.")
             Text("Copied MEGA links stay on this Mac: they do not go to other devices (Universal Clipboard) or to clipboard history apps.")
             LabeledContent("Hardware AES", value: MGDiagnostics.hasHardwareAES ? "Active" : "Not available")
-            LabeledContent("Cached thumbnails and previews") {
+            LabeledContent("Cached thumbnails, previews and played media") {
                 Button("Clear Cache") {
                     app.engine.thumbnails.clear()
+                    app.engine.sdk.clearStreamCache()
                     for link in app.links.sessions {
                         link.engine?.thumbnails.clear()
+                        link.engine?.sdk.clearStreamCache()
                         link.fileThumbnails?.clear()
                     }
                     app.notify("Cache cleared", symbol: "trash")
                 }
             }
         }
+        .formStyle(.grouped)
     }
 }

@@ -123,14 +123,34 @@ MegaRequestListener *completionListener(MGRequestCompletion completion)
         provider.reset(MegaGfxProvider::createExternalInstance(owner->processor.get()));
     }
     MegaApi *stock = [sdk getCPtr];
-    [sdk setMegaApi:new MegaApi(nullptr,
-                                provider.get(),
-                                basePath.UTF8String,
-                                userAgent.UTF8String,
-                                (unsigned)MIN(MAX(workerThreads, 1), 8),
-                                MegaApi::CLIENT_TYPE_DEFAULT)];
+    MegaApi *api = new MegaApi(nullptr,
+                               provider.get(),
+                               basePath.UTF8String,
+                               userAgent.UTF8String,
+                               (unsigned)MIN(MAX(workerThreads, 1), 8),
+                               MegaApi::CLIENT_TYPE_DEFAULT);
+    // The engine keeps the parts of streamed media on disk, and by default it never removes
+    // them. With a threshold, it removes the files that were not read for 3 days (its default
+    // age). The first check comes a minute after login, not 30 minutes: also in a short session.
+    std::unique_ptr<MegaFileServiceReclaimOptions> reclaim(api->fileServiceGetReclaimOptions());
+    reclaim->setReclaimThreshold(0);
+    reclaim->setReclaimTarget(0);
+    reclaim->setDelay(60);
+    api->fileServiceSetReclaimOptions(reclaim.get());
+    [sdk setMegaApi:api];
     delete stock;
     return sdk;
+}
+
+- (void)mg_clearStreamCache
+{
+    MegaApi *api = [self getCPtr];
+    if (!api) return;
+    std::unique_ptr<MegaFileServiceReclaimOptions> all(MegaFileServiceReclaimOptions::create());
+    all->setAgeThreshold(0);
+    all->setReclaimThreshold(0);
+    all->setReclaimTarget(0);
+    api->fileServiceReclaim(all.get(), nullptr);
 }
 
 - (MEGANode *)mg_vaultNode

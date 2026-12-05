@@ -15,6 +15,9 @@ NS_ASSUME_NONNULL_BEGIN
                          uploadThumbnails:(BOOL)uploadThumbnails
     NS_SWIFT_NAME(makeSdk(userAgent:basePath:workerThreads:uploadThumbnails:));
 
+/// Removes the parts of streamed media that the engine keeps on disk.
+- (void)mg_clearStreamCache NS_SWIFT_NAME(clearStreamCache());
+
 @property (nonatomic, readonly, nullable) MEGANode *mg_vaultNode NS_SWIFT_NAME(vaultNode);
 /// Bytes per second.
 @property (nonatomic, readonly) NSInteger mg_currentDownloadSpeed NS_SWIFT_NAME(currentDownloadSpeed);
