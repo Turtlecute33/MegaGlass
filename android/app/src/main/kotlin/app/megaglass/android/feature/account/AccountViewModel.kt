@@ -16,6 +16,7 @@ import app.megaglass.android.core.mega.awaitResult
 import app.megaglass.android.core.media.UserAvatar
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -50,7 +51,8 @@ data class AccountInfo(
     val email: String = "",
     val firstName: String = "",
     val lastName: String = "",
-    val proLevel: Int = MegaAccountDetails.ACCOUNT_TYPE_FREE,
+    /** Null until the account details load: a paid account must not show as Free. */
+    val proLevel: Int? = null,
     /** Seconds since epoch; 0 when unknown. */
     val proExpiration: Long = 0,
     val renewTime: Long = 0,
@@ -119,8 +121,10 @@ class AccountViewModel : ViewModel() {
 
     private suspend fun loadNames() {
         val (handle, email, first, last) = withContext(Dispatchers.IO) {
-            val first = api.awaitResult { getUserAttribute(MegaApiJava.USER_ATTR_FIRSTNAME, it) }
+            // The two requests go together: neither needs the other.
+            val firstRequest = async { api.awaitResult { getUserAttribute(MegaApiJava.USER_ATTR_FIRSTNAME, it) } }
             val last = api.awaitResult { getUserAttribute(MegaApiJava.USER_ATTR_LASTNAME, it) }
+            val first = firstRequest.await()
             listOf(
                 api.myUserHandle.orEmpty(),
                 api.myEmail.orEmpty(),
@@ -134,6 +138,12 @@ class AccountViewModel : ViewModel() {
     private suspend fun loadDetails() {
         catching {
             withContext(Dispatchers.IO) {
+                // The achievements do not wait for the account details.
+                val achievementsRequest = async {
+                    if (api.isAchievementsEnabled) {
+                        catching { api.await { getAccountAchievements(it) }.megaAchievementsDetails }.getOrNull()
+                    } else null
+                }
                 val details = api.await { getAccountDetails(it) }.megaAccountDetails
                 val root = api.rootNode?.handle ?: MegaApiJava.INVALID_HANDLE
                 val rubbish = api.rubbishNode?.handle ?: MegaApiJava.INVALID_HANDLE
@@ -148,9 +158,7 @@ class AccountViewModel : ViewModel() {
                     transferUsed = details.transferUsed,
                     transferMax = details.transferMax,
                 )
-                val achievements = if (api.isAchievementsEnabled) {
-                    catching { api.await { getAccountAchievements(it) }.megaAchievementsDetails }.getOrNull()
-                } else null
+                val achievements = achievementsRequest.await()
                 AccountUpdate(
                     proLevel = details.proLevel,
                     proExpiration = details.proExpiration,

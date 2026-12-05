@@ -140,7 +140,11 @@ class TransferNotifications(private val context: Context) {
                     if (it.direction == Direction.UPLOAD) state.uploadsPaused else state.downloadsPaused
             } -> context.getString(R.string.notif_paused)
             state.downloads > 0 && state.uploads > 0 ->
-                context.getString(R.string.notif_transfers_both, state.downloads, state.uploads)
+                context.getString(
+                    R.string.notif_transfers_both,
+                    context.resources.getQuantityString(R.plurals.notif_downloads, state.downloads, state.downloads),
+                    context.resources.getQuantityString(R.plurals.notif_uploads, state.uploads, state.uploads),
+                )
             state.uploads > 0 -> context.resources.getQuantityString(R.plurals.notif_uploading, state.uploads, state.uploads)
             else -> context.resources.getQuantityString(R.plurals.notif_downloading, state.downloads, state.downloads)
         }

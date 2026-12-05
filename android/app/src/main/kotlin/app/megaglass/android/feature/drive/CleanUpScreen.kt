@@ -100,7 +100,7 @@ fun CleanUpScreen(route: CleanUp) {
             )
             files == null -> LoadingBox(
                 Modifier.padding(padding),
-                message = stringResource(R.string.clean_up_reading, state.scanned),
+                message = pluralStringResource(R.plurals.clean_up_reading, state.scanned, state.scanned),
             )
             else -> LazyColumn(Modifier.fillMaxSize().padding(padding), contentPadding = PaddingValues(bottom = 16.dp)) {
                 item(key = "filters") { CleanUpFilters(state.filter, enabled = moving == null, onChange = vm::setFilter) }

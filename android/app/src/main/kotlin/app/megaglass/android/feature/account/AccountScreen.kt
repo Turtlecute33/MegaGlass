@@ -91,8 +91,9 @@ fun AccountScreen(vm: AccountViewModel = viewModel()) {
         SettingRow.Link(R.drawable.ic_mail, stringResource(R.string.account_email), summary = account.email) { nav.navigate(ChangeEmail) },
     )
     val planRows = buildList {
-        add(SettingRow.Info(R.drawable.ic_workspace_premium, stringResource(R.string.account_plan), stringResource(planName(account.proLevel))))
-        if (account.proLevel != MegaAccountDetails.ACCOUNT_TYPE_FREE) {
+        val level = account.proLevel
+        add(SettingRow.Info(R.drawable.ic_workspace_premium, stringResource(R.string.account_plan), level?.let { stringResource(planName(it)) } ?: "…"))
+        if (level != null && level != MegaAccountDetails.ACCOUNT_TYPE_FREE) {
             val date = if (account.subscriptionValid && account.renewTime > 0) account.renewTime else account.proExpiration
             if (date > 0) {
                 add(

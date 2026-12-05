@@ -65,7 +65,16 @@
 
     <!-- Transfers notification -->
     <string name="channel_transfers">Transfers</string>
-    <string name="notif_transfers_both">%1$d downloads, %2$d uploads</string>
+    <!-- The two parts: notif_downloads and notif_uploads. -->
+    <string name="notif_transfers_both">%1$s, %2$s</string>
+    <plurals name="notif_downloads">
+        <item quantity="one">%d download</item>
+        <item quantity="other">%d downloads</item>
+    </plurals>
+    <plurals name="notif_uploads">
+        <item quantity="one">%d upload</item>
+        <item quantity="other">%d uploads</item>
+    </plurals>
     <string name="notif_preparing">Preparing transfers</string>
     <string name="notif_paused">Transfers paused</string>
     <plurals name="notif_uploading">

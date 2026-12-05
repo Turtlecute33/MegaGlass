@@ -190,7 +190,10 @@
     <string name="action_clean_up">Clean up…</string>
     <string name="clean_up_this_folder">Clean up this folder…</string>
     <string name="clean_up_title">Clean up</string>
-    <string name="clean_up_reading">Reading the folder… %1$d files</string>
+    <plurals name="clean_up_reading">
+        <item quantity="one">Reading the folder… %d file</item>
+        <item quantity="other">Reading the folder… %d files</item>
+    </plurals>
     <string name="clean_up_try_again">Try again</string>
     <string name="clean_up_images">Images</string>
     <string name="clean_up_short_videos">Short videos</string>

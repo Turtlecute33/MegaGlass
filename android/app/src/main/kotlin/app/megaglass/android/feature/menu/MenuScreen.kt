@@ -126,7 +126,7 @@ fun MenuScreen(vm: AccountViewModel = viewModel()) {
         SettingRow.Link(R.drawable.ic_logout, stringResource(R.string.logout), destructive = true) { confirmLogout = true },
     )
     val accountName = account.fullName
-    val planLabel = stringResource(planName(account.proLevel))
+    val planLabel = account.proLevel?.let { stringResource(planName(it)) }
     val filesTitle = stringResource(R.string.menu_files)
     val devicesTitle = stringResource(R.string.menu_devices)
     val peopleTitle = stringResource(R.string.menu_people)
@@ -171,7 +171,8 @@ private fun AccountCard(
     email: String,
     user: String?,
     avatarVersion: Int,
-    plan: String,
+    /** Null while the account details load. */
+    plan: String?,
     used: Long?,
     max: Long?,
     onClick: () -> Unit,
@@ -201,12 +202,14 @@ private fun AccountCard(
             }
             Spacer(Modifier.height(16.dp))
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                AssistChip(
-                    onClick = onClick,
-                    label = { Text(plan) },
-                    leadingIcon = { Ic(R.drawable.ic_workspace_premium, null, Modifier.size(18.dp)) },
-                    colors = AssistChipDefaults.assistChipColors(labelColor = onContainer, leadingIconContentColor = onContainer),
-                )
+                if (plan != null) {
+                    AssistChip(
+                        onClick = onClick,
+                        label = { Text(plan) },
+                        leadingIcon = { Ic(R.drawable.ic_workspace_premium, null, Modifier.size(18.dp)) },
+                        colors = AssistChipDefaults.assistChipColors(labelColor = onContainer, leadingIconContentColor = onContainer),
+                    )
+                }
                 Spacer(Modifier.weight(1f))
                 if (used != null && max != null && max > 0) {
                     Text(
