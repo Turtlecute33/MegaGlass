@@ -79,6 +79,9 @@ Compose with Material 3 Expressive for the interface. Chat and calls are not inc
 - Files are encrypted on the device before upload.
 - The session is encrypted with a key in the Android Keystore and is not included in backups.
 - Thumbnails, previews and offline files stay in app-private storage.
+- The MEGA SDK keeps the parts of the video and audio that you play in its data folder, in
+  app-private storage, in clear text. It removes the parts that you did not play for 3 days.
+  Clear cache removes them at once, and logout removes them all.
 - Copies of files that you open with other apps stay in the app cache, up to a size limit, until
   you use Clear cache or log out.
 - The app passcode is stored only as a salted PBKDF2 hash.

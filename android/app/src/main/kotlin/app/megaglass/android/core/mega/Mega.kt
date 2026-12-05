@@ -20,6 +20,7 @@ import nz.mega.sdk.MegaApiJava
 import nz.mega.sdk.MegaContactRequest
 import nz.mega.sdk.MegaError
 import nz.mega.sdk.MegaEvent
+import nz.mega.sdk.MegaFileServiceReclaimOptions
 import nz.mega.sdk.MegaGlassApi
 import nz.mega.sdk.MegaListenerInterface
 import nz.mega.sdk.MegaNode
@@ -87,11 +88,14 @@ class Mega(context: Context) {
     private val folderCopies = listOf(File(context.cacheDir, "images/links"), File(context.cacheDir, "preview/links"))
     private val packageName = context.packageName
 
-    val api: MegaGlassApi = MegaGlassApi(APP_KEY, userAgent, baseDir.absolutePath + File.separator)
+    val api: MegaGlassApi = MegaGlassApi(APP_KEY, userAgent, baseDir.absolutePath + File.separator).also(::reclaimPlayedMedia)
 
     private val folderApiInstance = lazy {
         folderDir.mkdirs()
-        MegaGlassApi(APP_KEY, userAgent, folderDir.absolutePath + File.separator).also { it.addTransferListener(folderTransfers) }
+        MegaGlassApi(APP_KEY, userAgent, folderDir.absolutePath + File.separator).also {
+            reclaimPlayedMedia(it)
+            it.addTransferListener(folderTransfers)
+        }
     }
 
     /**
@@ -343,6 +347,29 @@ class Mega(context: Context) {
     fun clearFolderCache() {
         folderDir.listFiles()?.forEach { it.deleteRecursively() }
         folderCopies.forEach { it.deleteRecursively() }
+    }
+
+    /** Removes the parts of played media that the SDK keeps on disk, also those of an open folder link. */
+    suspend fun clearPlayedMedia() {
+        val all = MegaFileServiceReclaimOptions.create() ?: return
+        all.ageThreshold = 0
+        all.reclaimThreshold = 0
+        all.reclaimTarget = 0
+        api.await { fileServiceReclaim(all, it) }
+        if (folderApiInstance.isInitialized() && folderApi.isLoggedIn != 0) folderApi.await { fileServiceReclaim(all, it) }
+    }
+
+    /**
+     * The SDK keeps the parts of streamed media on disk, in clear text, and by default it never
+     * removes them. With a threshold, it removes the files that were not read for 3 days (its
+     * default age). The first check comes a minute after login, not 30 minutes: also in a short session.
+     */
+    private fun reclaimPlayedMedia(sdk: MegaApiJava) {
+        val options = sdk.fileServiceGetReclaimOptions() ?: return
+        options.reclaimThreshold = 0
+        options.reclaimTarget = 0
+        options.delay = 60
+        sdk.fileServiceSetReclaimOptions(options)
     }
 
     companion object {

@@ -460,6 +460,7 @@ fun StorageSettingsScreen() {
                                     graph.files.cleanUploadTemp(graph.transfers.uploadingPaths(), all = true)
                                 }
                                 coil3.SingletonImageLoader.get(graph.context).memoryCache?.clear()
+                                graph.mega.clearPlayedMedia()
                             }
                             StorageAction.OFFLINE -> graph.offline.clear()
                             StorageAction.VERSIONS -> graph.nodes.removeAllVersions()
