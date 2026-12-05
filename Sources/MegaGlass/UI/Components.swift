@@ -94,7 +94,7 @@ struct NodeBadges: View {
     }
 }
 
-/// A size in a small glass capsule.
+/// A size in a small capsule. A plain fill: the rows are in the sidebar, which is glass.
 struct SizeTag: View {
     let bytes: Int64
 
@@ -106,7 +106,7 @@ struct SizeTag: View {
             .fixedSize()
             .padding(.horizontal, 6)
             .padding(.vertical, 2)
-            .glassEffect(.regular, in: .capsule)
+            .background(.quaternary, in: .capsule)
     }
 }
 
@@ -122,8 +122,11 @@ struct UsageBar: View {
         GeometryReader { proxy in
             ZStack(alignment: .leading) {
                 Capsule().fill(.quaternary)
-                Capsule().fill(tint.gradient)
-                    .frame(width: max(height, proxy.size.width * fraction))
+                // Nothing used: no fill, not a dot of the least width.
+                if fraction > 0 {
+                    Capsule().fill(tint.gradient)
+                        .frame(width: max(height, proxy.size.width * fraction))
+                }
             }
         }
         .frame(height: height)

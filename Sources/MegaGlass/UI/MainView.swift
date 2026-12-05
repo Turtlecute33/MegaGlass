@@ -309,11 +309,13 @@ private struct SidebarFooter: View {
                                 .font(.callout.weight(.medium))
                                 .lineLimit(1)
                             Spacer()
-                            Text(app.session.account?.plan ?? "")
-                                .font(.caption2.weight(.semibold))
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 2)
-                                .background(Color.megaRed.opacity(0.18), in: .capsule)
+                            if let plan = app.session.account?.plan, !plan.isEmpty {
+                                Text(plan)
+                                    .font(.caption2.weight(.semibold))
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2)
+                                    .background(Color.megaRed.opacity(0.18), in: .capsule)
+                            }
                         }
                         if let account = app.session.account {
                             UsageBar(fraction: account.storageFraction)

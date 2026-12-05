@@ -23,6 +23,8 @@ final class LinkSession: Identifiable {
     private(set) var kind: Kind
     private(set) var state: State = .idle
     private(set) var title: String
+    /// The number of wrong passwords for a protected link: the password view shows the error.
+    private(set) var passwordFailures = 0
     /// The size of the file, or of the folder with all its subfolders.
     private(set) var totalSize: Int64?
     /// For file links.
@@ -143,12 +145,14 @@ final class LinkSession: Identifiable {
                 guard !closed, !Task.isCancelled else { return }
                 _ = try await sdk.request { sdk.fetchNodes(with: $0) }
                 guard !closed, !Task.isCancelled else { return }
-                guard let root = sdk.rootNode else { throw MegaFailure(code: -9, message: "The folder is not available.") }
-                title = LocalFileSafety.displayName(root.name ?? title)
-                // The size of the tree takes the engine lock: not on the main thread.
-                let rootHandle = root.handle
-                totalSize = await EngineQueue.run { sdk.node(forHandle: rootHandle).map { sdk.size(for: $0).int64Value } }
+                // The root and the size of the tree take the engine lock: not on the main thread.
+                let found = await EngineQueue.run {
+                    sdk.rootNode.map { (handle: $0.handle, name: $0.name, size: sdk.size(for: $0).int64Value) }
+                }
                 guard !closed, !Task.isCancelled else { return }
+                guard let root = found else { throw MegaFailure(code: -9, message: "The folder is not available.") }
+                title = LocalFileSafety.displayName(root.name ?? title)
+                totalSize = root.size
                 // Open links show the largest items first.
                 browser = BrowserModel(engine: engine, start: .folder(root.handle), rootTitle: title,
                                        sortKey: .size, ascending: false)
@@ -185,7 +189,7 @@ final class LinkSession: Identifiable {
             // The SDK decrypts the link here, with no network: only API_EKEY is a wrong password.
             if (error as? MegaFailure)?.code == MEGAErrorType.apiEKey.rawValue {
                 state = .needsPassword
-                title = "Wrong password"
+                passwordFailures += 1
             } else {
                 state = .failed(error.localizedDescription)
             }

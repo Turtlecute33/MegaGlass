@@ -102,6 +102,7 @@ private struct LinkPasswordView: View {
     let session: LinkSession
     @Environment(AppModel.self) private var app
     @State private var password = ""
+    @FocusState private var focused: Bool
 
     var body: some View {
         VStack(spacing: 16) {
@@ -110,7 +111,13 @@ private struct LinkPasswordView: View {
             SecureField("Password", text: $password)
                 .textFieldStyle(.roundedBorder)
                 .frame(width: 260)
+                .focused($focused)
                 .onSubmit(unlock)
+            if session.passwordFailures > 0 {
+                Text("The password is not correct. Try again.")
+                    .font(.callout)
+                    .foregroundStyle(.red)
+            }
             Button("Decrypt", action: unlock)
                 .buttonStyle(.glassProminent)
                 .disabled(password.isEmpty)
@@ -118,6 +125,11 @@ private struct LinkPasswordView: View {
         .padding(32)
         .glassPanel(cornerRadius: 24)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onAppear { focused = true }
+        .onChange(of: session.passwordFailures) {
+            focused = true
+            AccessibilityNotification.Announcement("The password is not correct.").post()
+        }
     }
 
     private func unlock() {

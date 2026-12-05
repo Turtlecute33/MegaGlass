@@ -50,7 +50,7 @@ struct MenuBarView: View {
             }
 
             if !app.syncs.syncs.isEmpty {
-                Label("\(app.syncs.syncs.count) syncs and backups · \(app.syncs.stoppedCount > 0 ? "\(app.syncs.stoppedCount) stopped" : app.syncs.isStalled ? "need attention" : app.syncs.isSyncing ? "syncing" : "up to date")",
+                Label("\(app.syncs.syncs.count == 1 ? "1 sync or backup" : "\(app.syncs.syncs.count) syncs and backups") · \(app.syncs.stoppedCount > 0 ? "\(app.syncs.stoppedCount) stopped" : app.syncs.isStalled ? "need attention" : app.syncs.isSyncing ? "syncing" : "up to date")",
                       systemImage: "arrow.triangle.2.circlepath")
                     .font(.caption)
             }
@@ -92,7 +92,7 @@ struct MenuBarView: View {
     private var status: String {
         if app.syncs.stoppedCount > 0 { return "Sync stopped" }
         if app.syncs.isStalled { return "Needs attention" }
-        if app.transfers.hasActivity { return "\(app.transfers.activeCount) transfers" }
+        if app.transfers.hasActivity { return app.transfers.activeCount == 1 ? "1 transfer" : "\(app.transfers.activeCount) transfers" }
         if app.syncs.isSyncing { return "Syncing" }
         return app.session.isSignedIn ? "Up to date" : "Logged out"
     }

@@ -8,6 +8,7 @@ struct NameSheet: View {
     let initial: String
     /// Select the name without its extension, as Finder does for a file.
     var selectsBaseName = false
+    var prompt = "Name"
     let commit: (String) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var name = ""
@@ -17,7 +18,7 @@ struct NameSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             Text(title).font(.headline)
-            TextField("Name", text: $name, selection: $selection)
+            TextField(prompt, text: $name, selection: $selection)
                 .textFieldStyle(.roundedBorder)
                 .focused($focused)
                 .onSubmit(done)
@@ -144,7 +145,7 @@ struct FolderPicker: View {
                 }
                 .keyboardShortcut(.defaultAction)
                 .buttonStyle(.glassProminent)
-                .disabled(stale)
+                .disabled(stale || (selection ?? current).map { exclude.contains($0) } ?? true)
             }
         }
         .padding(22)
@@ -189,6 +190,9 @@ struct ShareSheet: View {
     @State private var email = ""
     @State private var access: MEGAShareType = .accessRead
     @State private var shares: [(email: String, access: MEGAShareType, pending: Bool)] = []
+    @State private var sharing = false
+
+    private var canShare: Bool { email.contains("@") && !sharing }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -209,14 +213,18 @@ struct ShareSheet: View {
                 .frame(width: 150)
                 Button("Share") {
                     let address = email.trimmingCharacters(in: .whitespaces)
+                    sharing = true
                     Task {
                         // Keep the address when the share failed, so the user can fix it.
                         if await app.share(item.id, with: address, access: access) { email = "" }
                         await load()
+                        sharing = false
                     }
                 }
                 .buttonStyle(.glassProminent)
-                .disabled(!email.contains("@"))
+                .disabled(!canShare)
+                // Return shares the address that you typed. With no address, Return is Done.
+                .keyboardShortcut(email.contains("@") ? .defaultAction : nil)
             }
 
             if !shares.isEmpty {
@@ -250,7 +258,7 @@ struct ShareSheet: View {
             HStack {
                 Spacer()
                 Button("Done") { dismiss() }
-                    .keyboardShortcut(.defaultAction)
+                    .keyboardShortcut(email.contains("@") ? nil : .defaultAction)
             }
         }
         .padding(22)

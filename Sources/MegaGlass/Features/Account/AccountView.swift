@@ -31,8 +31,10 @@ struct AccountView: View {
         }
         .navigationTitle("Account")
         .task {
+            // The versions switch does not wait for the account details.
+            async let versions: Void = loadVersionsOption()
             await session.refreshAccount()
-            await loadVersionsOption()
+            await versions
             // The check after login can fail (no network): try again here.
             if session.twoFactorEnabled == nil { await session.refreshTwoFactor() }
         }
@@ -78,6 +80,7 @@ struct AccountView: View {
                 .foregroundStyle(.white)
                 .frame(width: 64, height: 64)
                 .background(Color.megaRed.gradient, in: .circle)
+                .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {
                 Text(session.displayName ?? "MEGA Account").font(.title2.weight(.semibold))
                 Text(session.email ?? "").foregroundStyle(.secondary)
@@ -226,6 +229,8 @@ private struct TwoFactorSetupSheet: View {
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
     @State private var secret: String?
+    /// Made one time for a secret: each key in the code field draws the sheet again.
+    @State private var qrImage: CGImage?
     @State private var loadFailed = false
     @State private var busy = false
     @State private var code = ""
@@ -238,7 +243,7 @@ private struct TwoFactorSetupSheet: View {
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
-            if let secret, let image = qrCode(for: secret) {
+            if let secret, let image = qrImage {
                 Image(decorative: image, scale: 1)
                     .interpolation(.none)
                     .resizable()
@@ -270,6 +275,7 @@ private struct TwoFactorSetupSheet: View {
             }
             HStack {
                 Button("Cancel", role: .cancel) { dismiss() }
+                    .keyboardShortcut(.cancelAction)
                 Button("Turn On") {
                     guard !busy else { return }
                     busy = true
@@ -298,7 +304,9 @@ private struct TwoFactorSetupSheet: View {
         loadFailed = false
         error = nil
         do {
-            secret = try await app.session.twoFactorSecret()
+            let secret = try await app.session.twoFactorSecret()
+            qrImage = qrCode(for: secret)
+            self.secret = secret
         } catch {
             self.error = error.localizedDescription
             loadFailed = true
@@ -341,6 +349,7 @@ struct CodeSheet: View {
             HStack {
                 // Cancel stays on: a request with no answer must not hold the sheet.
                 Button("Cancel", role: .cancel) { dismiss() }
+                    .keyboardShortcut(.cancelAction)
                 Button(action) {
                     guard !busy else { return }
                     busy = true
@@ -398,6 +407,7 @@ private struct PasswordSheet: View {
             HStack {
                 Spacer()
                 Button("Cancel", role: .cancel) { dismiss() }
+                    .keyboardShortcut(.cancelAction)
                 Button("Change") {
                     guard !busy else { return }
                     busy = true

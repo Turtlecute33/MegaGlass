@@ -86,7 +86,7 @@ struct ContactsView: View {
         }
         .task(id: app.engine.contactsRevision) { await load() }
         .sheet(isPresented: $inviting) {
-            NameSheet(title: "Invite a Contact", action: "Send Invitation", initial: "") { email in
+            NameSheet(title: "Invite a Contact", action: "Send Invitation", initial: "", prompt: "Email") { email in
                 invite(email, action: .add)
             }
         }
@@ -105,6 +105,7 @@ struct ContactsView: View {
             .foregroundStyle(.white)
             .frame(width: 28, height: 28)
             .background(Color(hue: Double(email.unicodeScalars.reduce(0) { $0 &+ Int($1.value) } % 360) / 360, saturation: 0.55, brightness: 0.75), in: .circle)
+            .accessibilityHidden(true)
     }
 
     private func load() async {

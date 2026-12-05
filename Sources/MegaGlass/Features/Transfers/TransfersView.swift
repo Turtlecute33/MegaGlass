@@ -55,6 +55,7 @@ struct TransfersView: View {
                     Label("Clear Finished", systemImage: "checkmark.circle.badge.xmark")
                 }
                 .help("Remove finished transfers from the list")
+                .disabled(transfers.finished.isEmpty)
                 Button(role: .destructive) {
                     // Ask only for more than one transfer (owner rule: not for one item).
                     if transfers.activeCount > 1 { confirmCancelAll = true } else { transfers.cancelAll() }
