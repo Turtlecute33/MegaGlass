@@ -431,6 +431,8 @@ MG_API void mg_http_server_stop(mg_engine* engine);
 MG_API int32_t mg_http_server_running(mg_engine* engine);
 /// A local URL that streams the node, or null.
 MG_API char* mg_http_server_link(mg_engine* engine, const mg_node* node);
+/// Removes the parts of streamed media that the engine keeps on disk. Returns at once.
+MG_API void mg_clear_stream_cache(mg_engine* engine);
 
 // MARK: Sync and backup
 

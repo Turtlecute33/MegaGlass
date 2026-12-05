@@ -827,6 +827,8 @@ public sealed unsafe partial class MegaEngine : ObservableObject
     public bool HttpServerRunningNow => Use(e => Native.mg_http_server_running(e) != 0, false);
     public string? HttpServerLinkNow(NodeRef node)
         => Use(e => Native.Owned(Native.mg_http_server_link(e, node.DangerousGetHandle())), null);
+    /// Removes the parts of streamed media that the engine keeps on disk. Returns at once.
+    public void ClearStreamCache() => Use(e => Native.mg_clear_stream_cache(e));
 
     // MARK: Sync and backup
 

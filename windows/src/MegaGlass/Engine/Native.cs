@@ -356,6 +356,7 @@ internal static unsafe partial class Native
     [LibraryImport(Lib)] public static partial void mg_http_server_stop(nint engine);
     [LibraryImport(Lib)] public static partial int mg_http_server_running(nint engine);
     [LibraryImport(Lib)] public static partial nint mg_http_server_link(nint engine, nint node);
+    [LibraryImport(Lib)] public static partial void mg_clear_stream_cache(nint engine);
 
     // Sync
     [LibraryImport(Lib)] public static partial nint mg_syncs_read(nint engine);

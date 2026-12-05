@@ -176,8 +176,9 @@ With the portable exe, do step 3 by hand:
 - **Caches**: thumbnails and previews are in `%LOCALAPPDATA%\MegaGlass\Cache`. A preview becomes
   viewable only after the SDK completes it. The app removes preview files when you close the
   preview, and removes leftovers from a crash at the next start. The engine keeps the parts of the
-  media that you play in a cache in its data folder, in clear text. Without the app lock, it keeps
-  them for some days; with the app lock, the app removes them at each start, lock and quit.
+  media that you play in a cache in its data folder, in clear text. The app removes them at each
+  start and quit, also without the app lock. While the app runs, the engine removes the parts that
+  you did not play for 3 days, and **Clear cache** in Settings > Privacy removes them at once.
 - **Dependencies**: built from source at pinned versions with vcpkg (curl with OpenSSL for TLS,
   HTTP and WebSocket only). The SDK authenticates the MEGA API by its pinned public key
   (`CURLOPT_PINNEDPUBLICKEY`). Transfer connections carry end-to-end encrypted data. The pins do

@@ -395,6 +395,17 @@ MG_API mg_engine* mg_engine_create(const char* userAgent, const char* basePath, 
     }
     unsigned threads = static_cast<unsigned>(std::clamp(workerThreads, 1, 8));
     engine->api = std::make_unique<MegaApi>("", provider.get(), basePath, userAgent, threads, MegaApi::CLIENT_TYPE_DEFAULT);
+    // The engine keeps the parts of streamed media on disk, and by default it never removes
+    // them. With a threshold, it removes the files that were not read for 3 days (its default
+    // age). The first check comes a minute after login, not 30 minutes: also in a short session.
+    std::unique_ptr<MegaFileServiceReclaimOptions> reclaim(engine->api->fileServiceGetReclaimOptions());
+    if (reclaim)
+    {
+        reclaim->setReclaimThreshold(0);
+        reclaim->setReclaimTarget(0);
+        reclaim->setDelay(60);
+        engine->api->fileServiceSetReclaimOptions(reclaim.get());
+    }
     engine->listener = std::make_unique<EngineListener>(engine.get());
     engine->api->addListener(engine->listener.get());
     return engine.release();
@@ -1283,6 +1294,17 @@ MG_API char* mg_http_server_link(mg_engine* engine, const mg_node* node)
     if (!engine || !engine->api || !node || !node->node) return nullptr;
     std::lock_guard<std::mutex> guard(engine->serverLock);
     return adopt(engine->api->httpServerGetLocalLink(node->node.get()));
+}
+
+MG_API void mg_clear_stream_cache(mg_engine* engine)
+{
+    if (!engine || !engine->api) return;
+    std::unique_ptr<MegaFileServiceReclaimOptions> all(MegaFileServiceReclaimOptions::create());
+    if (!all) return;
+    all->setAgeThreshold(0);
+    all->setReclaimThreshold(0);
+    all->setReclaimTarget(0);
+    engine->api->fileServiceReclaim(all.get(), nullptr);
 }
 
 // MARK: Sync and backup

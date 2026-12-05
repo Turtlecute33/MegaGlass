@@ -168,7 +168,7 @@
                     </TextBlock>
                     <TextBlock Style="{StaticResource NoteStyle}">
                         <Run FontWeight="SemiBold" Text="Diagnostics." />
-                        <Run Text="MegaGlass adds no telemetry or analytics. Cloud storage uses the MEGA SDK, which sends MEGA short diagnostic reports: load times and item counts each time the account or a folder link loads, and error events (for example a file that cannot be decrypted, or a sync or database problem). The SDK has no setting to turn them off." />
+                        <Run Text="MegaGlass adds no telemetry or analytics. Cloud storage uses the MEGA SDK, which usually sends diagnostic events and error reports to MEGA. MegaGlass builds the SDK with a patch that stops them." />
                     </TextBlock>
                     <TextBlock Style="{StaticResource NoteStyle}">
                         <Run FontWeight="SemiBold" Text="Credentials." />
@@ -192,14 +192,14 @@
                     </TextBlock>
                     <TextBlock Style="{StaticResource NoteStyle}">
                         <Run FontWeight="SemiBold" Text="Caches." />
-                        <Run Text="Thumbnails and previews are in %LOCALAPPDATA%\MegaGlass\Cache, which only your user can read. MegaGlass removes preview files when you close the preview, and leftovers after a crash at the next start. With the app lock on, the thumbnails there are sealed." />
+                        <Run Text="Thumbnails and previews are in %LOCALAPPDATA%\MegaGlass\Cache, which only your user can read. MegaGlass removes preview files when you close the preview, and leftovers after a crash at the next start. With the app lock on, the thumbnails there are sealed. The engine keeps the parts of the media that you play in its data folder, in clear text. MegaGlass removes them at each start and quit. While the app runs, the engine removes the parts that you did not play for 3 days, and Clear cache removes them at once." />
                     </TextBlock>
                 </StackPanel>
             </Expander>
             <local:SettingCard
-                Description="The thumbnails and previews of the account and of the open links, on this PC."
+                Description="The thumbnails, previews and played media of the account and of the open links, on this PC."
                 Glyph="&#xE74D;"
-                Header="Cached thumbnails and previews">
+                Header="Cached thumbnails, previews and played media">
                 <Button Click="OnClearCacheClick" Content="Clear cache" />
             </local:SettingCard>
 

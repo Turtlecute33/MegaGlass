@@ -144,9 +144,11 @@ public sealed partial class SettingsPage : UserControl
     private void OnClearCacheClick(object sender, RoutedEventArgs e)
     {
         app.Engine.Thumbnails.Clear();
+        app.Engine.ClearStreamCache();
         foreach (var link in app.Links.Sessions)
         {
             link.Engine?.Thumbnails.Clear();
+            link.Engine?.ClearStreamCache();
             link.FileThumbnails?.Clear();
         }
         MegaGlass.UI.ImageCache.Clear();
