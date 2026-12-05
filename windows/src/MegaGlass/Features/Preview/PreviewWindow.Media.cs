@@ -45,6 +45,8 @@ public sealed partial class PreviewWindow
         public PlaybackStatus Status { get; private set; }
         /// Why it failed, for people.
         public string? Failure { get; private set; }
+        /// Where the player was when it failed while it played.
+        public TimeSpan? FailedAt { get; private set; }
         /// Ready or failed.
         public Task Settled => settled.Task;
         public Task Failed => failed.Task;
@@ -56,11 +58,12 @@ public sealed partial class PreviewWindow
             settled.TrySetResult();
         }
 
-        public void Fail(string message)
+        public void Fail(string message, TimeSpan? at = null)
         {
             if (Status == PlaybackStatus.Failed) return;
             Status = PlaybackStatus.Failed;
             Failure = message;
+            FailedAt = at;
             settled.TrySetResult();
             failed.TrySetResult();
         }
@@ -204,7 +207,8 @@ public sealed partial class PreviewWindow
             if (check.Route is { } working && !working.Is(route) && await Address(working, token) is { } other)
             {
                 if (Stale(token) || this.playback != playback) return;
-                var position = playback.Status == PlaybackStatus.Ready && player is not null ? player.PlaybackSession.Position : start;
+                // A stream that failed while it played goes on at the time of the failure, not at 0:00.
+                var position = playback.FailedAt is { } at && at > TimeSpan.Zero ? at : start;
                 StopPlayer();
                 await Play(other, working, [.. routes.Where(r => !r.Is(route))], position, token);
                 return;
@@ -438,6 +442,14 @@ public sealed partial class PreviewWindow
         var failures = new List<string>();
         foreach (var route in routes)
         {
+            // A route over its transfer limit still gives the bytes that the engine has on disk,
+            // and the probe asks for the first byte: the probe cannot tell.
+            var engine = route.Engine;
+            if (await EngineQueue.Run<long>(() => OverquotaDelayNow(engine)) > 0)
+            {
+                failures.Add($"{route.Name}: transfer limit used up");
+                continue;
+            }
             if (await Address(route, token) is not { } url)
             {
                 failures.Add($"{route.Name}: no local server");
@@ -547,9 +559,13 @@ public sealed partial class PreviewWindow
         // The playback of now: when the call below runs, the window can show another file, and
         // this failure is not the failure of that one.
         var failed = playback;
+        // Where it stopped: a route that takes over goes on from there.
+        TimeSpan? at = null;
+        try { at = sender.PlaybackSession.Position; }
+        catch (Exception) { }
         MainThread.Post(() =>
         {
-            if (failed is { Status: PlaybackStatus.Ready } && ReferenceEquals(playback, failed)) failed.Fail(FormatFailure(hresult, error, message));
+            if (failed is { Status: PlaybackStatus.Ready } && ReferenceEquals(playback, failed)) failed.Fail(FormatFailure(hresult, error, message), at);
         });
     }
 

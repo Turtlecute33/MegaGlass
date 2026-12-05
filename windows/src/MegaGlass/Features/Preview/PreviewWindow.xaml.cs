@@ -893,6 +893,14 @@ public sealed partial class PreviewWindow : Window
             case VirtualKey.Space when IsMedia && !FocusIsOtherButton():
                 TogglePlayback();
                 break;
+            case VirtualKey.M when IsMedia && !control && !alt && !FocusKeepsKeys(arrows: false):
+                if (player is null) return;
+                player.IsMuted = !player.IsMuted;
+                break;
+            case VirtualKey.Up or VirtualKey.Down when IsMedia && !control && !alt && !FocusKeepsKeys(arrows: true):
+                if (player is null) return;
+                player.Volume = Math.Clamp(player.Volume + (e.Key == VirtualKey.Up ? 0.1 : -0.1), 0.0, 1.0);
+                break;
             case VirtualKey.Number0 or VirtualKey.NumberPad0 when control && phase is Phase.Picture or Phase.Pdf:
                 Zoom(1);
                 break;
@@ -932,6 +940,14 @@ public sealed partial class PreviewWindow : Window
             if (ReferenceEquals(parent, PlayerElement)) return false;
         }
         return true;
+    }
+
+    /// A text field keeps its keys; a slider (seek or volume) keeps its arrow keys.
+    private bool FocusKeepsKeys(bool arrows)
+    {
+        if (Content.XamlRoot is not { } root) return false;
+        var focused = FocusManager.GetFocusedElement(root);
+        return focused is TextBox or PasswordBox || (arrows && focused is RangeBase);
     }
 
     private bool IsFullScreen => AppWindow.Presenter.Kind == AppWindowPresenterKind.FullScreen;
