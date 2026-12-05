@@ -75,9 +75,15 @@ CGImageRef copyPDFFrame(NSURL *url)
             CGPDFDocumentRelease(document);
             return nullptr;
         }
-        CGFloat scale = kMaxDecodeSize / MAX(box.size.width, box.size.height);
-        size_t width = (size_t)MAX(1.0, round(box.size.width * scale));
-        size_t height = (size_t)MAX(1.0, round(box.size.height * scale));
+        // A page can have a turn of 90 or 270 degrees (/Rotate): its picture is then as wide
+        // as the box is high.
+        int turn = ((CGPDFPageGetRotationAngle(page) % 360) + 360) % 360;
+        BOOL sideways = turn == 90 || turn == 270;
+        CGFloat pageWidth = sideways ? box.size.height : box.size.width;
+        CGFloat pageHeight = sideways ? box.size.width : box.size.height;
+        CGFloat scale = kMaxDecodeSize / MAX(pageWidth, pageHeight);
+        size_t width = (size_t)MAX(1.0, round(pageWidth * scale));
+        size_t height = (size_t)MAX(1.0, round(pageHeight * scale));
         CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
         CGContextRef context = CGBitmapContextCreate(nullptr, width, height, 8, 0, space,
                                                      (CGBitmapInfo)kCGImageAlphaNoneSkipLast);
@@ -87,7 +93,10 @@ CGImageRef copyPDFFrame(NSURL *url)
             CGContextSetRGBFillColor(context, 1, 1, 1, 1);
             CGContextFillRect(context, CGRectMake(0, 0, width, height));
             CGContextScaleCTM(context, scale, scale);
-            CGContextTranslateCTM(context, -box.origin.x, -box.origin.y);
+            // Moves the box to the origin and applies the turn of the page. It does not scale:
+            // the rectangle has the size of the turned box.
+            CGContextConcatCTM(context, CGPDFPageGetDrawingTransform(page, kCGPDFCropBox,
+                                                                     CGRectMake(0, 0, pageWidth, pageHeight), 0, true));
             CGContextDrawPDFPage(context, page);
             image = CGBitmapContextCreateImage(context);
             CGContextRelease(context);
@@ -179,6 +188,12 @@ int MGGfxProcessor::getBitmapDataSize(int width, int height, int px, int py, int
         CGColorSpaceRelease(space);
         if (!context) return 0;
 
+        if (!png)
+        {
+            // A JPEG has no alpha: the transparent areas become white, not black.
+            CGContextSetRGBFillColor(context, 1, 1, 1, 1);
+            CGContextFillRect(context, CGRectMake(0, 0, rw, rh));
+        }
         // The SDK gives (px, py) from the top-left corner of the scaled image.
         // Core Graphics uses a bottom-left origin.
         CGContextSetInterpolationQuality(context, kCGInterpolationHigh);
