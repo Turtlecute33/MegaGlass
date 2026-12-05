@@ -117,7 +117,9 @@ final class AppModel {
             // lock that was turned off cannot be used: they go.
             DatabaseSweep.run(in: [AppPaths.support.appending(path: "engine"), AppPaths.caches.appending(path: "links")],
                               encrypted: false)
-            AppPaths.sweepThumbnails(sealed: false)
+            // Off the main thread: it reads each file of the thumbnail caches. With no lock,
+            // no store reads or writes the sealed files that it removes.
+            Task.detached(priority: .utility) { _ = AppPaths.sweepThumbnails(sealed: false) }
         }
         self.settings = settings
         let engine = MegaEngine(kind: .account, id: "account", basePath: AppPaths.accountEngine,
@@ -596,7 +598,11 @@ final class AppModel {
 
     func moveToRubbish(_ handles: [UInt64]) async {
         let sdk = engine.sdk
-        guard let rubbish = await EngineQueue.run({ sdk.rubbishNode?.handle }) else { return }
+        guard let rubbish = await EngineQueue.run({ sdk.rubbishNode?.handle }) else {
+            show(MegaFailure(code: -9, message: "The Rubbish Bin is not available. Refresh and try again."),
+                 title: "The item was not moved")
+            return
+        }
         let handles = await topLevel(handles, in: engine)
         guard await move(handles, to: rubbish, quiet: true) else { return }
         notify(handles.count == 1 ? "Moved to Rubbish Bin" : "Moved \(handles.count) items to Rubbish Bin", symbol: "trash")
@@ -705,17 +711,14 @@ final class AppModel {
         let sdk = engine.sdk
         let succeeded = await perform(source === engine ? "The item was not copied" : "The item was not imported") {
             let target = try await requiredNode(folder, in: engine)
-            for handle in await topLevel(handles, in: source) {
-                var node = try await requiredNode(handle, in: source)
-                if source !== engine {
-                    let link = source.sdk
-                    let original = node
-                    guard let authorized = await EngineQueue.run({ link.authorizeNode(original) }) else { throw MegaFailure(code: -11, message: "This link no longer allows importing the item.") }
-                    node = authorized
-                }
-                try validateOperation()
-                _ = try await sdk.request { sdk.copy(node, newParent: target, delegate: $0) }
+            var nodes = try await requiredNodes(await topLevel(handles, in: source), in: source)
+            if source !== engine {
+                let link = source.sdk
+                let originals = nodes
+                nodes = await EngineQueue.run { originals.compactMap { link.authorizeNode($0) } }
+                guard nodes.count == originals.count else { throw MegaFailure(code: -11, message: "This link no longer allows importing the item.") }
             }
+            try await sendRequests(for: nodes, to: sdk) { sdk.copy($0, newParent: target, delegate: $1) }
         }
         guard succeeded else { return }
         notify(source === engine ? "Copied" : "Imported to your Cloud Drive", symbol: "doc.on.doc")
@@ -768,10 +771,8 @@ final class AppModel {
     func removeLinks(_ handles: [UInt64]) async {
         let sdk = engine.sdk
         let succeeded = await perform("The link was not removed") {
-            for node in try await requiredNodes(handles, in: engine) {
-                try validateOperation()
-                _ = try await sdk.request { sdk.disableExport(node, delegate: $0) }
-            }
+            let nodes = try await requiredNodes(handles, in: engine)
+            try await sendRequests(for: nodes, to: sdk) { sdk.disableExport($0, delegate: $1) }
         }
         guard succeeded else { return }
         notify("Link removed", symbol: "link.badge.plus")
@@ -796,15 +797,12 @@ final class AppModel {
     func setLabel(_ handles: [UInt64], _ label: NodeLabel) async {
         let sdk = engine.sdk
         await perform("The label was not changed") {
-            for node in try await requiredNodes(handles, in: engine) {
-                if label == .none {
-                    try validateOperation()
-                _ = try await sdk.request { sdk.resetNodeLabel(node, delegate: $0) }
-                } else {
-                    let value = MEGANodeLabel(rawValue: label.rawValue) ?? .unknown
-                    try validateOperation()
-                _ = try await sdk.request { sdk.setNodeLabel(node, label: value, delegate: $0) }
-                }
+            let nodes = try await requiredNodes(handles, in: engine)
+            if label == .none {
+                try await sendRequests(for: nodes, to: sdk) { sdk.resetNodeLabel($0, delegate: $1) }
+            } else {
+                let value = MEGANodeLabel(rawValue: label.rawValue) ?? .unknown
+                try await sendRequests(for: nodes, to: sdk) { sdk.setNodeLabel($0, label: value, delegate: $1) }
             }
         }
     }
@@ -812,10 +810,8 @@ final class AppModel {
     func setFavourite(_ handles: [UInt64], _ favourite: Bool) async {
         let sdk = engine.sdk
         await perform("The favourite was not changed") {
-            for node in try await requiredNodes(handles, in: engine) {
-                try validateOperation()
-                _ = try await sdk.request { sdk.setNodeFavourite(node, favourite: favourite, delegate: $0) }
-            }
+            let nodes = try await requiredNodes(handles, in: engine)
+            try await sendRequests(for: nodes, to: sdk) { sdk.setNodeFavourite($0, favourite: favourite, delegate: $1) }
         }
     }
 
