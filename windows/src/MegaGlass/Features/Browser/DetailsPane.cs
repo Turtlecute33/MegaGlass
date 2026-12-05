@@ -128,7 +128,7 @@ internal sealed partial class DetailsPane : UserControl
 
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         buttons.Children.Add(Action(Glyphs.Download, "Download", () => app.Download([item.Id], model.Engine).Forget()));
-        if (!model.IsFolderLink && !model.IsRubbish)
+        if (model.CanMakeLinks([item]))
         {
             buttons.Children.Add(Action(Glyphs.Link, "Copy link", () => app.CopyLinks([item.Id]).Forget()));
         }

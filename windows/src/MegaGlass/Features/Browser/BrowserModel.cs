@@ -29,6 +29,9 @@ public sealed class Listing
     public IReadOnlyList<Crumb> Crumbs { get; set; } = [];
     public bool CanWrite { get; set; }
     public bool CanModify { get; set; }
+    /// False in a folder that another person shares with you: MEGA gives a public link only to
+    /// the owner of an item.
+    public bool IsOwner { get; set; } = true;
     public bool IsRubbish { get; set; }
     /// The folder is in the user's own Cloud Drive (not Backups, the Rubbish Bin or an incoming share).
     public bool IsCloudDrive { get; set; }
@@ -41,6 +44,7 @@ public sealed class Listing
     {
         CanWrite = access is ShareAccess.ReadWrite or ShareAccess.Full or ShareAccess.Owner;
         CanModify = access is ShareAccess.Full or ShareAccess.Owner;
+        IsOwner = access == ShareAccess.Owner;
     }
 }
 
@@ -89,6 +93,7 @@ public sealed partial class BrowserModel : ObservableObject
     [ObservableProperty] public partial bool IsMissing { get; private set; }
     [ObservableProperty, NotifyPropertyChangedFor(nameof(CanUpload))] public partial bool CanWrite { get; private set; }
     [ObservableProperty] public partial bool CanModify { get; private set; }
+    [ObservableProperty] public partial bool IsOwner { get; private set; } = true;
     [ObservableProperty] public partial bool IsCloudDrive { get; private set; }
     [ObservableProperty, NotifyPropertyChangedFor(nameof(CanUpload))] public partial bool IsRubbish { get; private set; }
     [ObservableProperty, NotifyPropertyChangedFor(nameof(CanUpload), nameof(Title))] public partial bool IsSearching { get; private set; }
@@ -162,6 +167,11 @@ public sealed partial class BrowserModel : ObservableObject
     public bool CanUpload => kind == MegaEngine.EngineKind.Account && CanWrite && !IsRubbish && !IsSearching && CurrentFolder is not null;
 
     public string Title => IsSearching ? "Search" : Crumbs.Count > 0 ? Crumbs[^1].Title : RootTitle;
+
+    /// Copy link and Manage link: only for items of your account that you own. A list such as
+    /// Search can also show an item that another person shares with you: MEGA then refuses.
+    public bool CanMakeLinks(IEnumerable<NodeItem> items)
+        => kind == MegaEngine.EngineKind.Account && !IsRubbish && IsOwner && !items.Any(i => i.IsInShare);
 
     public IReadOnlyList<NodeItem> SelectedItems
     {
@@ -337,6 +347,7 @@ public sealed partial class BrowserModel : ObservableObject
         CanWrite = listing.CanWrite;
         IsCloudDrive = listing.IsCloudDrive;
         CanModify = listing.CanModify;
+        IsOwner = listing.IsOwner;
         IsRubbish = listing.IsRubbish;
         KeepSelectionOfItems();
         IsLoading = false;
@@ -444,7 +455,8 @@ public sealed partial class BrowserModel : ObservableObject
                 token = searchToken = new CancelToken();
                 ulong? folder = CurrentFolder;
                 bool inFolderLink = IsFolderLink;
-                int order = key.EngineOrder(ascending);
+                // An order that the app makes itself: the engine does not sort the same list first.
+                int order = key.SortsInApp() ? SortKeys.OrderNone : key.EngineOrder(ascending);
                 var found = await EngineQueue.Run<IReadOnlyList<NodeItem>>(() =>
                 {
                     ulong? parent = folder;
@@ -514,7 +526,8 @@ public sealed partial class BrowserModel : ObservableObject
 
     private static async Task<Listing> ReadListing(MegaEngine engine, Location location, SortKey key, bool ascending, string rootTitle)
     {
-        int order = key.EngineOrder(ascending);
+        // An order that the app makes itself: the engine does not sort the same list first.
+        int order = key.SortsInApp() ? SortKeys.OrderNone : key.EngineOrder(ascending);
         return location switch
         {
             Location.Favourites => await Favourites(engine),
@@ -546,6 +559,7 @@ public sealed partial class BrowserModel : ObservableObject
             case Location.IncomingShares:
                 listing.Items = engine.InSharesNow();
                 listing.Crumbs = [new Crumb(location, "Incoming shares")];
+                listing.IsOwner = false;
                 break;
             case Location.OutgoingShares:
                 listing.Items = engine.OutSharesNow(order);

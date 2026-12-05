@@ -200,9 +200,9 @@ public class BrowserTests
         listing.SetAccess(ShareAccess.ReadWrite);
         Assert.True(listing.CanWrite && !listing.CanModify);
         listing.SetAccess(ShareAccess.Full);
-        Assert.True(listing.CanWrite && listing.CanModify);
+        Assert.True(listing.CanWrite && listing.CanModify && !listing.IsOwner);
         listing.SetAccess(ShareAccess.Owner);
-        Assert.True(listing.CanWrite && listing.CanModify);
+        Assert.True(listing.CanWrite && listing.CanModify && listing.IsOwner);
 
         var shared = new Listing();
         shared.SetAccess(ShareAccess.ReadWrite);
@@ -210,6 +210,8 @@ public class BrowserTests
         Assert.True(await UiThread.Eventually(() => !share.IsLoading && share.CanWrite));
         Assert.True(share.CanUpload);
         Assert.False(share.CanModify);
+        // MEGA refuses a public link in a folder that another person shares with you.
+        Assert.False(share.CanMakeLinks([]));
         share.Stop();
     });
 

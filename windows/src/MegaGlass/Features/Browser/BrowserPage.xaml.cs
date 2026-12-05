@@ -152,7 +152,7 @@ public sealed partial class BrowserPage : UserControl
                 UpdateState();
                 break;
             case nameof(BrowserModel.CanWrite) or nameof(BrowserModel.CanModify) or nameof(BrowserModel.IsRubbish)
-                or nameof(BrowserModel.CanUpload) or nameof(BrowserModel.IsCloudDrive):
+                or nameof(BrowserModel.CanUpload) or nameof(BrowserModel.IsCloudDrive) or nameof(BrowserModel.IsOwner):
                 UpdateSelectionViews();
                 UpdateState();
                 break;
@@ -597,7 +597,7 @@ public sealed partial class BrowserPage : UserControl
             : ReferenceEquals(command, DownloadAllCommand) ? !account
             : ReferenceEquals(command, ImportAllCommand) ? !account && app.Session.IsSignedIn
             : ReferenceEquals(command, DownloadCommand) ? any
-            : ReferenceEquals(command, CopyLinkCommand) ? any && account && !model.IsRubbish
+            : ReferenceEquals(command, CopyLinkCommand) ? any && model.CanMakeLinks(selected)
             : ReferenceEquals(command, RenameCommand) ? selected.Count == 1 && CanRename
             : ReferenceEquals(command, RestoreCommand) ? any && account && model.IsRubbish
             : ReferenceEquals(command, DeleteCommand) ? any && account && model.CanModify
@@ -848,7 +848,9 @@ public sealed partial class BrowserPage : UserControl
             var first = chosen[0];
             bool single = chosen.Count == 1;
             bool folder = single && first.IsFolder;
-            list.Add(Item(folder ? "Open" : "Preview", folder ? BrowserGlyphs.Open : Glyphs.Preview, () => Open(chosen), "Enter"));
+            if (folder) list.Add(Item("Open", BrowserGlyphs.Open, () => Open(chosen), "Enter"));
+            // Two or more folders and no file: there is nothing to preview.
+            else if (chosen.Any(i => !i.IsFolder)) list.Add(Item("Preview", Glyphs.Preview, () => Open(chosen), "Enter"));
             list.Add(Item("Download", Glyphs.Download, () => app.Download(handles, model.Engine).Forget()));
             if (!IsAccount)
             {
@@ -864,8 +866,11 @@ public sealed partial class BrowserPage : UserControl
             {
                 bool owned = model.CanModify;
                 list.Add(new MenuFlyoutSeparator());
-                list.Add(Item("Copy link", Glyphs.Link, () => app.CopyLinks(handles).Forget()));
-                list.Add(Item("Manage link…", BrowserGlyphs.Edit, () => ShowDialog(new LinkDialog(app, chosen))));
+                if (model.CanMakeLinks(chosen))
+                {
+                    list.Add(Item("Copy link", Glyphs.Link, () => app.CopyLinks(handles).Forget()));
+                    list.Add(Item("Manage link…", BrowserGlyphs.Edit, () => ShowDialog(new LinkDialog(app, chosen))));
+                }
                 if (chosen.Any(i => i.IsExported))
                 {
                     var exported = chosen.Where(i => i.IsExported).Select(i => i.Id).ToList();
@@ -1150,7 +1155,7 @@ public sealed partial class BrowserPage : UserControl
     private void OnCopyLinkClick(object sender, RoutedEventArgs e)
     {
         var handles = model.SelectedItems.Select(i => i.Id).ToList();
-        if (handles.Count > 0) app.CopyLinks(handles).Forget();
+        if (handles.Count > 0 && model.CanMakeLinks(model.SelectedItems)) app.CopyLinks(handles).Forget();
     }
 
     private void OnRenameClick(object sender, RoutedEventArgs e)
