@@ -1,8 +1,8 @@
 diff --git a/include/mega/file_service/file_service_options.h b/include/mega/file_service/file_service_options.h
-index bced9e6..20723c9 100644
+index bced9e6..b3cec6f 100644
 --- a/include/mega/file_service/file_service_options.h
 +++ b/include/mega/file_service/file_service_options.h
-@@ -82,10 +82,18 @@ struct ServiceOptions
+@@ -82,13 +82,24 @@ struct ServiceOptions
      // Note that this value is expressed as a power of two.
      //
      // I.e. An value of 10 here means align at a 1K boundary.
@@ -22,4 +22,27 @@ index bced9e6..20723c9 100644
 +    std::chrono::milliseconds mJumpBackwardDistance{0};
  
      // How far forward in milliseconds does a read have to be for us to consider it a jump?
-     std::chrono::milliseconds mJumpForwardDistance{3000};
+-    std::chrono::milliseconds mJumpForwardDistance{3000};
++    //
++    // MegaGlass: 500 ms, not 3000. A new download gives its first data in about 300 ms, so a
++    // read does not wait longer than that for the download in progress.
++    std::chrono::milliseconds mJumpForwardDistance{500};
+ 
+     // How many times will we try to download a range before we give up.
+     std::uint64_t mMaximumRangeRetries = 5u;
+diff --git a/src/transfer.cpp b/src/transfer.cpp
+index 03615de..f5fd6dd 100644
+--- a/src/transfer.cpp
++++ b/src/transfer.cpp
+@@ -2524,7 +2524,10 @@ bool DirectReadSlot::doio()
+                     m_off_t updatedThroughput = calcThroughput(mThroughput[connectionNum].first + n, mThroughput[connectionNum].second + chunkTime) * 1000;
+                     m_off_t chunkThroughput = calcThroughput(static_cast<m_off_t>(n), chunkTime) * 1000;
+                     aggregatedThroughput = (chunkThroughput + updatedThroughput) / 2;
+-                    maxChunkSize = aggregatedThroughput;
++                    // MegaGlass: a quarter of a second of data, not a full second. A connection
++                    // gave its data to the reader only when it had as many bytes as it gets in
++                    // one second: a stream gave its first byte 1 s after each start and each jump.
++                    maxChunkSize = aggregatedThroughput / 4;
+                     // 16KB as min chunk divisible size to submit. If the user's speed is even lower than 16KB/s per connection, then respect the minSpeedPerConnection.
+                     // This is to avoid small chunks to be assembled (if raid) and delivered.
+                     unsigned minChunkDivisibleSize =

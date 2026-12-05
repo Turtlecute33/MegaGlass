@@ -279,7 +279,7 @@ Make the two folders first. The log and the window images are in the output fold
 | `Sources/MEGABridge` | Objective-C++: sync and backup API, thumbnail processor, engine tuning, Argon2id and the database key of the app lock |
 | `Sources/MegaGlass/Engine` | SDK wrapper, async requests, node snapshots, thumbnails, the vault of the app lock |
 | `Sources/MegaGlass/Features` | Browser, transfers, sync, links, contacts, account, settings, preview, app lock |
-| `patches/` | SDK patches: logout signature with sync on; sync safety (failed folder listings, changed volumes); local names in folder downloads; no diagnostic events, journey ID or analytics tag; a new key for a resumed upload of a changed file; no CORS header on the local stream server |
+| `patches/` | SDK patches: logout signature with sync on; sync safety (failed folder listings, changed volumes); local names in folder downloads; no diagnostic events, journey ID or analytics tag; a new key for a resumed upload of a changed file; no CORS header on the local stream server; a fast start of a stream after a jump |
 | `scripts/` | Bootstrap, dependency build, app build, icon, signing identity, release, tap |
 
 Not included: Finder integration (it needs Xcode and a paid developer account), chat and
