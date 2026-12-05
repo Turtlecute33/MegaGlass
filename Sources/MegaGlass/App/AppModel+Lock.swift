@@ -45,7 +45,8 @@ extension AppModel {
             Secrets.shared.file.remove()
             AppSettings.sealedFile.remove()
             try? FileManager.default.removeItem(at: LinkCenter.savedFile.sealed)
-            vault.erase()
+            // When the sign cannot go, the lock stays on: the next unlock takes the clear copies.
+            try? vault.erase()
             lock.refresh()
             throw error
         }
@@ -93,6 +94,8 @@ extension AppModel {
                 try Keychain.save(value, account: parts[1], service: parts[0])
                 saved.append((parts[0], parts[1]))
             }
+            // Before the sealed files go: a sign that stays without them locks the app as damaged.
+            try vault.removeSign()
         } catch {
             // The lock stays on: no clear copy stays in the Keychain or in the links file.
             for item in saved { try? Keychain.delete(account: item.account, service: item.service) }
@@ -112,7 +115,7 @@ extension AppModel {
         Secrets.shared.file.remove()
         AppSettings.sealedFile.remove()
         try? FileManager.default.removeItem(at: LinkCenter.savedFile.sealed)
-        vault.erase()
+        try vault.erase()
         lock.refresh()
         Relaunch.run(activate: true)
     }

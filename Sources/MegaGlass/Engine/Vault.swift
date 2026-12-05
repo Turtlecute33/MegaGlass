@@ -49,13 +49,13 @@ nonisolated struct VaultCost: Equatable, Sendable {
 /// and tells you, and does not start with no lock.
 nonisolated struct VaultMarker: Sendable {
     let isSet: @Sendable () -> Bool
-    let set: @Sendable (Bool) -> Void
+    let set: @Sendable (Bool) throws -> Void
 
     static let keychain = VaultMarker(
         isSet: { (try? Keychain.load(account: "on", service: Keychain.lockService)) != String?.none },
         set: { on in
-            if on { try? Keychain.save("1", account: "on", service: Keychain.lockService) }
-            else { try? Keychain.delete(account: "on", service: Keychain.lockService) }
+            if on { try Keychain.save("1", account: "on", service: Keychain.lockService) }
+            else { try Keychain.delete(account: "on", service: Keychain.lockService) }
         })
 }
 
@@ -147,7 +147,7 @@ nonisolated final class Vault: @unchecked Sendable {
                 self.header = header
                 self.master = master
             }
-            marker?.set(true)
+            try? marker?.set(true)
             try applyOrLock()
         }
     }
@@ -158,7 +158,7 @@ nonisolated final class Vault: @unchecked Sendable {
             let master = try unwrap(password: password)
             lock.withLock { self.master = master }
             // Also for a lock that was turned on before the app had this sign.
-            if let marker, !marker.isSet() { marker.set(true) }
+            if let marker, !marker.isSet() { try? marker.set(true) }
             try applyOrLock()
         }
     }
@@ -190,19 +190,27 @@ nonisolated final class Vault: @unchecked Sendable {
     /// Turns the app lock off. Sealed files cannot be opened after this: move their data first.
     func turnOff(password: String) throws {
         _ = try unwrap(password: password)
-        erase()
+        try erase()
     }
 
-    /// Removes the vault without the password. All sealed data is lost.
-    func erase() {
-        transition.withLock {
+    /// Removes the sign that the lock is on. Do it before the sealed files go: when the
+    /// Keychain refuses, the lock must stay on with all its files.
+    func removeSign() throws {
+        try marker?.set(false)
+    }
+
+    /// Removes the vault without the password. All sealed data is lost. The sign goes first:
+    /// a sign that stays while the key file is gone locks the app as damaged. When the sign
+    /// cannot go, the key file stays and the lock stays on.
+    func erase() throws {
+        try transition.withLock {
+            try marker?.set(false)
             try? FileManager.default.removeItem(at: headerFile)
             lock.withLock {
                 header = nil
                 isDamaged = false
                 master = nil
             }
-            marker?.set(false)
             _ = applyDatabaseAccess()
         }
     }

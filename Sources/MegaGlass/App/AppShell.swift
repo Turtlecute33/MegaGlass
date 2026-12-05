@@ -122,7 +122,15 @@ final class AppShell {
         for item in AppModel.secretItems { try? Keychain.delete(account: item.account, service: item.service) }
         let defaults = AppSettings.standardDefaults
         for key in AppSettings.sealedKeys + [AppLock.failuresKey] { defaults.removeObject(forKey: key) }
-        lock.vault.erase()
+        do {
+            try lock.vault.erase()
+        } catch {
+            // The data is gone, but the lock stays on: say how to remove it before the restart.
+            let alert = NSAlert()
+            alert.messageText = "The app lock was not removed"
+            alert.informativeText = "The Keychain did not remove the sign that the app lock is on. Remove the item “\(Keychain.lockService)” in Keychain Access, then erase again. \(error.localizedDescription)"
+            alert.runModal()
+        }
         Relaunch.run(activate: true)
     }
 }

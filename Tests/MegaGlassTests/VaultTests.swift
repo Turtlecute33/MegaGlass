@@ -193,7 +193,7 @@ struct VaultTests {
         // Not "off": a damaged file must not put the data back to clear text.
         #expect(empty.state == .locked)
         #expect(throws: VaultError.alreadyOn) { try empty.create(password: password) }
-        empty.erase()
+        try empty.erase()
         #expect(empty.state == .off)
     }
 
@@ -221,9 +221,26 @@ struct VaultTests {
         #expect(removed.state == .locked)
         #expect(throws: VaultError.damaged) { try removed.unlock(password: password) }
         // Only the erase, which you must confirm, turns the lock off.
-        removed.erase()
+        try removed.erase()
         #expect(!sign.value)
         #expect(Vault(directory: folder, cost: testCost, marker: marker).state == .off)
+    }
+
+    @Test func aSignThatCannotBeRemovedKeepsTheKeyFile() throws {
+        let folder = try temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        struct Refused: Error {}
+        let sign = MarkerBox()
+        let marker = VaultMarker(isSet: { sign.value }, set: { if $0 { sign.value = true } else { throw Refused() } })
+        let vault = Vault(directory: folder, cost: testCost, marker: marker)
+        try vault.create(password: password)
+        #expect(throws: Refused.self) { try vault.erase() }
+        #expect(throws: Refused.self) { try vault.turnOff(password: password) }
+        // Not "damaged": the next start asks for the password, and the password opens it.
+        let next = Vault(directory: folder, cost: testCost, marker: marker)
+        #expect(next.state == .locked)
+        try next.unlock(password: password)
+        #expect(next.state == .unlocked)
     }
 
     @Test func turningTheLockOffRemovesTheSignAndAnUnlockSetsIt() throws {
