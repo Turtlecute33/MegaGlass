@@ -300,20 +300,29 @@ final class AppModel {
         }
     }
 
-    /// Node reads take the engine lock: they run on the engine read queue.
     private func requiredNode(_ handle: UInt64, in source: MegaEngine) async throws -> MEGANode {
-        try validateOperation()
-        guard let node = await source.sdk.loadNode(handle) else {
-            throw MegaFailure(code: -9, message: "The item is no longer available. Refresh and try again.")
-        }
-        try validateOperation()
-        return node
+        try await requiredNodes([handle], in: source)[0]
     }
 
+    /// Node reads take the engine lock: they run on the engine read queue, all in one visit.
     private func requiredNodes(_ handles: [UInt64], in source: MegaEngine) async throws -> [MEGANode] {
-        var nodes: [MEGANode] = []
-        for handle in handles { nodes.append(try await requiredNode(handle, in: source)) }
+        try validateOperation()
+        let sdk = source.sdk
+        let nodes = await EngineQueue.run { handles.compactMap { sdk.node(forHandle: $0) } }
+        try validateOperation()
+        guard nodes.count == handles.count else {
+            throw MegaFailure(code: -9, message: "The item is no longer available. Refresh and try again.")
+        }
         return nodes
+    }
+
+    /// One engine request for each node, many at a time. An error stops the wait: the
+    /// requests already sent can still finish in the cloud.
+    private func sendRequests(for nodes: [MEGANode], to sdk: MEGASdk,
+                              _ start: @escaping @Sendable (MEGANode, any MEGARequestDelegate) -> Void) async throws {
+        try await RequestBatch.run(nodes, mayStart: { try validateOperation(); return true }) { node in
+            _ = try await sdk.request { start(node, $0) }
+        }
     }
 
     /// A Rubbish Bin listing can be old: another device can restore an item first. Then a
@@ -596,7 +605,7 @@ final class AppModel {
     /// Moves the files that Clean Up found to the Rubbish Bin. The list can be older than the
     /// cloud: a file that is gone or already in the Rubbish Bin is skipped, not an error.
     /// Gives the number of files moved, and the error that stopped the rest (nil when the user stopped).
-    /// When `shouldStop` becomes true, the requests already sent finish and count; no new batch starts.
+    /// When `shouldStop` becomes true, the requests already sent finish and count; no new request starts.
     func moveFilesToRubbish(_ handles: [UInt64], shouldStop: () -> Bool = { false },
                             progress: (Int, Int) -> Void) async -> (moved: Int, failure: String?) {
         let sdk = engine.sdk
@@ -612,22 +621,9 @@ final class AppModel {
                     throw MegaFailure(code: -9, message: "The Rubbish Bin is not available. Refresh and try again.")
                 }
                 progress(0, nodes.count)
-                // A few requests at a time: the engine sends them together, and a large list
-                // does not start thousands of requests at once.
-                var start = 0
-                while start < nodes.count, !shouldStop() {
-                    try validateOperation()
-                    let batch = nodes[start..<min(start + 8, nodes.count)]
-                    try await withThrowingTaskGroup(of: Void.self) { group in
-                        for node in batch {
-                            group.addTask { _ = try await sdk.request { sdk.move(node, newParent: rubbish, delegate: $0) } }
-                        }
-                        for try await _ in group {
-                            moved += 1
-                            progress(moved, nodes.count)
-                        }
-                    }
-                    start += batch.count
+                try await RequestBatch.run(nodes, mayStart: { try validateOperation(); return !shouldStop() },
+                                           finished: { moved = $0; progress($0, nodes.count) }) { node in
+                    _ = try await sdk.request { sdk.move(node, newParent: rubbish, delegate: $0) }
                 }
                 try validateOperation()
                 return (moved, nil)
@@ -645,10 +641,7 @@ final class AppModel {
             let handles = await topLevel(handles, in: source)
             let nodes = try await requiredNodes(handles, in: source)
             try await requireInRubbish(handles, in: source)
-            for node in nodes {
-                try validateOperation()
-                _ = try await sdk.request { sdk.remove(node, delegate: $0) }
-            }
+            try await sendRequests(for: nodes, to: sdk) { sdk.remove($0, delegate: $1) }
         }
     }
 
@@ -700,10 +693,8 @@ final class AppModel {
         let sdk = engine.sdk
         let succeeded = await perform("The item was not moved") {
             let target = try await requiredNode(folder, in: engine)
-            for node in try await requiredNodes(handles, in: engine) where node.handle != folder {
-                try validateOperation()
-                _ = try await sdk.request { sdk.move(node, newParent: target, delegate: $0) }
-            }
+            let nodes = try await requiredNodes(handles, in: engine).filter { $0.handle != folder }
+            try await sendRequests(for: nodes, to: sdk) { sdk.move($0, newParent: target, delegate: $1) }
         }
         if succeeded, !quiet { notify("Moved", symbol: "folder") }
         return succeeded
