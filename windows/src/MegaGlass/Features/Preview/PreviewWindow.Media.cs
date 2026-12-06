@@ -546,6 +546,9 @@ public sealed partial class PreviewWindow
         if (player is null) return;
         player.MediaFailed -= OnMediaFailed;
         player.PlaybackSession.PlaybackStateChanged -= OnPlaybackStateChanged;
+        // The element lets the player go first: a player disposed while the element of a closing
+        // window still shows it ends the whole process (WinUI fail-fast, 0xC000027B).
+        try { PlayerElement.SetMediaPlayer(null); } catch (Exception) { }
         player.Dispose();
         player = null;
     }
