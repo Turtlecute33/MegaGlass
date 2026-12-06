@@ -9,10 +9,10 @@ Native, fast and private, with a Fluent (WinUI 3) interface. No telemetry in the
 
 [![Windows 10 2004+ and 11](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4?logo=windows&logoColor=white)](#install)
 [![MEGA SDK](https://img.shields.io/badge/MEGA%20SDK-10.21.0-D21F24)](https://github.com/meganz/sdk)
-[![Release](https://img.shields.io/github/v/release/Turtlecute33/MegaGlass-Windows?include_prereleases&color=D21F24)](https://github.com/Turtlecute33/MegaGlass-Windows/releases)
+[![Release](https://img.shields.io/github/v/release/Turtlecute33/MegaGlass?filter=windows-v*&include_prereleases&color=D21F24)](https://github.com/Turtlecute33/MegaGlass/releases)
 [![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-blue)](LICENSE)
 
-<img src="docs/banner.png" width="100%" alt="MegaGlass for Windows: an open folder link in the grid view, and a photo in a preview window">
+<img src="docs/banner.png" width="100%" alt="MegaGlass for Windows: an open folder link in the grid view, and a photo in a preview window. Synthetic data.">
 
 </div>
 
@@ -23,8 +23,7 @@ and Windows 11, x64. It uses the official MEGA C++ SDK, the same engine as the M
 mobile apps, with desktop transfer settings. The interface is WinUI 3 with Mica, in C# on .NET 10.
 Chat and meetings are not included.
 
-Also on macOS: [MegaGlass-macOS](https://github.com/Turtlecute33/MegaGlass-macOS), and on Android:
-[MegaGlass-Android](https://github.com/Turtlecute33/MegaGlass-Android).
+Also on [macOS](../macos) and [Android](../android), in this repo.
 
 ## Features
 
@@ -54,7 +53,7 @@ Also on macOS: [MegaGlass-macOS](https://github.com/Turtlecute33/MegaGlass-macOS
 ## Install
 
 Download `MegaGlass-windows-<version>-setup.exe` from
-[Releases](https://github.com/Turtlecute33/MegaGlass-Windows/releases) and run it. It installs
+[Releases](https://github.com/Turtlecute33/MegaGlass/releases) and run it. It installs
 MegaGlass for your user into `%LOCALAPPDATA%\Programs\MegaGlass`, with no administrator rights and
 no runtime to install, and adds it to the Start menu and to Settings > Apps. To update, run the
 setup of the new version; your login and settings stay.

@@ -1,7 +1,7 @@
 # Native security updates
 
 The curl, OpenSSL, libsodium, and zlib overlay ports are copied from Microsoft vcpkg commit
-`357b1a6f8343064ca982a20771e420fcecfe7efc` (MIT license), the same ports as in MegaGlass-Android.
+`357b1a6f8343064ca982a20771e420fcecfe7efc` (MIT license), the same ports as in `android/scripts/ports`.
 They select curl 8.23.0, OpenSSL 3.6.5#1, libsodium 1.0.22#1, and zlib 1.3.2#2, with the
 upstream download checksums and patches. One change: `openssl/unix/portfile.cmake` sets
 ENGINESDIR and MODULESDIR to system folders, so libcrypto does not contain the install folder

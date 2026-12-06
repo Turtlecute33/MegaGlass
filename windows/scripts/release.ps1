@@ -2,7 +2,7 @@
 #
 # Publishes release <version>: builds the app, the installer MegaGlass-windows-<version>-setup.exe
 # (build-app.ps1 -Setup) and the portable single exe MegaGlass-windows-<version>.exe
-# (build-app.ps1 -Exe), writes SHA256SUMS, tags v<version> and creates the GitHub release with the
+# (build-app.ps1 -Exe), writes SHA256SUMS, tags windows-v<version> and creates the GitHub release with the
 # three files. Set <Version> in src\MegaGlass\MegaGlass.csproj and commit first.
 #
 #   .\scripts\release.ps1 0.1.0
@@ -26,7 +26,9 @@ if (git status --porcelain) { throw "Commit or stash the changes first." }
 [xml]$project = Get-Content (Join-Path $root "src\MegaGlass\MegaGlass.csproj")
 $projectVersion = ($project.Project.PropertyGroup | Where-Object { $_.Version } | Select-Object -First 1).Version
 if ($projectVersion -ne $Version) { throw "src\MegaGlass\MegaGlass.csproj has version $projectVersion, not $Version." }
-if (git tag --list "v$Version") { throw "The tag v$Version exists already." }
+if (git tag --list "windows-v$Version") { throw "The tag windows-v$Version exists already." }
+# The notes start at the previous Windows release.
+$previous = git tag --list "windows-v*" --sort=-v:refname | Select-Object -First 1
 
 & (Join-Path $PSScriptRoot "build-app.ps1") -Exe -Setup
 
@@ -42,11 +44,13 @@ $sums = Join-Path $dist "SHA256SUMS"
 Write-Host "SHA-256 $setupHash (setup)"
 Write-Host "SHA-256 $hash (portable)"
 
-git tag "v$Version"
-git push --quiet origin HEAD "v$Version"
+git tag "windows-v$Version"
+git push --quiet origin HEAD "windows-v$Version"
 if ($LASTEXITCODE -ne 0) { throw "git push failed" }
 
-$arguments = @("release", "create", "v$Version", $setupExe, $exe, $sums, "--title", "MegaGlass $Version")
+# Not "latest": the latest release of the repo must be an Android release, for Zapstore and APK
+# updaters.
+$arguments = @("release", "create", "windows-v$Version", $setupExe, $exe, $sums, "--title", "MegaGlass for Windows $Version", "--latest=false")
 if ($NotesFile) {
     # {SETUP_SHA256} and {SHA256} in the notes become the hashes of the setup and of the portable exe.
     $notes = Join-Path $dist "release-notes.md"
@@ -54,6 +58,7 @@ if ($NotesFile) {
     $arguments += @("--notes-file", $notes)
 } else {
     $arguments += "--generate-notes"
+    if ($previous) { $arguments += @("--notes-start-tag", $previous) }
 }
 if (-not $Stable) { $arguments += "--prerelease" }
 gh @arguments

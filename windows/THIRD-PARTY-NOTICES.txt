@@ -1,7 +1,7 @@
 MegaGlass for Windows: third-party notices
 
 MegaGlass is free software under the GNU General Public License, version 3 (the LICENSE file).
-Source code: https://github.com/Turtlecute33/MegaGlass-Windows
+Source code: https://github.com/Turtlecute33/MegaGlass
 
 MegaGlass contains the software below. Each part has its own license. MegaGlass also uses
 parts of Windows (Windows Imaging Component, Media Foundation, Windows.Data.Pdf, WebView2

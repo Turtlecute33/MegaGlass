@@ -9,7 +9,7 @@ End-to-end encrypted, fast and private. No ads, no third-party trackers, no Goog
 
 [![Android 15+](https://img.shields.io/badge/Android-15%2B-3DDC84?logo=android&logoColor=white)](#build)
 [![MEGA SDK](https://img.shields.io/badge/MEGA%20SDK-10.21.0-D21F24)](https://github.com/meganz/sdk)
-[![Release](https://img.shields.io/github/v/release/Turtlecute33/MegaGlass-Android?include_prereleases&color=D21F24)](https://github.com/Turtlecute33/MegaGlass-Android/releases)
+[![Release](https://img.shields.io/github/v/release/Turtlecute33/MegaGlass?filter=android-v*&include_prereleases&color=D21F24)](https://github.com/Turtlecute33/MegaGlass/releases)
 [![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-blue)](LICENSE)
 
 <img src="docs/banner.png" width="100%" alt="MegaGlass for Android: Photos timeline, Cloud drive and Transfers screens">
@@ -89,7 +89,8 @@ Compose with Material 3 Expressive for the interface. Chat and calls are not inc
 
 ## Download
 
-Get the APK from [Releases](https://github.com/Turtlecute33/MegaGlass-Android/releases).
+Get the APK (`MegaGlass-<version>.apk`) from [Releases](https://github.com/Turtlecute33/MegaGlass/releases), or from
+[Zapstore](https://zapstore.dev/apps/app.megaglass.android).
 MegaGlass is alpha software. Keep a copy of important files.
 
 Before you install, check the signing certificate. Its SHA-256 fingerprint is:

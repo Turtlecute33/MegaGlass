@@ -10,7 +10,7 @@ tmp=$(mktemp -d)
 trap 'rm -rf $tmp' EXIT
 
 # The hash of the file that users download, not of a local build.
-gh release download v$version -R Turtlecute33/MegaGlass-macOS -p $dmg -D $tmp
+gh release download macos-v$version -R Turtlecute33/MegaGlass -p $dmg -D $tmp
 sha=$(shasum -a 256 $tmp/$dmg | cut -d' ' -f1)
 
 gh repo clone Turtlecute33/homebrew-tap $tmp/tap -- --quiet --depth 1
@@ -21,14 +21,16 @@ cask "megaglass" do
   version ""
   sha256 ""
 
-  url "https://github.com/Turtlecute33/MegaGlass-macOS/releases/download/v#{version}/MegaGlass-macos-#{version}.dmg"
+  url "https://github.com/Turtlecute33/MegaGlass/releases/download/macos-v#{version}/MegaGlass-macos-#{version}.dmg"
   name "MegaGlass"
   desc "MEGA cloud client with a Liquid Glass interface"
-  homepage "https://github.com/Turtlecute33/MegaGlass-macOS"
+  homepage "https://github.com/Turtlecute33/MegaGlass"
 
+  # The repo also has Android and Windows releases: only the macos-v tags count.
   livecheck do
     url :url
-    strategy :github_latest
+    regex(/^macos-v?(\d+(?:\.\d+)+)$/i)
+    strategy :github_releases
   end
 
   depends_on arch: :arm64

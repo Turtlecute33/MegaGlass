@@ -43,7 +43,7 @@ def main():
     out = [
         "MegaGlass for Windows: third-party notices\n\n"
         "MegaGlass is free software under the GNU General Public License, version 3 (the LICENSE file).\n"
-        "Source code: https://github.com/Turtlecute33/MegaGlass-Windows\n\n"
+        "Source code: https://github.com/Turtlecute33/MegaGlass\n\n"
         "MegaGlass contains the software below. Each part has its own license. MegaGlass also uses\n"
         "parts of Windows (Windows Imaging Component, Media Foundation, Windows.Data.Pdf, WebView2\n"
         "Runtime), which are not part of the app.\n\n"

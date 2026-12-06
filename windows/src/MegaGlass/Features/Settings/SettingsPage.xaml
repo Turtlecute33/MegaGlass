@@ -228,7 +228,7 @@
                 Header="License">
                 <StackPanel Orientation="Horizontal" Spacing="4">
                     <HyperlinkButton Content="GNU GPL 3.0" NavigateUri="https://www.gnu.org/licenses/gpl-3.0.html" />
-                    <HyperlinkButton Content="Source code" NavigateUri="https://github.com/Turtlecute33/MegaGlass-Windows" />
+                    <HyperlinkButton Content="Source code" NavigateUri="https://github.com/Turtlecute33/MegaGlass" />
                 </StackPanel>
             </local:SettingCard>
             <local:SettingCard

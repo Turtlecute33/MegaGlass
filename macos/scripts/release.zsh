@@ -1,6 +1,6 @@
 #!/bin/zsh
 # Publishes release <version>: builds the signed app, packs it into a disk image, attaches the
-# image to the GitHub release v<version>, and points the Homebrew cask to it.
+# image to the GitHub release macos-v<version>, and points the Homebrew cask to it.
 # Set CFBundleShortVersionString in Resources/Info.plist to <version> and commit first.
 #   ./scripts/release.zsh 0.1.0
 set -euo pipefail
@@ -27,7 +27,15 @@ rm -rf ${stage:h}
 hdiutil verify -quiet $dmg
 (cd build && shasum -a 256 ${dmg:t} > SHA256SUMS && cat SHA256SUMS)
 
-git tag v$version
-git push --quiet origin HEAD v$version
-gh release create v$version $dmg build/SHA256SUMS --title "MegaGlass $version" --generate-notes
+# The notes start at the previous macOS release. The tags before the merge (v0.1.0 to v0.2.11) are
+# macOS tags.
+prev=$(git tag --list 'macos-v*' --sort=-v:refname | head -1)
+[[ -n $prev ]] || prev=$(git tag --list 'v*' --sort=-v:refname | head -1)
+notes=(--generate-notes)
+[[ -z $prev ]] || notes+=(--notes-start-tag $prev)
+git tag macos-v$version
+git push --quiet origin HEAD macos-v$version
+# Not "latest": the latest release of the repo must be an Android release, for Zapstore and APK
+# updaters.
+gh release create macos-v$version $dmg build/SHA256SUMS --title "MegaGlass for macOS $version" $notes --latest=false
 ./scripts/update-tap.zsh $version

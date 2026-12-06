@@ -3,7 +3,7 @@ MegaGlass: third-party notices
 MegaGlass is free software: you can redistribute it and/or modify it under the terms of the
 GNU General Public License, version 3, as published by the Free Software Foundation.
 MegaGlass comes with ABSOLUTELY NO WARRANTY. The licence text is in the LICENSE file of the
-source code: https://github.com/Turtlecute33/MegaGlass-Android
+source code: https://github.com/Turtlecute33/MegaGlass
 
 MegaGlass contains the software below. Each part keeps its own licence.
 

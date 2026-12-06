@@ -1,7 +1,7 @@
 MegaGlass: third-party notices
 
 MegaGlass is free software under the GNU General Public License, version 3 (the LICENSE file).
-Source code: https://github.com/Turtlecute33/MegaGlass-macOS
+Source code: https://github.com/Turtlecute33/MegaGlass
 
 The MegaGlass app contains the software below. Each part has its own license. MegaGlass
 also uses libraries of macOS (ICU, libc++ and the system frameworks), which are

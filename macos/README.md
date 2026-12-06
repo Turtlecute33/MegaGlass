@@ -9,7 +9,7 @@ Native, fast and private, with a Liquid Glass interface. No telemetry in the app
 
 [![macOS 26+](https://img.shields.io/badge/macOS%2026%2B-Apple%20Silicon-000000?logo=apple&logoColor=white)](#install)
 [![MEGA SDK](https://img.shields.io/badge/MEGA%20SDK-10.21.0-D21F24)](https://github.com/meganz/sdk)
-[![Release](https://img.shields.io/github/v/release/Turtlecute33/MegaGlass-macOS?include_prereleases&color=D21F24)](https://github.com/Turtlecute33/MegaGlass-macOS/releases)
+[![Release](https://img.shields.io/github/v/release/Turtlecute33/MegaGlass?filter=macos-v*&include_prereleases&color=D21F24)](https://github.com/Turtlecute33/MegaGlass/releases)
 [![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-blue)](LICENSE)
 
 <img src="docs/banner.png" width="100%" alt="MegaGlass for Mac: Cloud Drive window, menu bar status and video preview">
@@ -22,7 +22,7 @@ MegaGlass is an unofficial client for [MEGA](https://mega.io) cloud storage on m
 later. It uses the official MEGA C++ SDK, the same engine as the MEGA desktop and mobile apps,
 with desktop transfer settings. The interface is SwiftUI. Chat and meetings are not included.
 
-Also on Android: [MegaGlass-Android](https://github.com/Turtlecute33/MegaGlass-Android).
+Also on [Android](../android) and [Windows](../windows), in this repo.
 
 ## Features
 
@@ -55,7 +55,7 @@ Also on Android: [MegaGlass-Android](https://github.com/Turtlecute33/MegaGlass-A
 brew install --cask turtlecute33/tap/megaglass
 ```
 
-Or download the disk image from [Releases](https://github.com/Turtlecute33/MegaGlass-macOS/releases)
+Or download the disk image (`MegaGlass-macos-<version>.dmg`) from [Releases](https://github.com/Turtlecute33/MegaGlass/releases)
 and drag MegaGlass to Applications. To update, run `brew upgrade`.
 
 MegaGlass is alpha software. Keep a copy of important files.
