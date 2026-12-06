@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The account load after the login or at start: progress, and Cancel as a way out when the
+     network does not answer. -->
+<UserControl
+    x:Class="MegaGlass.Features.Session.LoadingAccountView"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:MegaGlass.Features.Session">
+
+    <Grid>
+        <local:BrandBackground />
+
+        <Border
+            Width="340"
+            Padding="40,36"
+            HorizontalAlignment="Center"
+            VerticalAlignment="Center"
+            Background="{ThemeResource AcrylicInAppFillColorDefaultBrush}"
+            BorderBrush="{ThemeResource SurfaceStrokeColorFlyoutBrush}"
+            BorderThickness="1"
+            CornerRadius="12"
+            Translation="0,0,32">
+            <Border.Shadow>
+                <ThemeShadow />
+            </Border.Shadow>
+
+            <StackPanel HorizontalAlignment="Stretch" Spacing="16">
+                <Image
+                    Width="56"
+                    Height="56"
+                    HorizontalAlignment="Center"
+                    Source="ms-appx:///Assets/AppIcon.png" />
+                <TextBlock
+                    HorizontalAlignment="Center"
+                    Style="{StaticResource SubtitleTextBlockStyle}"
+                    Text="Loading your Cloud Drive" />
+                <ProgressBar
+                    x:Name="Progress"
+                    Width="240"
+                    HorizontalAlignment="Center"
+                    IsIndeterminate="True"
+                    Maximum="1" />
+                <TextBlock
+                    x:Name="Percent"
+                    HorizontalAlignment="Center"
+                    Style="{StaticResource SecondaryTextStyle}"
+                    Visibility="Collapsed" />
+                <Button
+                    x:Name="CancelButton"
+                    HorizontalAlignment="Center"
+                    Click="OnCancelClick"
+                    Content="Cancel" />
+            </StackPanel>
+        </Border>
+    </Grid>
+</UserControl>

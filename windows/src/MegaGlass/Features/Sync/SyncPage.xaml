@@ -1,0 +1,321 @@
+<?xml version="1.0" encoding="utf-8"?>
+<UserControl
+    x:Class="MegaGlass.Features.Sync.SyncPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:MegaGlass.Features.Sync">
+
+    <UserControl.Resources>
+        <Style x:Key="RowButtonStyle" TargetType="Button" BasedOn="{StaticResource DefaultButtonStyle}">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderBrush" Value="Transparent" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="Width" Value="36" />
+            <Setter Property="Height" Value="34" />
+        </Style>
+
+        <DataTemplate x:Key="SyncTemplate" x:DataType="local:SyncEntry">
+            <Border ContextRequested="OnSyncContextRequested" Style="{StaticResource CardStyle}">
+                <Grid ColumnSpacing="14">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+
+                    <Grid Width="32" Margin="0,2,0,0" VerticalAlignment="Top">
+                        <FontIcon
+                            FontSize="24"
+                            Foreground="{ThemeResource SystemFillColorCriticalBrush}"
+                            Glyph="{x:Bind local:SyncPage.TypeGlyph(IsBackup)}"
+                            Visibility="{x:Bind HasError, Mode=OneWay}" />
+                        <FontIcon
+                            FontSize="24"
+                            Foreground="{ThemeResource MegaRedBrush}"
+                            Glyph="{x:Bind local:SyncPage.TypeGlyph(IsBackup)}"
+                            Visibility="{x:Bind local:SyncPage.Running(IsRunning, HasError), Mode=OneWay}" />
+                        <FontIcon
+                            FontSize="24"
+                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                            Glyph="{x:Bind local:SyncPage.TypeGlyph(IsBackup)}"
+                            Visibility="{x:Bind local:SyncPage.Idle(IsRunning, HasError), Mode=OneWay}" />
+                    </Grid>
+
+                    <StackPanel Grid.Column="1" Spacing="3">
+                        <!-- A grid: in a horizontal StackPanel a long name is not trimmed, and the chip goes out of view. -->
+                        <Grid HorizontalAlignment="Left" ColumnSpacing="8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock
+                                MaxLines="1"
+                                Style="{StaticResource BodyStrongTextBlockStyle}"
+                                Text="{x:Bind Title, Mode=OneWay}"
+                                TextTrimming="CharacterEllipsis"
+                                TextWrapping="NoWrap" />
+                            <Border
+                                Grid.Column="1"
+                                Padding="7,1,7,2"
+                                VerticalAlignment="Center"
+                                Background="{ThemeResource SubtleFillColorSecondaryBrush}"
+                                CornerRadius="8">
+                                <TextBlock FontSize="11" Text="{x:Bind TypeText}" />
+                            </Border>
+                        </Grid>
+                        <Grid ColumnSpacing="8" ToolTipService.ToolTip="{x:Bind LocalPath, Mode=OneWay}">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <FontIcon
+                                FontSize="12"
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                Glyph="&#xE7F8;" />
+                            <TextBlock
+                                Grid.Column="1"
+                                AutomationProperties.Name="{x:Bind local:SyncPage.Labeled('Folder on this PC', LocalPath), Mode=OneWay}"
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                MaxLines="1"
+                                Style="{StaticResource CaptionTextBlockStyle}"
+                                Text="{x:Bind LocalPath, Mode=OneWay}"
+                                TextTrimming="CharacterEllipsis" />
+                        </Grid>
+                        <Grid ColumnSpacing="8" ToolTipService.ToolTip="{x:Bind RemotePath, Mode=OneWay}">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <FontIcon
+                                FontSize="12"
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                Glyph="&#xE753;" />
+                            <TextBlock
+                                Grid.Column="1"
+                                AutomationProperties.Name="{x:Bind local:SyncPage.Labeled('Folder in MEGA', RemotePath), Mode=OneWay}"
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                MaxLines="1"
+                                Style="{StaticResource CaptionTextBlockStyle}"
+                                Text="{x:Bind RemotePath, Mode=OneWay}"
+                                TextTrimming="CharacterEllipsis" />
+                        </Grid>
+                        <TextBlock
+                            Margin="0,2,0,0"
+                            FontWeight="SemiBold"
+                            Style="{StaticResource CaptionTextBlockStyle}"
+                            Text="{x:Bind StateText, Mode=OneWay}"
+                            Visibility="{x:Bind local:SyncPage.Not(HasError), Mode=OneWay}" />
+                        <TextBlock
+                            Margin="0,2,0,0"
+                            FontWeight="SemiBold"
+                            Foreground="{ThemeResource SystemFillColorCriticalBrush}"
+                            IsTextSelectionEnabled="True"
+                            Style="{StaticResource CaptionTextBlockStyle}"
+                            Text="{x:Bind StateText, Mode=OneWay}"
+                            TextWrapping="Wrap"
+                            Visibility="{x:Bind HasError, Mode=OneWay}" />
+                        <TextBlock
+                            Style="{StaticResource SecondaryTextStyle}"
+                            Text="{x:Bind CountsText, Mode=OneWay}"
+                            Visibility="{x:Bind HasCounts, Mode=OneWay}" />
+                        <Grid ColumnSpacing="6" Visibility="{x:Bind HasWarning, Mode=OneWay}">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <FontIcon
+                                VerticalAlignment="Top"
+                                FontSize="12"
+                                Foreground="{ThemeResource SystemFillColorCautionBrush}"
+                                Glyph="&#xE7BA;" />
+                            <TextBlock
+                                Grid.Column="1"
+                                Style="{StaticResource SecondaryTextStyle}"
+                                Text="{x:Bind WarningText, Mode=OneWay}" />
+                        </Grid>
+                    </StackPanel>
+
+                    <StackPanel
+                        Grid.Column="2"
+                        VerticalAlignment="Top"
+                        Orientation="Horizontal"
+                        Spacing="2">
+                        <ProgressRing
+                            Width="16"
+                            Height="16"
+                            Margin="0,0,6,0"
+                            AutomationProperties.Name="Syncing"
+                            IsActive="{x:Bind IsBusy, Mode=OneWay}" />
+                        <Button
+                            AutomationProperties.Name="{x:Bind RunLabel, Mode=OneWay}"
+                            Click="OnRunClick"
+                            Style="{StaticResource RowButtonStyle}"
+                            ToolTipService.ToolTip="{x:Bind RunLabel, Mode=OneWay}">
+                            <FontIcon FontSize="14" Glyph="{x:Bind RunGlyph, Mode=OneWay}" />
+                        </Button>
+                        <Button
+                            AutomationProperties.Name="More options"
+                            Click="OnMoreClick"
+                            Style="{StaticResource RowButtonStyle}"
+                            ToolTipService.ToolTip="More options">
+                            <FontIcon FontSize="14" Glyph="&#xE712;" />
+                        </Button>
+                    </StackPanel>
+                </Grid>
+            </Border>
+        </DataTemplate>
+
+        <DataTemplate x:Key="StallTemplate" x:DataType="local:SyncStallItem">
+            <Border Style="{StaticResource CardStyle}">
+                <Grid ColumnSpacing="12">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <FontIcon
+                        Margin="0,2,0,0"
+                        VerticalAlignment="Top"
+                        FontSize="16"
+                        Foreground="{ThemeResource SystemFillColorCautionBrush}"
+                        Glyph="&#xE7BA;" />
+                    <StackPanel Grid.Column="1" Spacing="4">
+                        <TextBlock Text="{x:Bind Description}" TextWrapping="Wrap" />
+                        <TextBlock
+                            FontFamily="Cascadia Mono, Consolas"
+                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                            IsTextSelectionEnabled="True"
+                            Style="{StaticResource CaptionTextBlockStyle}"
+                            Text="{x:Bind Paths}"
+                            TextWrapping="Wrap"
+                            Visibility="{x:Bind HasPaths}" />
+                    </StackPanel>
+                </Grid>
+            </Border>
+        </DataTemplate>
+    </UserControl.Resources>
+
+    <Grid Padding="{StaticResource PagePadding}" RowSpacing="8">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <Grid ColumnSpacing="12">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <StackPanel VerticalAlignment="Center">
+                <TextBlock
+                    Margin="0"
+                    AutomationProperties.HeadingLevel="Level1"
+                    Style="{StaticResource PageTitleStyle}"
+                    Text="Sync and backup" />
+                <TextBlock x:Name="Subtitle" Style="{StaticResource SecondaryTextStyle}" />
+            </StackPanel>
+            <CommandBar
+                Grid.Column="1"
+                VerticalAlignment="Center"
+                Background="Transparent"
+                DefaultLabelPosition="Right"
+                OverflowButtonVisibility="Auto">
+                <AppBarButton
+                    Click="OnAddSyncClick"
+                    Label="Add sync"
+                    ToolTipService.ToolTip="Sync a folder in both directions">
+                    <AppBarButton.Icon>
+                        <FontIcon Glyph="&#xE710;" />
+                    </AppBarButton.Icon>
+                </AppBarButton>
+                <AppBarButton
+                    Click="OnAddBackupClick"
+                    Label="Add backup"
+                    ToolTipService.ToolTip="Back up a folder to MEGA">
+                    <AppBarButton.Icon>
+                        <FontIcon Glyph="&#xEA35;" />
+                    </AppBarButton.Icon>
+                </AppBarButton>
+            </CommandBar>
+        </Grid>
+
+        <ScrollViewer
+            Grid.Row="1"
+            Margin="-12,0,-12,0"
+            Padding="12,0,12,0">
+            <StackPanel MaxWidth="{StaticResource PageMaxWidth}" HorizontalAlignment="Stretch">
+                <StackPanel
+                    x:Name="EmptyState"
+                    MaxWidth="460"
+                    Margin="0,80,0,0"
+                    HorizontalAlignment="Center"
+                    Spacing="10"
+                    Visibility="Collapsed">
+                    <FontIcon
+                        FontSize="40"
+                        Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                        Glyph="&#xE895;" />
+                    <TextBlock
+                        HorizontalAlignment="Center"
+                        Style="{StaticResource SubtitleTextBlockStyle}"
+                        Text="No syncs or backups" />
+                    <TextBlock
+                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                        Text="A sync keeps a folder on this PC and a folder in MEGA the same, in both directions. A backup copies a folder on this PC to MEGA in one direction."
+                        TextAlignment="Center"
+                        TextWrapping="Wrap" />
+                    <StackPanel
+                        Margin="0,6,0,0"
+                        HorizontalAlignment="Center"
+                        Orientation="Horizontal"
+                        Spacing="8">
+                        <Button
+                            Click="OnAddSyncClick"
+                            Content="Add sync"
+                            Style="{StaticResource AccentButtonStyle}" />
+                        <Button Click="OnAddBackupClick" Content="Add backup" />
+                    </StackPanel>
+                </StackPanel>
+
+                <TextBlock
+                    x:Name="SyncsHeader"
+                    AutomationProperties.HeadingLevel="Level2"
+                    Style="{StaticResource SectionHeaderStyle}"
+                    Text="Syncs"
+                    Visibility="Collapsed" />
+                <ItemsRepeater x:Name="SyncsList" ItemTemplate="{StaticResource SyncTemplate}">
+                    <ItemsRepeater.Layout>
+                        <StackLayout Spacing="6" />
+                    </ItemsRepeater.Layout>
+                </ItemsRepeater>
+
+                <TextBlock
+                    x:Name="BackupsHeader"
+                    AutomationProperties.HeadingLevel="Level2"
+                    Style="{StaticResource SectionHeaderStyle}"
+                    Text="Backups"
+                    Visibility="Collapsed" />
+                <ItemsRepeater x:Name="BackupsList" ItemTemplate="{StaticResource SyncTemplate}">
+                    <ItemsRepeater.Layout>
+                        <StackLayout Spacing="6" />
+                    </ItemsRepeater.Layout>
+                </ItemsRepeater>
+
+                <StackPanel x:Name="IssuesHeader" Visibility="Collapsed">
+                    <TextBlock
+                        AutomationProperties.HeadingLevel="Level2"
+                        Style="{StaticResource SectionHeaderStyle}"
+                        Text="Issues" />
+                    <TextBlock
+                        Margin="1,0,0,8"
+                        Style="{StaticResource SecondaryTextStyle}"
+                        Text="These items are not synced until the problem is solved." />
+                </StackPanel>
+                <ItemsRepeater x:Name="IssuesList" ItemTemplate="{StaticResource StallTemplate}">
+                    <ItemsRepeater.Layout>
+                        <StackLayout Spacing="6" />
+                    </ItemsRepeater.Layout>
+                </ItemsRepeater>
+            </StackPanel>
+        </ScrollViewer>
+    </Grid>
+</UserControl>

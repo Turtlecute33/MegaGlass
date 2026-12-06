@@ -1,0 +1,96 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- How links from the browser, other apps and the clipboard come into MegaGlass: setting cards
+     for a section of the Settings page. -->
+<UserControl
+    x:Class="MegaGlass.Features.Links.LinkSettingsSection"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <StackPanel Spacing="4">
+        <TextBlock Style="{StaticResource SectionHeaderStyle}" Text="Clipboard" />
+
+        <Border Style="{StaticResource CardStyle}">
+            <Grid ColumnSpacing="16">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <FontIcon VerticalAlignment="Center" FontSize="20" Glyph="&#xE77F;" />
+                <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
+                    <TextBlock Text="Open copied MEGA and protector links" TextWrapping="Wrap" />
+                    <TextBlock
+                        Style="{StaticResource SecondaryTextStyle}"
+                        Text="Copy a link in any app (for example right-click a link in the browser and select Copy link). MegaGlass reads a copy only when it is text of up to 100,000 characters, and acts on it only when it holds a web address. Copies that password managers mark as secret are not read. The check stays on this PC. Protector links go to Bypass, which sends them to the services that are on." />
+                </StackPanel>
+                <ToggleSwitch
+                    x:Name="ClipboardToggle"
+                    Grid.Column="2"
+                    MinWidth="0"
+                    VerticalAlignment="Center"
+                    OffContent=""
+                    OnContent=""
+                    Toggled="OnClipboardToggled" />
+            </Grid>
+        </Border>
+
+        <TextBlock Style="{StaticResource SectionHeaderStyle}" Text="Links from other apps" />
+
+        <Border Style="{StaticResource CardStyle}">
+            <Grid ColumnSpacing="16">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <FontIcon VerticalAlignment="Center" FontSize="20" Glyph="&#xE71B;" />
+                <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
+                    <TextBlock Text="MegaGlass is the default browser" TextWrapping="Wrap" />
+                    <TextBlock
+                        Style="{StaticResource SecondaryTextStyle}"
+                        Text="Like magnet links for a torrent app: in Default apps, select MegaGlass and set it as the default for HTTP and HTTPS. Then MEGA links that you select in other apps (Telegram, Mail, Discord) open here, and every other link goes on to the browser below at once. Links that you select inside the browser stay in the browser; copy them instead." />
+                </StackPanel>
+                <StackPanel
+                    Grid.Column="2"
+                    VerticalAlignment="Center"
+                    Orientation="Horizontal"
+                    Spacing="12">
+                    <TextBlock
+                        x:Name="DefaultStatus"
+                        VerticalAlignment="Center"
+                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                        Text="No" />
+                    <Button Click="OnOpenDefaultAppsClick">
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <TextBlock Text="Open Default apps" />
+                            <FontIcon FontSize="12" Glyph="&#xE8A7;" />
+                        </StackPanel>
+                    </Button>
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <Border Style="{StaticResource CardStyle}">
+            <Grid ColumnSpacing="16">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <FontIcon VerticalAlignment="Center" FontSize="20" Glyph="&#xE774;" />
+                <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
+                    <TextBlock Text="Other links open in" TextWrapping="Wrap" />
+                    <TextBlock
+                        Style="{StaticResource SecondaryTextStyle}"
+                        Text="Automatic: the default browser before MegaGlass, else Microsoft Edge." />
+                </StackPanel>
+                <ComboBox
+                    x:Name="BrowserChoice"
+                    Grid.Column="2"
+                    MinWidth="200"
+                    VerticalAlignment="Center"
+                    SelectionChanged="OnBrowserChanged" />
+            </Grid>
+        </Border>
+    </StackPanel>
+</UserControl>

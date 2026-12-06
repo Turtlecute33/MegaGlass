@@ -1,0 +1,138 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The login: an acrylic card on the MEGA-red brand gradient. -->
+<UserControl
+    x:Class="MegaGlass.Features.Session.LoginPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:MegaGlass.Features.Session">
+
+    <Grid>
+        <local:BrandBackground />
+
+        <ScrollViewer HorizontalScrollMode="Disabled" VerticalScrollBarVisibility="Auto">
+            <Border
+                Width="380"
+                Margin="24"
+                Padding="36,32"
+                HorizontalAlignment="Center"
+                VerticalAlignment="Center"
+                Background="{ThemeResource AcrylicInAppFillColorDefaultBrush}"
+                BorderBrush="{ThemeResource SurfaceStrokeColorFlyoutBrush}"
+                BorderThickness="1"
+                CornerRadius="12"
+                Translation="0,0,32">
+                <Border.Shadow>
+                    <ThemeShadow />
+                </Border.Shadow>
+
+                <StackPanel Spacing="20">
+                    <StackPanel HorizontalAlignment="Center" Spacing="6">
+                        <Image
+                            Width="64"
+                            Height="64"
+                            HorizontalAlignment="Center"
+                            Source="ms-appx:///Assets/AppIcon.png" />
+                        <TextBlock
+                            HorizontalAlignment="Center"
+                            Style="{StaticResource TitleTextBlockStyle}"
+                            Text="MegaGlass" />
+                        <TextBlock
+                            HorizontalAlignment="Center"
+                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                            Style="{StaticResource BodyTextBlockStyle}"
+                            Text="End-to-end encrypted MEGA storage" />
+                    </StackPanel>
+
+                    <StackPanel x:Name="CredentialsPanel" Spacing="12">
+                        <TextBox
+                            x:Name="EmailBox"
+                            Header="Email"
+                            InputScope="EmailSmtpAddress"
+                            IsSpellCheckEnabled="False"
+                            IsTextPredictionEnabled="False"
+                            KeyDown="OnEmailKeyDown"
+                            TextChanged="OnEmailChanged" />
+                        <PasswordBox
+                            x:Name="PasswordField"
+                            Header="Password"
+                            KeyDown="OnSubmitKeyDown"
+                            PasswordChanged="OnPasswordChanged" />
+                    </StackPanel>
+
+                    <StackPanel
+                        x:Name="CodePanel"
+                        Spacing="12"
+                        Visibility="Collapsed">
+                        <TextBlock
+                            HorizontalAlignment="Center"
+                            Text="Enter the 6-digit code from your authenticator app."
+                            TextAlignment="Center"
+                            TextWrapping="Wrap" />
+                        <TextBox
+                            x:Name="CodeBox"
+                            AutomationProperties.Name="Code"
+                            CharacterSpacing="200"
+                            FontSize="24"
+                            KeyDown="OnSubmitKeyDown"
+                            PlaceholderText="000000"
+                            TextAlignment="Center" />
+                    </StackPanel>
+
+                    <InfoBar
+                        x:Name="Message"
+                        CloseButtonClick="OnMessageClosed"
+                        IsClosable="True"
+                        Severity="Error" />
+
+                    <StackPanel Spacing="10">
+                        <Button
+                            x:Name="SubmitButton"
+                            HorizontalAlignment="Stretch"
+                            AutomationProperties.LabeledBy="{x:Bind SubmitText}"
+                            Click="OnSubmitClick"
+                            IsEnabled="False"
+                            Style="{StaticResource AccentButtonStyle}">
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <ProgressRing
+                                    x:Name="BusyRing"
+                                    Width="16"
+                                    Height="16"
+                                    IsActive="False"
+                                    Visibility="Collapsed" />
+                                <TextBlock x:Name="SubmitText" Text="Log in" />
+                            </StackPanel>
+                        </Button>
+                        <Button
+                            x:Name="GuestButton"
+                            HorizontalAlignment="Stretch"
+                            AutomationProperties.Name="Open MEGA links without logging in"
+                            Click="OnGuestClick">
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <FontIcon FontSize="14" Glyph="&#xE71B;" />
+                                <TextBlock Text="Open MEGA links without logging in" />
+                            </StackPanel>
+                        </Button>
+                        <Button
+                            x:Name="BackButton"
+                            HorizontalAlignment="Stretch"
+                            Click="OnBackClick"
+                            Content="Back"
+                            Visibility="Collapsed" />
+                        <Button
+                            x:Name="CancelButton"
+                            HorizontalAlignment="Stretch"
+                            Click="OnCancelClick"
+                            Content="Cancel"
+                            Visibility="Collapsed" />
+                    </StackPanel>
+
+                    <HyperlinkButton
+                        x:Name="RegisterLink"
+                        HorizontalAlignment="Center"
+                        Content="Create a free account on mega.io"
+                        NavigateUri="https://mega.io/register" />
+                </StackPanel>
+            </Border>
+        </ScrollViewer>
+    </Grid>
+</UserControl>

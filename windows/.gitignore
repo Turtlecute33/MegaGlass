@@ -1,0 +1,7 @@
+Vendor/
+build/
+dist/
+bin/
+obj/
+*.user
+.vs/

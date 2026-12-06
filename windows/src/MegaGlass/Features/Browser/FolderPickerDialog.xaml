@@ -1,0 +1,75 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Picks a folder in the account's Cloud Drive (Move to, Copy to, Import, a sync folder). -->
+<ContentDialog
+    x:Class="MegaGlass.Features.Browser.FolderPickerDialog"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:engine="using:MegaGlass.Engine"
+    xmlns:local="using:MegaGlass.Features.Browser"
+    CloseButtonText="Cancel"
+    DefaultButton="Primary">
+
+    <StackPanel Width="440" Spacing="12">
+        <BreadcrumbBar x:Name="PathBar" ItemClicked="OnPathClicked" />
+
+        <Grid
+            Height="300"
+            Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+            BorderThickness="1"
+            CornerRadius="{StaticResource ControlCornerRadius}">
+            <ListView
+                x:Name="FolderList"
+                AutomationProperties.Name="Folders"
+                ContainerContentChanging="OnContainerContentChanging"
+                DoubleTapped="OnDoubleTapped"
+                SelectionChanged="OnSelectionChanged"
+                SelectionMode="Single">
+                <ListView.ItemTemplate>
+                    <DataTemplate x:DataType="engine:NodeItem">
+                        <Grid Padding="0,6" ColumnSpacing="10">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <local:NodeIcon VerticalAlignment="Center" />
+                            <TextBlock
+                                Grid.Column="1"
+                                VerticalAlignment="Center"
+                                Text="{x:Bind Name}"
+                                TextTrimming="CharacterEllipsis" />
+                        </Grid>
+                    </DataTemplate>
+                </ListView.ItemTemplate>
+            </ListView>
+            <TextBlock
+                x:Name="EmptyText"
+                HorizontalAlignment="Center"
+                VerticalAlignment="Center"
+                Style="{StaticResource SecondaryTextStyle}"
+                Text="No subfolders"
+                Visibility="Collapsed" />
+        </Grid>
+
+        <Button x:Name="NewFolderButton" Content="New folder…">
+            <Button.Flyout>
+                <Flyout x:Name="NewFolderFlyout" Opened="OnNewFolderOpened">
+                    <StackPanel Width="280" Spacing="10">
+                        <TextBox
+                            x:Name="NewFolderName"
+                            Header="New folder"
+                            KeyDown="OnNewFolderKeyDown"
+                            Text="New folder"
+                            TextChanged="OnNewFolderTextChanged" />
+                        <Button
+                            x:Name="CreateButton"
+                            HorizontalAlignment="Right"
+                            Click="OnCreateClick"
+                            Content="Create"
+                            Style="{StaticResource AccentButtonStyle}" />
+                    </StackPanel>
+                </Flyout>
+            </Button.Flyout>
+        </Button>
+    </StackPanel>
+</ContentDialog>

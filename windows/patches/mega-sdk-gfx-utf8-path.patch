@@ -1,0 +1,16 @@
+diff --git a/src/gfx/external.cpp b/src/gfx/external.cpp
+index ef4011a..f51d58c 100644
+--- a/src/gfx/external.cpp
++++ b/src/gfx/external.cpp
+@@ -35,8 +35,10 @@ bool GfxProviderExternal::readbitmap(const std::string& conceptualname,
+ {
+     if(!processor) return false;
+ 
++    // MegaGlass: UTF-8 on every platform. On Windows platformEncoded() is UTF-16 in a byte string
++    // with a one-byte terminator, which a processor cannot read safely as a C string.
+     bool result =
+-        processor->readBitmap(conceptualname.c_str(), localname.platformEncoded().c_str());
++        processor->readBitmap(conceptualname.c_str(), localname.toPath(false).c_str());
+     if(!result) return false;
+ 
+     w = processor->getWidth();

@@ -1,0 +1,166 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- One open link: its state, the file of a file link, or the browser of a folder link. -->
+<UserControl
+    x:Class="MegaGlass.Features.Links.LinkDetailPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <Grid>
+        <!-- Idle and opening. -->
+        <StackPanel
+            x:Name="OpeningPanel"
+            HorizontalAlignment="Center"
+            VerticalAlignment="Center"
+            Spacing="12"
+            Visibility="Collapsed">
+            <ProgressRing IsActive="True" />
+            <TextBlock
+                HorizontalAlignment="Center"
+                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                Text="Decrypting link…" />
+        </StackPanel>
+
+        <!-- A password-protected link. -->
+        <Border
+            x:Name="PasswordPanel"
+            MaxWidth="400"
+            Padding="32,28"
+            HorizontalAlignment="Center"
+            VerticalAlignment="Center"
+            Style="{StaticResource CardStyle}"
+            Visibility="Collapsed">
+            <StackPanel Spacing="16">
+                <FontIcon
+                    HorizontalAlignment="Center"
+                    FontSize="40"
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                    Glyph="&#xE72E;" />
+                <TextBlock
+                    HorizontalAlignment="Center"
+                    Style="{StaticResource BodyStrongTextBlockStyle}"
+                    Text="This link is protected with a password."
+                    TextAlignment="Center"
+                    TextWrapping="Wrap" />
+                <InfoBar
+                    x:Name="PasswordError"
+                    IsClosable="False"
+                    Message="The password is not correct."
+                    Severity="Error" />
+                <PasswordBox
+                    x:Name="PasswordInput"
+                    Width="280"
+                    KeyDown="OnPasswordKeyDown"
+                    PasswordChanged="OnPasswordChanged"
+                    PlaceholderText="Password" />
+                <Button
+                    x:Name="DecryptButton"
+                    HorizontalAlignment="Center"
+                    Click="OnDecryptClick"
+                    Content="Decrypt"
+                    IsEnabled="False"
+                    Style="{StaticResource AccentButtonStyle}" />
+            </StackPanel>
+        </Border>
+
+        <!-- The link did not open. -->
+        <StackPanel
+            x:Name="FailedPanel"
+            MaxWidth="520"
+            HorizontalAlignment="Center"
+            VerticalAlignment="Center"
+            Spacing="12"
+            Visibility="Collapsed">
+            <InfoBar
+                x:Name="FailureBar"
+                Title="The link did not open"
+                IsClosable="False"
+                IsOpen="True"
+                Severity="Error">
+                <InfoBar.ActionButton>
+                    <Button Click="OnRetryClick" Content="Try again" />
+                </InfoBar.ActionButton>
+            </InfoBar>
+            <Button
+                HorizontalAlignment="Center"
+                Click="OnCloseLinkClick"
+                Content="Close link" />
+        </StackPanel>
+
+        <!-- A file link. -->
+        <ScrollViewer
+            x:Name="FilePanel"
+            HorizontalScrollMode="Disabled"
+            VerticalScrollBarVisibility="Auto"
+            Visibility="Collapsed">
+            <Border
+                MaxWidth="560"
+                Margin="24"
+                Padding="36,32"
+                HorizontalAlignment="Center"
+                VerticalAlignment="Center"
+                Style="{StaticResource CardStyle}">
+                <StackPanel Spacing="20">
+                    <Grid HorizontalAlignment="Center">
+                        <FontIcon
+                            x:Name="FileIcon"
+                            FontSize="96"
+                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                            Glyph="&#xE8A5;" />
+                        <Image
+                            x:Name="FilePicture"
+                            MaxWidth="420"
+                            MaxHeight="300"
+                            Stretch="Uniform"
+                            Visibility="Collapsed" />
+                    </Grid>
+                    <StackPanel Spacing="4">
+                        <TextBlock
+                            x:Name="FileName"
+                            HorizontalAlignment="Center"
+                            IsTextSelectionEnabled="True"
+                            Style="{StaticResource SubtitleTextBlockStyle}"
+                            TextAlignment="Center"
+                            TextWrapping="Wrap" />
+                        <TextBlock
+                            x:Name="FileDetails"
+                            HorizontalAlignment="Center"
+                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                            TextAlignment="Center"
+                            TextWrapping="Wrap" />
+                    </StackPanel>
+                    <StackPanel
+                        HorizontalAlignment="Center"
+                        Orientation="Horizontal"
+                        Spacing="8">
+                        <Button Click="OnDownloadClick" Style="{StaticResource AccentButtonStyle}">
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <FontIcon FontSize="14" Glyph="&#xE896;" />
+                                <TextBlock Text="Download" />
+                            </StackPanel>
+                        </Button>
+                        <Button x:Name="ImportButton" Click="OnImportClick">
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <FontIcon FontSize="14" Glyph="&#xE753;" />
+                                <TextBlock Text="Import to Cloud Drive" />
+                            </StackPanel>
+                        </Button>
+                        <Button Click="OnPreviewClick">
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <FontIcon FontSize="14" Glyph="&#xE890;" />
+                                <TextBlock Text="Preview" />
+                            </StackPanel>
+                        </Button>
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+        </ScrollViewer>
+
+        <!-- A folder link: its browser. -->
+        <ContentControl
+            x:Name="FolderHost"
+            HorizontalContentAlignment="Stretch"
+            VerticalContentAlignment="Stretch"
+            IsTabStop="False"
+            Visibility="Collapsed" />
+    </Grid>
+</UserControl>

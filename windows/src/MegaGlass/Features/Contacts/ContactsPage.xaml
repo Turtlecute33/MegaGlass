@@ -1,0 +1,200 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Contacts, the requests from other people and the invitations that you sent. -->
+<UserControl
+    x:Class="MegaGlass.Features.Contacts.ContactsPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:MegaGlass.Features.Contacts">
+
+    <UserControl.Resources>
+        <DataTemplate x:Key="IncomingTemplate" x:DataType="local:RequestRow">
+            <Border Padding="16,10" Style="{StaticResource CardStyle}">
+                <Grid ColumnSpacing="12">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <Grid Width="32" Height="32">
+                        <Ellipse>
+                            <Ellipse.Fill>
+                                <SolidColorBrush Color="{x:Bind AvatarColor}" />
+                            </Ellipse.Fill>
+                        </Ellipse>
+                        <TextBlock
+                            HorizontalAlignment="Center"
+                            VerticalAlignment="Center"
+                            FontWeight="SemiBold"
+                            Foreground="White"
+                            Text="{x:Bind Initial}" />
+                    </Grid>
+                    <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                        <TextBlock Text="{x:Bind Email}" TextTrimming="CharacterEllipsis" />
+                        <TextBlock
+                            Style="{StaticResource SecondaryTextStyle}"
+                            Text="{x:Bind Message}"
+                            Visibility="{x:Bind MessageVisibility}" />
+                    </StackPanel>
+                    <StackPanel
+                        Grid.Column="2"
+                        VerticalAlignment="Center"
+                        Orientation="Horizontal"
+                        Spacing="8">
+                        <Button Click="OnIgnoreClick" Content="Ignore" />
+                        <Button Click="OnDeclineClick" Content="Decline" />
+                        <Button
+                            Click="OnAcceptClick"
+                            Content="Accept"
+                            Style="{StaticResource AccentButtonStyle}" />
+                    </StackPanel>
+                </Grid>
+            </Border>
+        </DataTemplate>
+
+        <DataTemplate x:Key="ContactTemplate" x:DataType="local:ContactRow">
+            <Border
+                Padding="16,10"
+                ContextRequested="OnContactContextRequested"
+                Style="{StaticResource CardStyle}">
+                <Grid ColumnSpacing="12">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <Grid Width="32" Height="32">
+                        <Ellipse>
+                            <Ellipse.Fill>
+                                <SolidColorBrush Color="{x:Bind AvatarColor}" />
+                            </Ellipse.Fill>
+                        </Ellipse>
+                        <TextBlock
+                            HorizontalAlignment="Center"
+                            VerticalAlignment="Center"
+                            FontWeight="SemiBold"
+                            Foreground="White"
+                            Text="{x:Bind Initial}" />
+                    </Grid>
+                    <TextBlock
+                        Grid.Column="1"
+                        VerticalAlignment="Center"
+                        Text="{x:Bind Email}"
+                        TextTrimming="CharacterEllipsis" />
+                    <Button
+                        Grid.Column="2"
+                        Padding="8"
+                        VerticalAlignment="Center"
+                        AutomationProperties.Name="More options"
+                        Background="Transparent"
+                        BorderThickness="0"
+                        Click="OnContactMoreClick"
+                        ToolTipService.ToolTip="More options">
+                        <FontIcon FontSize="16" Glyph="&#xE712;" />
+                    </Button>
+                </Grid>
+            </Border>
+        </DataTemplate>
+
+        <DataTemplate x:Key="OutgoingTemplate" x:DataType="local:RequestRow">
+            <Border Padding="16,10" Style="{StaticResource CardStyle}">
+                <Grid ColumnSpacing="12">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <Grid Width="32" Height="32">
+                        <Ellipse>
+                            <Ellipse.Fill>
+                                <SolidColorBrush Color="{x:Bind AvatarColor}" />
+                            </Ellipse.Fill>
+                        </Ellipse>
+                        <TextBlock
+                            HorizontalAlignment="Center"
+                            VerticalAlignment="Center"
+                            FontWeight="SemiBold"
+                            Foreground="White"
+                            Text="{x:Bind Initial}" />
+                    </Grid>
+                    <TextBlock
+                        Grid.Column="1"
+                        VerticalAlignment="Center"
+                        Text="{x:Bind Email}"
+                        TextTrimming="CharacterEllipsis" />
+                    <StackPanel
+                        Grid.Column="2"
+                        VerticalAlignment="Center"
+                        Orientation="Horizontal"
+                        Spacing="8">
+                        <Button Click="OnRemindClick" Content="Remind" />
+                        <Button Click="OnCancelInvitationClick" Content="Cancel invitation" />
+                    </StackPanel>
+                </Grid>
+            </Border>
+        </DataTemplate>
+    </UserControl.Resources>
+
+    <ScrollViewer HorizontalScrollMode="Disabled" VerticalScrollBarVisibility="Auto">
+        <StackPanel
+            MaxWidth="{StaticResource PageMaxWidth}"
+            Padding="{StaticResource PagePadding}"
+            Spacing="4">
+            <Grid>
+                <TextBlock Style="{StaticResource PageTitleStyle}" Text="Contacts" />
+                <Button
+                    HorizontalAlignment="Right"
+                    VerticalAlignment="Top"
+                    Click="OnAddClick"
+                    Style="{StaticResource AccentButtonStyle}">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <FontIcon FontSize="14" Glyph="&#xE8FA;" />
+                        <TextBlock Text="Add contact" />
+                    </StackPanel>
+                </Button>
+            </Grid>
+
+            <StackPanel x:Name="IncomingSection" Visibility="Collapsed">
+                <TextBlock
+                    Margin="1,4,0,6"
+                    Style="{StaticResource BodyStrongTextBlockStyle}"
+                    Text="Contact requests" />
+                <ItemsRepeater x:Name="IncomingList" ItemTemplate="{StaticResource IncomingTemplate}">
+                    <ItemsRepeater.Layout>
+                        <StackLayout Spacing="4" />
+                    </ItemsRepeater.Layout>
+                </ItemsRepeater>
+            </StackPanel>
+
+            <TextBlock
+                x:Name="ContactsHeader"
+                Margin="1,4,0,6"
+                Style="{StaticResource BodyStrongTextBlockStyle}"
+                Text="Contacts" />
+            <ProgressRing
+                x:Name="ContactsLoading"
+                Width="24"
+                Height="24"
+                HorizontalAlignment="Left"
+                IsActive="True" />
+            <TextBlock
+                x:Name="EmptyText"
+                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                Text="No contacts yet."
+                Visibility="Collapsed" />
+            <ItemsRepeater x:Name="ContactList" ItemTemplate="{StaticResource ContactTemplate}">
+                <ItemsRepeater.Layout>
+                    <StackLayout Spacing="4" />
+                </ItemsRepeater.Layout>
+            </ItemsRepeater>
+
+            <StackPanel x:Name="OutgoingSection" Visibility="Collapsed">
+                <TextBlock Style="{StaticResource SectionHeaderStyle}" Text="Sent invitations" />
+                <ItemsRepeater x:Name="OutgoingList" ItemTemplate="{StaticResource OutgoingTemplate}">
+                    <ItemsRepeater.Layout>
+                        <StackLayout Spacing="4" />
+                    </ItemsRepeater.Layout>
+                </ItemsRepeater>
+            </StackPanel>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

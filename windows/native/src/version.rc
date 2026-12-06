@@ -1,0 +1,31 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#include <winresrc.h>
+
+VS_VERSION_INFO VERSIONINFO
+ FILEVERSION 0,2,1,0
+ PRODUCTVERSION 0,2,1,0
+ FILEFLAGSMASK 0x3fL
+ FILEFLAGS 0x0L
+ FILEOS VOS_NT_WINDOWS32
+ FILETYPE VFT_DLL
+ FILESUBTYPE 0x0L
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904b0"
+        BEGIN
+            VALUE "CompanyName", "MegaGlass"
+            VALUE "FileDescription", "MegaGlass engine (MEGA SDK 10.21.0)"
+            VALUE "FileVersion", "0.2.1"
+            VALUE "InternalName", "MegaGlass.Native"
+            VALUE "LegalCopyright", "GPL-3.0-only. Includes the MEGA SDK (BSD 2-Clause)."
+            VALUE "OriginalFilename", "MegaGlass.Native.dll"
+            VALUE "ProductName", "MegaGlass for Windows"
+            VALUE "ProductVersion", "0.2.1"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END
