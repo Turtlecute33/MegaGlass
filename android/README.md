@@ -89,7 +89,8 @@ Compose with Material 3 Expressive for the interface. Chat and calls are not inc
 
 ## Download
 
-Get the APK (`MegaGlass-<version>.apk`) from [Releases](https://github.com/Turtlecute33/MegaGlass/releases), or from
+Get the APK (`MegaGlass-<version>.apk`) from
+[Releases](https://github.com/Turtlecute33/MegaGlass/releases), or from
 [Zapstore](https://zapstore.dev/apps/app.megaglass.android).
 MegaGlass is alpha software. Keep a copy of important files.
 

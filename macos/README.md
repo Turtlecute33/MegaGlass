@@ -55,8 +55,8 @@ Also on [Android](../android) and [Windows](../windows), in this repo.
 brew install --cask turtlecute33/tap/megaglass
 ```
 
-Or download the disk image (`MegaGlass-macos-<version>.dmg`) from [Releases](https://github.com/Turtlecute33/MegaGlass/releases)
-and drag MegaGlass to Applications. To update, run `brew upgrade`.
+Or download the disk image (`MegaGlass-macos-<version>.dmg`) from
+[Releases](https://github.com/Turtlecute33/MegaGlass/releases) and drag MegaGlass to Applications. To update, run `brew upgrade`.
 
 MegaGlass is alpha software. Keep a copy of important files.
 
