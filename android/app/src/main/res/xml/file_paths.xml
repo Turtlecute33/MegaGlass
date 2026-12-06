@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Folders whose files can be shared with other apps (read-only, per-URI grants). -->
+<paths>
+    <cache-path name="open" path="open/" />
+    <cache-path name="camera" path="camera/" />
+    <cache-path name="preview" path="preview/" />
+    <cache-path name="links" path="links/" />
+    <files-path name="offline" path="offline/" />
+    <files-path name="pending_uploads" path="pending-uploads/" />
+    <external-files-path name="downloads" path="." />
+    <external-path name="storage" path="." />
+</paths>

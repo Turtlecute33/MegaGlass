@@ -1,0 +1,88 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">MegaGlass</string>
+
+    <!-- Common -->
+    <string name="back">Back</string>
+    <string name="cancel">Cancel</string>
+    <string name="ok">OK</string>
+    <string name="done">Done</string>
+    <string name="save">Save</string>
+    <string name="close">Close</string>
+    <string name="retry">Retry</string>
+    <string name="more">More options</string>
+    <string name="search">Search</string>
+    <string name="error_title">Something went wrong</string>
+    <string name="error_quota">Your MEGA storage or transfer quota is full.</string>
+    <string name="error_access">You do not have permission to do this.</string>
+    <string name="error_not_found">This item is no longer available.</string>
+    <string name="error_exists">An item with this name already exists.</string>
+    <string name="error_too_many">Too many requests. Wait a few minutes and try again.</string>
+    <string name="error_network">Cannot connect to MEGA. Make sure that the network is on, then try again.</string>
+    <string name="error_ssl">The secure connection to MEGA failed. The network can block or change the connection, for example a Wi-Fi login page. Try again, or use a different network.</string>
+    <string name="error_io">Cannot read or write the file on this phone.</string>
+    <string name="error_no_space">Not enough free space on this phone.</string>
+    <string name="no_app_to_open">No app can open this file</string>
+    <string name="folder_not_local">Choose a folder in the device storage.</string>
+    <string name="copied">Copied to clipboard</string>
+    <string name="empty_folder">Empty folder</string>
+    <plurals name="n_files">
+        <item quantity="one">%d file</item>
+        <item quantity="other">%d files</item>
+    </plurals>
+    <plurals name="n_folders">
+        <item quantity="one">%d folder</item>
+        <item quantity="other">%d folders</item>
+    </plurals>
+    <plurals name="n_items">
+        <item quantity="one">%d item</item>
+        <item quantity="other">%d items</item>
+    </plurals>
+    <plurals name="n_selected">
+        <item quantity="one">%d selected</item>
+        <item quantity="other">%d selected</item>
+    </plurals>
+    <string name="favourite">Favourite</string>
+    <string name="link">Link</string>
+    <string name="offline">Offline</string>
+    <string name="taken_down">Taken down</string>
+    <string name="invalid_name">A name cannot contain \\ / : * ? \" &lt; &gt; |</string>
+    <string name="name_exists">A folder with this name already exists</string>
+
+    <!-- Navigation -->
+    <string name="tab_home">Home</string>
+    <string name="tab_drive">Drive</string>
+    <string name="tab_photos">Photos</string>
+    <string name="tab_menu">Me</string>
+
+    <!-- Session -->
+    <string name="logging_in">Logging in…</string>
+    <string name="loading_files">Loading your files…</string>
+    <string name="logging_out">Logging out…</string>
+    <string name="account_blocked">Account blocked</string>
+    <string name="logout">Log out</string>
+    <string name="resume_failed">Cannot connect to MEGA</string>
+
+    <!-- Transfers notification -->
+    <string name="channel_transfers">Transfers</string>
+    <!-- The two parts: notif_downloads and notif_uploads. -->
+    <string name="notif_transfers_both">%1$s, %2$s</string>
+    <plurals name="notif_downloads">
+        <item quantity="one">%d download</item>
+        <item quantity="other">%d downloads</item>
+    </plurals>
+    <plurals name="notif_uploads">
+        <item quantity="one">%d upload</item>
+        <item quantity="other">%d uploads</item>
+    </plurals>
+    <string name="notif_preparing">Preparing transfers</string>
+    <string name="notif_paused">Transfers paused</string>
+    <plurals name="notif_uploading">
+        <item quantity="one">Uploading %d file</item>
+        <item quantity="other">Uploading %d files</item>
+    </plurals>
+    <plurals name="notif_downloading">
+        <item quantity="one">Downloading %d file</item>
+        <item quantity="other">Downloading %d files</item>
+    </plurals>
+</resources>

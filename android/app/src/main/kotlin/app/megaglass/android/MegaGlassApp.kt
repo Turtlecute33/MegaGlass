@@ -1,0 +1,211 @@
+package app.megaglass.android
+
+import android.app.Application
+import android.content.Context
+import android.os.StrictMode
+import android.os.Trace
+import androidx.lifecycle.DefaultLifecycleObserver
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.ProcessLifecycleOwner
+import app.megaglass.android.core.FileOpener
+import app.megaglass.android.core.camera.CameraUploads
+import app.megaglass.android.core.mega.SessionState
+import app.megaglass.android.feature.contacts.ContactDirectory
+import app.megaglass.android.feature.photos.PhotosRepository
+import app.megaglass.android.feature.viewer.PreviewCache
+import app.megaglass.android.feature.viewer.StreamServer
+import app.megaglass.android.feature.viewer.PlaybackQueue
+import app.megaglass.android.feature.viewer.PlaybackService
+import android.content.Intent
+import app.megaglass.android.core.Messenger
+import app.megaglass.android.core.mega.Mega
+import app.megaglass.android.core.security.AppLock
+import app.megaglass.android.core.mega.NodeRepository
+import app.megaglass.android.core.mega.Session
+import app.megaglass.android.core.media.MegaImages
+import app.megaglass.android.core.storage.FolderSorts
+import app.megaglass.android.core.storage.LocalFiles
+import app.megaglass.android.core.storage.OfflineStore
+import app.megaglass.android.core.storage.SessionStore
+import app.megaglass.android.core.storage.Settings
+import app.megaglass.android.core.storage.trimImageCache
+import app.megaglass.android.core.transfers.TransferJobService
+import app.megaglass.android.core.transfers.TransferManager
+import coil3.ImageLoader
+import coil3.PlatformContext
+import coil3.SingletonImageLoader
+import coil3.memory.MemoryCache
+import coil3.request.crossfade
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
+import nz.mega.sdk.MegaEvent
+import java.io.File
+
+/** The app's objects, created once. Features get their dependencies from here. */
+class AppGraph(val context: Context) {
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    val mega = Mega(context)
+    val settings = Settings(context, scope)
+    val folderSorts = FolderSorts(context)
+    val files = LocalFiles(context)
+    val images = MegaImages(context, mega)
+    val nodes = NodeRepository(mega)
+    val transfers = TransferManager(
+        mega, context.resources, scope,
+        listOf(File(context.cacheDir, "uploads"), File(context.cacheDir, "camera"), File(context.cacheDir, "edit"), File(context.filesDir, "pending-uploads")),
+    )
+    val offline = OfflineStore(context, transfers, scope, mega.events.filter { it.type == MegaEvent.EVENT_NODES_CURRENT })
+    val session = Session(
+        mega, context.resources, SessionStore(context), settings, scope, onLoggedOut = ::clearUserData,
+        onReady = { transfers.beginSession(); mega.holdSyncsWithoutAccess() },
+    )
+    val messenger = Messenger()
+    val lock = AppLock(settings)
+    val opener = FileOpener(context, transfers, files, offline, messenger, lock, scope)
+
+    init {
+        transfers.onActive = { TransferJobService.schedule(context) }
+        transfers.onError = { messenger.show(it) }
+        transfers.retryOffline = { offline.makeAvailable(listOf(it)) }
+        CameraUploads.install(this)
+        // The SDK resumes the uploads of an earlier run when the nodes are current; the copies
+        // that no upload reads are left over from failed or cancelled uploads, or from a stop
+        // while the camera was open.
+        scope.launch(Dispatchers.IO, start = CoroutineStart.UNDISPATCHED) {
+            mega.events.first { it.type == MegaEvent.EVENT_NODES_CURRENT }
+            files.cleanUploadTemp(transfers.uploadingPaths())
+            // The same for photos from "Take photo": no screen shows them, so they go to the
+            // gallery. Each time the app comes to the foreground: the camera app can save a photo
+            // after this process started, when the process that waited for it had stopped.
+            // With the app lock, only after an unlock.
+            ProcessLifecycleOwner.get().lifecycle.currentStateFlow
+                .map { it.isAtLeast(Lifecycle.State.STARTED) }.distinctUntilChanged().filter { it }
+                .collect {
+                    lock.locked.first { !it }
+                    showSaved(files.rescueCaptures(transfers.uploadingPaths()))
+                }
+        }
+        // Decrypted copies of cloud files stay only up to a size limit.
+        scope.launch(Dispatchers.IO) {
+            listOf("preview", "open", "links").forEach { trimImageCache(File(context.cacheDir, it), PreviewCache.BUDGET) }
+        }
+        // Thumbnails of changed files are stale.
+        scope.launch {
+            nodes.changes.filter { it.imagesChanged.isNotEmpty() }.collect { change ->
+                change.imagesChanged.forEach(images::invalidate)
+                // Decoded bitmaps in memory are stale too (PERF-13). Match on the key prefix: Coil can add extras to the key.
+                SingletonImageLoader.get(context).memoryCache?.let { cache ->
+                    val prefixes = change.imagesChanged.map { "node:$it:" }
+                    cache.keys.filter { k -> prefixes.any { k.key.startsWith(it) } }.forEach(cache::remove)
+                }
+            }
+        }
+        // The cached photo timeline is stale after each node change. Undispatched: no change
+        // can arrive before the collector starts (MEGAGLASS-PERF-004).
+        scope.launch(start = CoroutineStart.UNDISPATCHED) { nodes.changes.collect { PhotosRepository.onNodesChanged() } }
+    }
+
+    private suspend fun clearUserData() {
+        settings.update { it.copy(cameraUploads = false, cuSince = 0) }
+        CameraUploads.cancel(context)
+        transfers.endSession()
+        // Photos from "Take photo" that did not upload belong to the user of this device, not to
+        // the account: they go to the gallery, not with the session of the next account. With the
+        // app lock, only after an unlock: the gallery is open to anyone who has the phone. The
+        // lock screen also covers the login, so no other account can log in before.
+        if (lock.isEnabled && lock.locked.value) {
+            scope.launch(Dispatchers.IO) {
+                lock.locked.first { !it }
+                showSaved(files.rescueCaptures(emptySet(), all = true))
+            }
+        } else showSaved(files.rescueCaptures(emptySet(), all = true))
+        opener.clear()
+        context.stopService(Intent(context, PlaybackService::class.java))
+        StreamServer.releasePlayback()
+        PlaybackQueue.clear()
+        ContactDirectory.clearIfCreated()
+        folderSorts.clear()
+        images.clear()
+        PhotosRepository.clear()
+        offline.clear()
+        files.openDir.deleteRecursively()
+        File(context.cacheDir, "preview").deleteRecursively()
+        File(context.cacheDir, "links").deleteRecursively()
+        File(context.cacheDir, "edit").deleteRecursively()
+        File(context.cacheDir, "uploads").deleteRecursively()
+        File(context.cacheDir, "avatar").deleteRecursively()
+        coil3.SingletonImageLoader.get(context).memoryCache?.clear()
+        mega.clearCaches()
+    }
+
+    private fun showSaved(photos: Int) {
+        if (photos > 0) messenger.show(context.resources.getQuantityString(R.plurals.captures_saved, photos, photos))
+    }
+}
+
+class MegaGlassApp : Application(), SingletonImageLoader.Factory {
+
+    override fun onCreate() {
+        super.onCreate()
+        if (BuildConfig.DEBUG) enableStrictMode()
+        // The SDK does local file access through FileWrapper; content URIs need the context.
+        mega.privacy.android.data.filewrapper.FileWrapper.init(this)
+        // The SDK load and start are most of the cold start: a trace section measures them (MEGAGLASS-PERF-003).
+        Trace.beginSection("AppGraph")
+        try {
+            graph = AppGraph(this)
+        } finally {
+            Trace.endSection()
+        }
+        ProcessLifecycleOwner.get().lifecycle.addObserver(graph.lock)
+        ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {
+            // The transfer job can only start while the app is visible. Transfers that continued
+            // without it (the system stopped it) get it back here.
+            override fun onStart(owner: LifecycleOwner) {
+                if (!graph.transfers.isIdleNow) TransferJobService.schedule(this@MegaGlassApp)
+            }
+
+            // All-files access can change while the app is in the background.
+            override fun onResume(owner: LifecycleOwner) {
+                graph.scope.launch(Dispatchers.IO) { graph.mega.holdSyncsWithoutAccess() }
+            }
+        })
+        // A corrupt settings file is now empty, so the passcode is gone: the saved session must
+        // not open without it. Log out on this device, as "Clear data" would.
+        if (graph.settings.lost) {
+            graph.session.discardSaved()
+            graph.scope.launch {
+                graph.session.state.first { it == SessionState.LoggedOut }
+                graph.settings.clearLost()
+            }
+        }
+        graph.session.start()
+    }
+
+    /** Debug builds log disk and network work on the main thread, leaks and unsafe intents (MEGAGLASS-PERF-003). */
+    private fun enableStrictMode() {
+        StrictMode.setThreadPolicy(StrictMode.ThreadPolicy.Builder().detectAll().penaltyLog().build())
+        StrictMode.setVmPolicy(StrictMode.VmPolicy.Builder().detectAll().penaltyLog().build())
+    }
+
+    override fun newImageLoader(context: PlatformContext): ImageLoader =
+        graph.images.register(ImageLoader.Builder(context))
+            .memoryCache { MemoryCache.Builder().maxSizePercent(context, 0.25).build() }
+            // The SDK image files are the disk cache.
+            .diskCache(null)
+            .crossfade(150)
+            .build()
+
+    companion object {
+        lateinit var graph: AppGraph
+            private set
+    }
+}
