@@ -14,7 +14,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <LangVersion>latest</LangVersion>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
-    <Version>0.2.1</Version>
+    <Version>0.2.2</Version>
     <Product>MegaGlass for Windows</Product>
     <Company>MegaGlass</Company>
     <Copyright>GPL-3.0-only</Copyright>
