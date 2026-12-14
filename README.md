@@ -118,16 +118,16 @@ Each app has its own version and its own tags: `android-v<version>`, `macos-v<ve
 
 - Android: build the signed APK (see [android/README.md](android/README.md#build)), then
   `gh release create android-v<version> <apk> --title "MegaGlass for Android <version>" --latest`.
+  Then run `zsp publish` in the root folder to publish it on Zapstore.
 - macOS: `macos/scripts/release.zsh <version>`. It also updates the Homebrew cask.
 - Windows: `windows\scripts\release.ps1 <version>`.
 
-The latest release of the repo is always an Android release, because Zapstore and APK updaters
-(Obtainium, Fonte) read the latest release. The macOS and Windows scripts make releases that are
-not "latest". A release script stops if any folder has changes that are not committed.
+The latest release of the repo is always an Android release, because APK updaters (Obtainium,
+Fonte) read the latest release. Zapstore reads only the `android-v` releases (`release_filter` in
+`zapstore.yaml`). The macOS and Windows scripts make releases that are not "latest". A release
+script stops if any folder has changes that are not committed.
 
-The tags `v0.1.0` to `v0.2.11` are the macOS releases from before the merge. The older Android
-releases stay in the archived repo
-[MegaGlass-Android](https://github.com/Turtlecute33/MegaGlass-Android).
+All releases of the three apps are in this repo, also the releases from before the merge.
 
 </details>
 

@@ -27,10 +27,8 @@ rm -rf ${stage:h}
 hdiutil verify -quiet $dmg
 (cd build && shasum -a 256 ${dmg:t} > SHA256SUMS && cat SHA256SUMS)
 
-# The notes start at the previous macOS release. The tags before the merge (v0.1.0 to v0.2.11) are
-# macOS tags.
+# The notes start at the previous macOS release.
 prev=$(git tag --list 'macos-v*' --sort=-v:refname | head -1)
-[[ -n $prev ]] || prev=$(git tag --list 'v*' --sort=-v:refname | head -1)
 notes=(--generate-notes)
 [[ -z $prev ]] || notes+=(--notes-start-tag $prev)
 git tag macos-v$version
