@@ -1,6 +1,8 @@
-# Zapstore listing of the Android app (android/). The Zapstore indexer reads this file and publishes
-# each new GitHub release. Only the Android releases are "latest" in this repo, and only they have an APK.
+# Zapstore listing of the Android app (android/). The Zapstore indexer and `zsp publish` read this
+# file. The repo also has macOS and Windows releases: release_filter keeps only the android-v tags.
 repository: https://github.com/Turtlecute33/MegaGlass
+release_filter: '^android-v'
+match: '\.apk$'
 summary: Unofficial MEGA cloud client. End-to-end encrypted, fast and private.
 description: |
   MegaGlass is an unofficial client for [MEGA](https://mega.io) cloud storage. It uses the
