@@ -3,7 +3,6 @@
 #import "MEGANode+init.h"
 #import "MEGATransfer+init.h"
 #import "MGGfxProcessor.h"
-#import <objc/runtime.h>
 #import <SystemConfiguration/SystemConfiguration.h>
 
 #include "megaapi.h"
@@ -20,11 +19,14 @@ using namespace mega;
 
 @interface MEGASdk (MGBridgePrivate)
 - (void)setMegaApi:(nullable MegaApi *)megaApi;
+// patches/mega-sdk-engine-delete-off-thread.patch: released after the engine is deleted.
+- (void)setKeptWithEngine:(nullable id)object;
 @end
 
-// Associated objects are released after MEGASdk's dealloc destroys the engine.
-// Each engine gets its own mutable graphics processor; SDK graphics threads must
-// never share a bitmap or output buffer with another engine.
+// The engine keeps a raw pointer to the processor, so the processor goes with the engine
+// (keptWithEngine), on the background queue that deletes it. Each engine gets its own mutable
+// graphics processor; SDK graphics threads must never share a bitmap or output buffer with
+// another engine.
 @interface MGGraphicsOwner : NSObject {
 @public
     std::unique_ptr<MGGfxProcessor> processor;
@@ -36,7 +38,6 @@ using namespace mega;
     return self;
 }
 @end
-static char graphicsOwnerKey;
 
 namespace {
 
@@ -119,7 +120,7 @@ MegaRequestListener *completionListener(MGRequestCompletion completion)
     {
         // The engine keeps a raw pointer to the processor for its whole life.
         MGGraphicsOwner *owner = [[MGGraphicsOwner alloc] init];
-        objc_setAssociatedObject(sdk, &graphicsOwnerKey, owner, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        [sdk setKeptWithEngine:owner];
         provider.reset(MegaGfxProvider::createExternalInstance(owner->processor.get()));
     }
     MegaApi *stock = [sdk getCPtr];

@@ -184,9 +184,20 @@ let package = Package(
                 .enableUpcomingFeature("InferIsolatedConformances"),
             ]
         ),
+        // Engine checks that need Objective-C++ (the tests only; not part of the app).
+        .target(
+            name: "MEGABridgeTestSupport",
+            dependencies: ["MEGASdk", "MEGASdkCpp"],
+            path: "Tests/MEGABridgeTestSupport",
+            cxxSettings: sdkDefines + [
+                .headerSearchPath("../../Vendor/mega-sdk/include"),
+                .headerSearchPath("../../Vendor/mega-sdk/bindings/ios/Private"),
+                .headerSearchPath("../../Vendor/mega-sdk/bindings/ios/include"),
+            ]
+        ),
         .testTarget(
             name: "MegaGlassTests",
-            dependencies: ["MegaGlass", "SQLite3MC"],
+            dependencies: ["MegaGlass", "SQLite3MC", "MEGABridgeTestSupport"],
             path: "Tests/MegaGlassTests",
             swiftSettings: [
                 .unsafeFlags(["-Xcc", "-DHAVE_LIBUV"]),

@@ -1,0 +1,51 @@
+diff --git a/bindings/ios/MEGASdk.mm b/bindings/ios/MEGASdk.mm
+index c92786a..55f979c 100644
+--- a/bindings/ios/MEGASdk.mm
++++ b/bindings/ios/MEGASdk.mm
+@@ -86,8 +86,23 @@ using namespace mega;
+ 
+ @property (nonatomic, nullable) MegaApi *megaApi;
+ 
++/// MegaGlass: objects that the engine uses (a graphics processor). They are released after
++/// the engine is deleted.
++@property (nonatomic, strong, nullable) id keptWithEngine;
++
+ @end
+ 
++/// MegaGlass: deletes the engines, one after the other, away from the engine threads.
++static dispatch_queue_t engineDeletionQueue(void) {
++    static dispatch_queue_t queue;
++    static dispatch_once_t once;
++    dispatch_once(&once, ^{
++        queue = dispatch_queue_create("nz.mega.sdk.delete",
++                                      dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_UTILITY, 0));
++    });
++    return queue;
++}
++
+ @implementation MEGASdk
+ 
+ #pragma mark - Properties
+@@ -260,8 +275,21 @@ using namespace mega;
+ }
+ 
+ - (void)dealloc {
+-    delete _megaApi;
++    // MegaGlass: a callback on an engine thread holds a reference to this object until it
++    // returns, so the last release can come on that thread. Deleting the engine there makes
++    // the engine wait for its own thread (std::terminate). The deletion also waits for the
++    // engine to close its database, which can be slow on the main thread. So the engine is
++    // deleted on a background queue, and the objects that it uses are released after it.
++    MegaApi *api = _megaApi;
+     _megaApi = nil;
++    __block id kept = _keptWithEngine;
++    _keptWithEngine = nil;
++    if (api || kept) {
++        dispatch_async(engineDeletionQueue(), ^{
++            delete api;
++            kept = nil;
++        });
++    }
+     pthread_mutex_destroy(&listenerMutex);
+ }
+ 
