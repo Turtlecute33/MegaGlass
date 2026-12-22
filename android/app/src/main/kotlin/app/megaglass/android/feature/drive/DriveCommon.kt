@@ -39,6 +39,8 @@ import app.megaglass.android.core.mega.NodeItem
 import app.megaglass.android.core.storage.SortOrder
 import app.megaglass.android.ui.components.Ic
 import app.megaglass.android.ui.components.IconAction
+import app.megaglass.android.ui.components.TextInputDialog
+import app.megaglass.android.ui.components.invalidNameError
 import app.megaglass.android.ui.nav.HideTransferPill
 import kotlinx.coroutines.launch
 import nz.mega.sdk.MegaShare
@@ -118,6 +120,24 @@ fun Breadcrumbs(path: List<Crumb>, rootLabel: String?, onClick: (Crumb) -> Unit,
             }
         }
     }
+}
+
+/** Asks for the name of a new folder. [siblings] are the items beside it: the name must be free. */
+@Composable
+fun NewFolderDialog(siblings: List<NodeItem>, onCreate: (String) -> Unit, onDismiss: () -> Unit) {
+    val invalid = stringResource(R.string.invalid_name)
+    val exists = stringResource(R.string.name_exists)
+    TextInputDialog(
+        title = stringResource(R.string.new_folder),
+        label = stringResource(R.string.name),
+        confirmLabel = stringResource(R.string.create),
+        onConfirm = onCreate,
+        onDismiss = onDismiss,
+        validate = { name ->
+            invalidNameError(name, invalid)
+                ?: if (siblings.any { it.isFolder && it.name.equals(name, ignoreCase = true) }) exists else null
+        },
+    )
 }
 
 /** Expressive floating toolbar with the main actions for the selected items. */

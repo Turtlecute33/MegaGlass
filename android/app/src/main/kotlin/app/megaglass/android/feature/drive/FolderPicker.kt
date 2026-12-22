@@ -22,6 +22,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SecondaryTabRow
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
@@ -50,8 +52,6 @@ import app.megaglass.android.ui.components.EmptyState
 import app.megaglass.android.ui.components.IconAction
 import app.megaglass.android.ui.components.LoadingBox
 import app.megaglass.android.ui.components.NodeThumbnail
-import app.megaglass.android.ui.components.TextInputDialog
-import app.megaglass.android.ui.components.invalidNameError
 import app.megaglass.android.ui.components.rememberDialogAllowed
 import app.megaglass.android.ui.components.subtitle
 import kotlinx.coroutines.Dispatchers
@@ -86,6 +86,8 @@ fun FolderPickerDialog(
     var folders by remember { mutableStateOf<List<NodeItem>?>(null) }
     var creating by remember { mutableStateOf(false) }
     var reload by remember { mutableIntStateOf(0) }
+    // Of its own: this dialog covers the messages of the app.
+    val snackbar = remember { SnackbarHostState() }
 
     LaunchedEffect(Unit) {
         if (start != null && start != graph.nodes.rootHandle) {
@@ -103,16 +105,17 @@ fun FolderPickerDialog(
     LaunchedEffect(tab, current?.handle, reload) {
         folders = null
         folders = withContext(Dispatchers.IO) {
-            if (tab == 1 && current == null) {
-                api.getInShares(SortOrder.NAME_ASC.sdkOrder)
-                    .filter { api.getAccess(it) >= MegaShare.ACCESS_READWRITE }
-                    .map { it.toItem(api) }
+            val nodes = if (tab == 1 && current == null) {
+                api.getInShares(SortOrder.NAME_ASC.sdkOrder).filter { api.getAccess(it) >= MegaShare.ACCESS_READWRITE }
             } else {
-                val parent = current?.handle?.let(api::getNodeByHandle) ?: api.rootNode ?: return@withContext emptyList()
-                api.getChildren(parent, SortOrder.NAME_ASC.sdkOrder)
-                    .filter { it.isFolder && it.handle !in exclude }
-                    .map { it.toItem(api) }
+                // Null when the folder is gone: the list is then empty.
+                val parent = if (current == null) api.rootNode else api.getNodeByHandle(current.handle)
+                // The hidden filter of NodeRepository.children: inside a hidden folder all items show.
+                val all = graph.settings.current.showHidden || parent != null && api.isSensitiveInherited(parent)
+                parent?.let { api.getChildren(it, SortOrder.NAME_ASC.sdkOrder) }.orEmpty()
+                    .filter { it.isFolder && (all || !it.isMarkedSensitive) }
             }
+            nodes.filter { it.handle !in exclude }.map { it.toItem(api) }
         }
     }
 
@@ -175,6 +178,7 @@ fun FolderPickerDialog(
                     ) { Text(confirmLabel) }
                 }
             },
+            snackbarHost = { SnackbarHost(snackbar) },
         ) { padding ->
             val list = folders
             Box(Modifier.fillMaxSize().padding(padding)) {
@@ -197,20 +201,16 @@ fun FolderPickerDialog(
     }
 
     if (creating && target != null) {
-        val invalid = stringResource(R.string.invalid_name)
-        TextInputDialog(
-            title = stringResource(R.string.new_folder),
-            label = stringResource(R.string.name),
-            confirmLabel = stringResource(R.string.create),
-            onConfirm = { name ->
+        NewFolderDialog(
+            siblings = folders.orEmpty(),
+            onCreate = { name ->
                 scope.launch {
                     catching { graph.nodes.createFolder(target, name) }
                         .onSuccess { h -> graph.nodes.item(h)?.let { stack = stack + it } ?: reload++ }
-                        .onFailure { graph.messenger.show(graph.context.resources.userMessage(it)) }
+                        .onFailure { snackbar.showSnackbar(graph.context.resources.userMessage(it)) }
                 }
             },
             onDismiss = { creating = false },
-            validate = { invalidNameError(it, invalid) },
         )
     }
 }
