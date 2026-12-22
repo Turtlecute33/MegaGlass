@@ -73,6 +73,7 @@ import app.megaglass.android.ui.nav.LocalNavigator
 import app.megaglass.android.ui.nav.MediaSource
 import app.megaglass.android.ui.nav.ROOT
 import app.megaglass.android.ui.nav.Search
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -132,8 +133,11 @@ class SearchViewModel(private val parent: Long) : ViewModel() {
                 Triple(s.copy(results = null, searching = false, selection = emptySet(), error = null), revision, settings.sortOrder to settings.showHidden)
             }
                 .distinctUntilChanged()
-                .debounce(250)
-                .collectLatest { (s, _, _) -> search(s) }
+                // Not debounce: a new input must stop the search that runs, not only delay the next one.
+                .collectLatest { (s, _, _) ->
+                    delay(250)
+                    search(s)
+                }
         }
         // The combine above is one permanent subscriber of _state; count only the screen (PERF-010 pattern).
         val observers = _state.subscriptionCount.map { (it - 1).coerceAtLeast(0) }.stateIn(viewModelScope, SharingStarted.Eagerly, 0)
@@ -160,9 +164,11 @@ class SearchViewModel(private val parent: Long) : ViewModel() {
                 limit = RESULT_LIMIT.toLong(),
             )
         }
-        _state.update {
-            it.copy(results = result.getOrDefault(emptyList()), searching = false, error = result.exceptionOrNull()?.let { graph.context.resources.userMessage(it) })
-        }
+        val items = result.getOrDefault(emptyList())
+        val handles = items.mapTo(HashSet()) { it.handle }
+        val error = result.exceptionOrNull()?.let { graph.context.resources.userMessage(it) }
+        // Drop selected items that disappeared.
+        _state.update { it.copy(results = items, searching = false, error = error, selection = it.selection.intersect(handles)) }
     }
 
     fun retry() = trigger.update { it + 1 }
