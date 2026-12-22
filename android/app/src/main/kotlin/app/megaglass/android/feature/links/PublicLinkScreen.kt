@@ -61,6 +61,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -70,8 +71,11 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -103,6 +107,7 @@ import app.megaglass.android.ui.nav.HideTransferPill
 import app.megaglass.android.ui.nav.LocalNavigator
 import app.megaglass.android.ui.nav.MediaSource
 import app.megaglass.android.ui.nav.PublicLink
+import app.megaglass.android.ui.nav.ROOT
 import coil3.compose.AsyncImage
 import java.io.File
 
@@ -118,6 +123,8 @@ fun PublicLinkScreen(route: PublicLink) {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val storage = rememberStorageAccess()
     var picking by rememberSaveable { mutableStateOf(false) }
+    // The key or the password, also after a wrong one. Not in the saved state: it is a secret.
+    var secret by remember { mutableStateOf("") }
 
     // A viewer opens only in front of the user: not below the app lock or the folder picker.
     LaunchedEffect(ready, picking) {
@@ -133,6 +140,7 @@ fun PublicLinkScreen(route: PublicLink) {
     // An empty album has nothing to download or import.
     val hasItems = inFolder || (ui as? LinkUi.AlbumLink)?.items?.isNotEmpty() == true
     val download = { storage.ensure { vm.download() } }
+    val folderLists = rememberSaveableStateHolder()
     BackHandler(enabled = inFolder && (selecting || folder.stack.isNotEmpty())) {
         if (selecting) vm.clearSelection() else vm.up()
     }
@@ -148,7 +156,13 @@ fun PublicLinkScreen(route: PublicLink) {
         topBar = {
             if (selecting) {
                 TopAppBar(
-                    title = { Text(pluralStringResource(R.plurals.n_selected, folder.selection.size, folder.selection.size)) },
+                    title = {
+                        Text(
+                            pluralStringResource(R.plurals.n_selected, folder.selection.size, folder.selection.size),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    },
                     navigationIcon = { IconAction(R.drawable.ic_close, stringResource(R.string.close), vm::clearSelection) },
                     actions = { IconAction(R.drawable.ic_select_all, stringResource(R.string.select_all), vm::selectAll) },
                     colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
@@ -199,6 +213,8 @@ fun PublicLinkScreen(route: PublicLink) {
                     wrong = u.wrong,
                     wrongText = stringResource(R.string.link_password_wrong),
                     password = true,
+                    value = secret,
+                    onValueChange = { secret = it },
                     onSubmit = vm::submitPassword,
                 )
                 is LinkUi.NeedKey -> SecretPrompt(
@@ -208,6 +224,8 @@ fun PublicLinkScreen(route: PublicLink) {
                     wrong = u.wrong,
                     wrongText = stringResource(R.string.link_key_wrong),
                     password = false,
+                    value = secret,
+                    onValueChange = { secret = it },
                     onSubmit = vm::submitKey,
                 )
                 is LinkUi.Failed -> EmptyState(
@@ -216,6 +234,8 @@ fun PublicLinkScreen(route: PublicLink) {
                     message = u.message,
                     actionLabel = stringResource(if (u.retry) R.string.retry else R.string.close),
                     onAction = { if (u.retry) vm.open() else nav.back() },
+                    // TalkBack reads the error when it takes the place of the loading indicator.
+                    modifier = Modifier.semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
                 )
                 is LinkUi.FileLink -> FileCard(
                     item = u.item,
@@ -234,25 +254,28 @@ fun PublicLinkScreen(route: PublicLink) {
                         when {
                             items == null -> LoadingBox()
                             items.isEmpty() -> EmptyState(R.drawable.ic_folder_open, stringResource(R.string.empty_folder_title))
-                            else -> NodeCollection(
-                                items = items,
-                                grid = MegaGlassApp.graph.settings.current.gridView,
-                                selection = folder.selection,
-                                folderLink = true,
-                                onClick = { item ->
-                                    when {
-                                        selecting -> vm.toggle(item)
-                                        item.isFolder -> vm.enter(item)
-                                        AppNavigator.opensInApp(item.type, item.size) ->
-                                            nav.openNode(item, MediaSource.FolderLink(item.parentHandle), folderLink = true)
-                                        else -> vm.openOutside(item.handle)
-                                    }
-                                },
-                                onLongClick = vm::toggle,
-                                onMore = null,
-                                contentPadding = PaddingValues(bottom = 120.dp + padding.calculateBottomPadding()),
-                                modifier = Modifier.fillMaxSize(),
-                            )
+                            // Each folder keeps its scroll position while a folder below it is open.
+                            else -> folderLists.SaveableStateProvider(folder.stack.lastOrNull()?.handle ?: ROOT) {
+                                NodeCollection(
+                                    items = items,
+                                    grid = MegaGlassApp.graph.settings.current.gridView,
+                                    selection = folder.selection,
+                                    folderLink = true,
+                                    onClick = { item ->
+                                        when {
+                                            selecting -> vm.toggle(item)
+                                            item.isFolder -> vm.enter(item)
+                                            AppNavigator.opensInApp(item.type, item.size) ->
+                                                nav.openNode(item, MediaSource.FolderLink(item.parentHandle), folderLink = true)
+                                            else -> vm.openOutside(item.handle)
+                                        }
+                                    },
+                                    onLongClick = vm::toggle,
+                                    onMore = null,
+                                    contentPadding = PaddingValues(bottom = 120.dp + padding.calculateBottomPadding()),
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                            }
                         }
                     }
                     AnimatedVisibility(
@@ -311,13 +334,14 @@ private fun SecretPrompt(
     wrong: Boolean,
     wrongText: String,
     password: Boolean,
+    value: String,
+    onValueChange: (String) -> Unit,
     onSubmit: (String) -> Unit,
 ) {
-    var value by remember { mutableStateOf("") }
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { focus.requestFocus() }
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).imePadding().padding(24.dp),
+        Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Spacer(Modifier.height(48.dp))
@@ -334,7 +358,7 @@ private fun SecretPrompt(
         NoLearning {
             OutlinedTextField(
                 value = value,
-                onValueChange = { value = it },
+                onValueChange = onValueChange,
                 label = { Text(label) },
                 singleLine = true,
                 isError = wrong,
@@ -354,22 +378,18 @@ private fun SecretPrompt(
             onClick = { onSubmit(value) },
             enabled = value.isNotBlank(),
             shapes = ButtonDefaults.shapes(),
-            modifier = Modifier.widthIn(max = 440.dp).fillMaxWidth().height(52.dp),
+            modifier = Modifier.widthIn(max = 440.dp).fillMaxWidth().heightIn(min = 52.dp),
         ) { Text(stringResource(R.string.link_unlock)) }
     }
 }
 
-/** Thumbnail or preview of a public file, or its type icon. */
+/** Thumbnail or preview of a public file. The type icon below it shows without an image, or when it cannot be decoded. */
 @Composable
 private fun PublicImage(item: PublicItem, vm: PublicLinkViewModel, large: Boolean, modifier: Modifier, iconSize: androidx.compose.ui.unit.Dp) {
     val file by produceState<File?>(null, item.id, large) { value = if (item.hasImage) vm.image(item.id, large) else null }
-    val f = file
-    if (f != null) {
-        AsyncImage(model = f, contentDescription = null, contentScale = ContentScale.Crop, modifier = modifier)
-    } else {
-        Box(modifier.background(MaterialTheme.colorScheme.surfaceContainerHigh), contentAlignment = Alignment.Center) {
-            FileTypeIcon(item.type, size = iconSize)
-        }
+    Box(modifier.background(MaterialTheme.colorScheme.surfaceContainerHigh), contentAlignment = Alignment.Center) {
+        FileTypeIcon(item.type, size = iconSize)
+        file?.let { AsyncImage(model = it, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize()) }
     }
 }
 
@@ -386,7 +406,7 @@ private fun FileCard(
     val viewable = AppNavigator.opensInApp(item.type, item.size)
     val open = { vm.openItem(item) }
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp),
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(horizontal = 24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Spacer(Modifier.height(16.dp))
@@ -395,6 +415,7 @@ private fun FileCard(
                 item, vm, large = true,
                 modifier = Modifier.widthIn(max = 480.dp).fillMaxWidth().heightIn(max = 360.dp).aspectRatio(4f / 3f)
                     .clip(MaterialTheme.shapes.extraLarge)
+                    .semantics { contentDescription = item.name }
                     .clickable(enabled = progress == null, onClick = open),
                 iconSize = 120.dp,
             )
@@ -411,12 +432,12 @@ private fun FileCard(
         )
         Spacer(Modifier.height(28.dp))
         Column(Modifier.widthIn(max = 440.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Button(onClick = onImport, enabled = !busy, shapes = ButtonDefaults.shapes(), modifier = Modifier.fillMaxWidth().height(52.dp)) {
+            Button(onClick = onImport, enabled = !busy, shapes = ButtonDefaults.shapes(), modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
                 Ic(R.drawable.ic_cloud_upload)
                 Spacer(Modifier.width(8.dp))
                 Text(stringResource(R.string.link_import))
             }
-            FilledTonalButton(onClick = onDownload, enabled = !busy, modifier = Modifier.fillMaxWidth().height(52.dp)) {
+            FilledTonalButton(onClick = onDownload, enabled = !busy, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
                 Ic(R.drawable.ic_download)
                 Spacer(Modifier.width(8.dp))
                 Text(stringResource(R.string.action_download))
@@ -424,7 +445,7 @@ private fun FileCard(
             OutlinedButton(
                 onClick = open,
                 enabled = progress == null,
-                modifier = Modifier.fillMaxWidth().height(52.dp),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
             ) {
                 Ic(if (viewable) R.drawable.ic_visibility else R.drawable.ic_open_in_new)
                 Spacer(Modifier.width(8.dp))
@@ -460,6 +481,7 @@ private fun AlbumGrid(album: LinkUi.AlbumLink, vm: PublicLinkViewModel, preparin
         EmptyState(R.drawable.ic_photo_album, stringResource(R.string.link_album_empty))
         return
     }
+    val loading = stringResource(R.string.link_preparing)
     LazyVerticalGrid(
         columns = GridCells.Adaptive(112.dp),
         modifier = Modifier.fillMaxSize(),
@@ -473,7 +495,12 @@ private fun AlbumGrid(album: LinkUi.AlbumLink, vm: PublicLinkViewModel, preparin
                 Box(contentAlignment = Alignment.Center) {
                     PublicImage(
                         item, vm, large = false,
-                        modifier = Modifier.fillMaxSize().semantics { contentDescription = item.name }.clickable { vm.openItem(item) },
+                        modifier = Modifier.fillMaxSize()
+                            .semantics {
+                                contentDescription = item.name
+                                if (progress != null) stateDescription = loading
+                            }
+                            .clickable { vm.openItem(item) },
                         iconSize = 48.dp,
                     )
                     if (progress != null) CircularWavyProgressIndicator(progress = { progress }, modifier = Modifier.size(40.dp))
