@@ -56,6 +56,7 @@ import app.megaglass.android.MegaGlassApp
 import app.megaglass.android.R
 import app.megaglass.android.core.camera.CameraUploads
 import app.megaglass.android.core.camera.CuStatus
+import app.megaglass.android.core.camera.CuWait
 import app.megaglass.android.core.storage.AppSettings
 import app.megaglass.android.core.util.Format
 import app.megaglass.android.feature.drive.FolderPickerDialog
@@ -243,8 +244,28 @@ private fun statusText(status: CuStatus, enabled: Boolean): String = when {
     status == CuStatus.Scanning -> stringResource(R.string.cu_scanning)
     status is CuStatus.Uploading -> stringResource(R.string.cu_progress, status.done, status.total)
     status is CuStatus.Failed -> status.message
-    status is CuStatus.Idle && status.lastRun > 0 -> stringResource(R.string.cu_last_run, Format.date(status.lastRun / 1000))
+    status is CuStatus.Idle -> idleText(status, cameraUploadsWait())
     else -> stringResource(R.string.cu_on)
+}
+
+/** The text of camera uploads while no run is active. [wait] is from [cameraUploadsWait]. */
+@Composable
+internal fun idleText(status: CuStatus.Idle, wait: CuWait?): String = when {
+    wait != null -> stringResource(wait.text)
+    status.pending -> stringResource(R.string.cu_pending)
+    status.lastRun > 0 -> stringResource(R.string.cu_last_run, Format.date(status.lastRun / 1000))
+    else -> stringResource(R.string.cu_on)
+}
+
+/** What camera uploads wait for now: the network, Wi-Fi or the charger. */
+@Composable
+internal fun cameraUploadsWait(): CuWait? {
+    val context = LocalContext.current
+    val settings by MegaGlassApp.graph.settings.state.collectAsStateWithLifecycle()
+    val (first, changes) = remember(context, settings.cuWifiOnly, settings.cuRequireCharging) {
+        CameraUploads.waitingFor(context, settings) to CameraUploads.waiting(context, settings)
+    }
+    return changes.collectAsStateWithLifecycle(first).value
 }
 
 @Composable

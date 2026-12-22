@@ -210,8 +210,9 @@ class MegaGlassApp : Application(), SingletonImageLoader.Factory {
                 if (graph.transfers.needsJob) TransferJobService.schedule(this@MegaGlassApp)
             }
 
-            // All-files access can change while the app is in the background.
+            // All-files access and the media permission can change while the app is in the background.
             override fun onResume(owner: LifecycleOwner) {
+                CameraUploads.checkPermission()
                 graph.scope.launch(Dispatchers.IO) { graph.mega.holdSyncsWithoutAccess() }
             }
         })

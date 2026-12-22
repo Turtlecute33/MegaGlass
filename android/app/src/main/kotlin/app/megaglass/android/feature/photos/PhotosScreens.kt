@@ -316,14 +316,16 @@ fun CameraUploadsCard(onOpen: () -> Unit, modifier: Modifier = Modifier) {
     val graph = MegaGlassApp.graph
     val s = status
     if (s is CuStatus.Idle) {
+        val wait = cameraUploadsWait()
+        val upToDate = wait == null && !s.pending && s.lastRun > 0
         Row(
             modifier.fillMaxWidth().clickable(onClick = onOpen).padding(horizontal = 16.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Ic(R.drawable.ic_cloud_done, null, Modifier.size(18.dp), MaterialTheme.colorScheme.primary)
+            Ic(if (upToDate) R.drawable.ic_cloud_done else R.drawable.ic_cloud_upload, null, Modifier.size(18.dp), MaterialTheme.colorScheme.primary)
             Spacer(Modifier.width(8.dp))
             Text(
-                stringResource(R.string.cu_up_to_date),
+                stringResource(R.string.cu_title) + " · " + idleText(s, wait),
                 style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
