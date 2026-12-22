@@ -39,6 +39,8 @@
     <string name="session_read_failed">Cannot read the saved session. Try again.</string>
     <string name="session_sdk_logged_out">The connection to MEGA stopped because of an error. Try again.</string>
     <string name="session_cleanup_failed">Could not remove local account data. Try logging out again.</string>
+    <string name="session_ended">Your MEGA session ended. Log in again.</string>
+    <string name="session_not_saved">The login could not be saved on this device. You may have to log in again at the next start.</string>
     <string name="session_server_active">The session could not be ended on the MEGA server. You are logged out on this device, but the session stays active on the server until it expires. To end it now, close it in MEGA on the web (Settings &gt; Security &gt; Session history).</string>
     <string name="strength_very_weak">Very weak</string>
     <string name="strength_weak">Weak</string>

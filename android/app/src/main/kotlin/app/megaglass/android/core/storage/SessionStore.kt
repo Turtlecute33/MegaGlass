@@ -5,6 +5,7 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import android.util.AtomicFile
+import app.megaglass.android.core.util.catching
 import java.io.File
 import java.io.IOException
 import java.security.KeyStore
@@ -55,6 +56,10 @@ class SessionStore(context: Context) {
     }
 
     @Synchronized
+    fun exists(): Boolean = file.baseFile.exists()
+
+    /** Deletes the file and its key. A damaged key also goes: the next [save] makes a new one. */
+    @Synchronized
     fun clear() {
         file.delete()
         val legacy = File(file.baseFile.parentFile, "session.tmp")
@@ -62,11 +67,13 @@ class SessionStore(context: Context) {
         if (listOf(file.baseFile, File(file.baseFile.path + ".bak"), File(file.baseFile.path + ".new"), legacy).any { it.exists() }) {
             throw IOException("Cannot remove the saved session")
         }
+        catching { keyStore().deleteEntry(ALIAS) }
     }
 
+    private fun keyStore() = KeyStore.getInstance(KEYSTORE).apply { load(null) }
+
     private fun key(): SecretKey {
-        val store = KeyStore.getInstance(KEYSTORE).apply { load(null) }
-        (store.getKey(ALIAS, null) as? SecretKey)?.let { return it }
+        (keyStore().getKey(ALIAS, null) as? SecretKey)?.let { return it }
         val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, KEYSTORE)
         // StrongBox first, then the TEE (MEGAGLASS-SEC-009). ProviderException also covers
         // StrongBoxUnavailableException and vendor StrongBox faults.

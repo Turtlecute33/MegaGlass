@@ -65,6 +65,8 @@ class Session(
     /** Deletes local data (caches, offline files) after a logout. */
     private val onLoggedOut: suspend () -> Unit,
     private val onReady: () -> Unit = {},
+    /** The login works, but this device could not store it for the next start. */
+    private val onSaveFailed: () -> Unit = {},
 ) {
     private val api get() = mega.api
     private val _state = MutableStateFlow<SessionState>(SessionState.Starting)
@@ -257,7 +259,9 @@ class Session(
                 watchdog.cancel()
             }
         }
-        api.dumpSession()?.let { withContext(Dispatchers.IO) { store.save(it) } }
+        api.dumpSession()?.let { token ->
+            catching { withContext(Dispatchers.IO) { store.save(token) } }.onFailure { onSaveFailed() }
+        }
         applyTransferSettings(settings.current)
         onReady()
         _state.update { if (it is SessionState.Loading) SessionState.Ready else it }

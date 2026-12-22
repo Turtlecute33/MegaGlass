@@ -66,6 +66,7 @@ class AppGraph(val context: Context) {
     val session = Session(
         mega, context.resources, SessionStore(context), settings, scope, onLoggedOut = ::clearUserData,
         onReady = { transfers.beginSession(); mega.holdSyncsWithoutAccess() },
+        onSaveFailed = { messenger.show(context.getString(R.string.session_not_saved)) },
     )
     val messenger = Messenger()
     val lock = AppLock(settings)
