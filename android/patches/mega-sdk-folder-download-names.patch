@@ -1,0 +1,106 @@
+diff --git a/src/megaapi_impl.cpp b/src/megaapi_impl.cpp
+--- a/src/megaapi_impl.cpp
++++ b/src/megaapi_impl.cpp
+@@ -35053,8 +35053,82 @@
+     else
+     {
+         launchTreeCreation(path, fileAddedCount);
++    }
++}
++
++namespace
++{
++// MegaGlass: the local name of a file or folder inside a folder download. The same rules as
++// localFileName in SafeFiles.kt: no direction marks, U+FFFD for control characters, one path
++// component, at most 240 bytes with the extension kept.
++std::string folderDownloadName(const char* nodeName)
++{
++    static constexpr char REPLACEMENT[] = "\xEF\xBF\xBD";
++    static constexpr size_t MAX_BYTES = 240;
++    static constexpr size_t MAX_EXTENSION_BYTES = 16;
++
++    const std::string in = nodeName ? nodeName : "";
++    std::string name;
++    name.reserve(in.size());
++    for (size_t i = 0; i < in.size();)
++    {
++        const auto lead = static_cast<unsigned char>(in[i]);
++        const size_t length = lead < 0x80 ? 1 : lead < 0xC2 ? 0 : lead < 0xE0 ? 2 : lead < 0xF0 ? 3 : lead < 0xF5 ? 4 : 0;
++        uint32_t c = length <= 1 ? lead : lead & (0x7Fu >> length);
++        bool valid = length != 0 && i + length <= in.size();
++        for (size_t k = 1; valid && k < length; ++k)
++        {
++            const auto next = static_cast<unsigned char>(in[i + k]);
++            valid = (next & 0xC0) == 0x80;
++            c = (c << 6) | (next & 0x3F);
++        }
++        if (!valid)
++        {
++            name += REPLACEMENT;
++            ++i;
++            continue;
++        }
++
++        const bool mark = c == 0x061C || c == 0x200B || c == 0x200E || c == 0x200F ||
++                          (c >= 0x202A && c <= 0x202E) || (c >= 0x2060 && c <= 0x2069) || c == 0xFEFF;
++        const bool control = c < 0x20 || (c >= 0x7F && c <= 0x9F) || c == 0x2028 || c == 0x2029;
++        if (control)
++        {
++            name += REPLACEMENT;
++        }
++        else if (c == '/' || c == '\\')
++        {
++            name += '_';
++        }
++        else if (!mark)
++        {
++            name.append(in, i, length);
++        }
++        i += length;
+     }
++
++    if (name.empty() || name == "." || name == "..")
++    {
++        return "file";
++    }
++    if (name.size() <= MAX_BYTES)
++    {
++        return name;
++    }
++
++    const size_t dot = name.rfind('.');
++    const bool keepExtension =
++        dot != std::string::npos && dot > 0 && name.size() - dot <= MAX_EXTENSION_BYTES;
++    const std::string extension = keepExtension ? name.substr(dot) : std::string();
++    size_t cut = MAX_BYTES - extension.size();
++    // Cut between code points, so that no character is split.
++    while (cut > 0 && (static_cast<unsigned char>(name[cut]) & 0xC0) == 0x80)
++    {
++        --cut;
++    }
++    return name.substr(0, cut) + extension;
+ }
++}
+ 
+ LocalPath MegaFolderDownloadController::childLocalPath(const LocalTree& folder, size_t ci) const
+ {
+@@ -35067,7 +35141,9 @@
+     }
+ 
+     path.appendWithSeparator(
+-        LocalPath::fromRelativeName(folder.childrenNodes[ci]->getName(), *fsaccess, folder.fsType),
++        LocalPath::fromRelativeName(folderDownloadName(folder.childrenNodes[ci]->getName()),
++                                    *fsaccess,
++                                    folder.fsType),
+         true);
+     return path;
+ }
+@@ -35602,7 +35678,7 @@
+         {
+             LocalPath newpath{localpath};
+             newpath.appendWithSeparator(
+-                LocalPath::fromRelativeName(child->getName(), *fsaccess, fsType),
++                LocalPath::fromRelativeName(folderDownloadName(child->getName()), *fsaccess, fsType),
+                 true);
+             scanFolder_result result = scanFolder(child, newpath, fsType, fileAddedCount);
+ 

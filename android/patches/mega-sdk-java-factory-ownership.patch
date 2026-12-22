@@ -1,6 +1,6 @@
 --- a/bindings/megaapi.i
 +++ b/bindings/megaapi.i
-@@ -516,6 +516,16 @@
+@@ -516,6 +516,17 @@
  %newobject mega::MegaApi::listAllNodesByPageAtOffset;
  %newobject mega::MegaNodeScopeFilter::copy;
  %newobject mega::MegaListAllNodesFilter::createInstance;
@@ -14,6 +14,7 @@
 +%newobject mega::MegaApi::getSet;
 +%newobject mega::MegaApi::getSetElements;
 +%newobject mega::MegaApi::getSetElement;
++%newobject mega::MegaApi::getVaultNode;
  %newobject mega::MegaDownloadItemList::createInstance;
  %newobject mega::MegaDownloadItemList::copy;
  %newobject mega::MegaListAllNodesFilter::copy;

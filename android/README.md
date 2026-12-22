@@ -138,6 +138,8 @@ records the commit that it was built from. Commit (and tag) the version change f
   at each scan.
 - `patches/mega-sdk-device-id.patch`: adds `MegaApi::setStatsId`, so that the app can give the
   SDK a random device ID. The SDK does not read the Android ID.
+- `patches/mega-sdk-folder-download-names.patch`: the files inside a downloaded folder get the
+  same safe names as a single download (no direction marks, at most 240 bytes).
 - `patches/mega-sdk-java-factory-ownership.patch`: marks allocating JNI factories and album
   getters as owners of their native results, so that Java can release them safely.
 - `patches/mega-sdk-no-events.patch`: the SDK does not send its diagnostic events and reports
