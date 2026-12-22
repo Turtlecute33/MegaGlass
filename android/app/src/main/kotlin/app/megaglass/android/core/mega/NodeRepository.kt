@@ -108,9 +108,21 @@ class NodeRepository(private val mega: Mega) {
 
     val changes: Flow<NodeChange> get() = mega.nodes
 
-    val rootHandle: Long get() = api.rootNode?.handle ?: Mega.INVALID_HANDLE
-    val rubbishHandle: Long get() = api.rubbishNode?.handle ?: Mega.INVALID_HANDLE
-    val vaultHandle: Long get() = api.vaultNode?.handle ?: Mega.INVALID_HANDLE
+    // The top folders stay the same in a session. The screens read them on the main thread, where
+    // an SDK read could wait for a search or another long query.
+    @Volatile var rootHandle: Long = Mega.INVALID_HANDLE
+        private set
+    @Volatile var rubbishHandle: Long = Mega.INVALID_HANDLE
+        private set
+    @Volatile var vaultHandle: Long = Mega.INVALID_HANDLE
+        private set
+
+    /** Reads the top folders after the node tree loaded, before a screen shows. Call off the main thread. */
+    fun loadRoots() {
+        rootHandle = api.rootNode?.handle ?: Mega.INVALID_HANDLE
+        rubbishHandle = api.rubbishNode?.handle ?: Mega.INVALID_HANDLE
+        vaultHandle = api.vaultNode?.handle ?: Mega.INVALID_HANDLE
+    }
 
     private suspend fun <T> io(block: suspend () -> T): T = withContext(Dispatchers.IO) { block() }
 
