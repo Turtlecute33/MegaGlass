@@ -443,23 +443,33 @@ private fun speedLabel(s: Float) = (if (s % 1f == 0f) s.toInt().toString() else 
 /** The wait of the transfer limit ([seconds] from the SDK) in full minutes, at least 1. */
 internal fun waitMinutes(seconds: Long): Long = maxOf(1, (seconds + 59) / 60)
 
-/** One reference on the streaming server; safe when release comes before acquire finishes. */
+/**
+ * One reference on the streaming server; safe when release comes before acquire finishes. The lock
+ * is only for the two flags: an acquire can wait for a server that stops, and release runs on the
+ * main thread.
+ */
 private class ServerHold(private val api: nz.mega.sdk.MegaApiJava) {
     private var held = false
     private var released = false
 
-    @Synchronized
     fun acquire(): Boolean {
-        if (released) return false
-        held = StreamServer.acquire(api)
-        return held
+        if (!StreamServer.acquire(api)) return false
+        synchronized(this) {
+            if (!released) {
+                held = true
+                return true
+            }
+        }
+        StreamServer.release(api)
+        return false
     }
 
-    @Synchronized
     fun release() {
-        released = true
-        if (held) StreamServer.release(api)
-        held = false
+        val wasHeld = synchronized(this) {
+            released = true
+            held.also { held = false }
+        }
+        if (wasHeld) StreamServer.release(api)
     }
 }
 
