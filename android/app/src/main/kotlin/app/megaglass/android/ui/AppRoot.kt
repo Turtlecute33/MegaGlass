@@ -145,7 +145,13 @@ fun AppRoot(incoming: MutableStateFlow<IncomingAction?>) {
     // Offline files, also without a ready session (MEGAGLASS-UX-002). Back at the root or a logout closes them.
     var offline by remember { mutableStateOf<AppNavigator?>(null) }
     fun openOffline() = AppNavigator(graph, Tab.HOME, onExit = { offline = null }).also { offline = it }
-    LaunchedEffect(ended) { if (ended) offline = null }
+    val snackbar = remember { SnackbarHostState() }
+    LaunchedEffect(ended) {
+        if (!ended) return@LaunchedEffect
+        offline = null
+        // It can show the name of a file.
+        snackbar.currentSnackbarData?.dismiss()
+    }
     // A normal start is shorter than this delay, so the button does not show for a moment then.
     var offerOffline by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
@@ -185,7 +191,6 @@ fun AppRoot(incoming: MutableStateFlow<IncomingAction?>) {
     }
 
     // The one collector of the messages. The lock would cover a snackbar for all of its time.
-    val snackbar = remember { SnackbarHostState() }
     LaunchedEffect(Unit) {
         graph.messenger.messages.collect { m ->
             graph.lock.awaitOpen(lifecycle)
