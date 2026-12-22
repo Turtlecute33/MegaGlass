@@ -440,11 +440,12 @@ private fun NodeSheet(item: NodeItem, state: NodeActionsState, onDismiss: () -> 
     }
 }
 
-/** "Available offline" with its switch. [onTap] runs before the action. */
+/** "Available offline" with its switch, which is also on while the item downloads. [onTap] runs before the action. */
 @Composable
 internal fun OfflineRow(item: NodeItem, state: NodeActionsState, onTap: () -> Unit = {}) {
     val offline by MegaGlassApp.graph.offline.handles.collectAsStateWithLifecycle()
-    val on = item.handle in offline
+    val pending by MegaGlassApp.graph.offline.pendingHandles.collectAsStateWithLifecycle()
+    val on = item.handle in offline || item.handle in pending
     ListItem(
         checked = on,
         onCheckedChange = {

@@ -131,7 +131,8 @@ fun SelectionToolbar(
     if (selected.isEmpty()) return
     HideTransferPill()
     val offline by MegaGlassApp.graph.offline.handles.collectAsStateWithLifecycle()
-    val (main, extra) = selectionActions(selected, context, offline)
+    val pending by MegaGlassApp.graph.offline.pendingHandles.collectAsStateWithLifecycle()
+    val (main, extra) = selectionActions(selected, context, offline + pending)
     var more by remember { mutableStateOf(false) }
     HorizontalFloatingToolbar(
         expanded = true,
@@ -163,8 +164,8 @@ fun SelectionToolbar(
 
 /**
  * The toolbar actions for [selected] in [context]: the buttons and the overflow menu. [offline] has
- * the handles that are available offline. A pure function, so that unit tests can check the access
- * rules (MEGAGLASS-UX-011).
+ * the handles that are available offline or download for it. A pure function, so that unit tests can
+ * check the access rules (MEGAGLASS-UX-011).
  */
 internal fun selectionActions(
     selected: List<NodeItem>,
