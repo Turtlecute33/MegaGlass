@@ -41,11 +41,14 @@ data class FolderState(
     val selection: Set<Long> = emptySet(),
     val access: Int = MegaShare.ACCESS_OWNER,
     val isRoot: Boolean = true,
+    /** The order of [items]. */
     val sortOrder: SortOrder = FolderSorts.DEFAULT,
     /** The view of this folder: true for the grid; null when the user did not choose one (the default view). */
     val grid: Boolean? = null,
     /** The section at the start of [path]; null inside an incoming share. */
     val top: DriveMode? = null,
+    /** The Rubbish bin is being emptied. */
+    val emptying: Boolean = false,
 ) {
     val canWrite get() = access >= MegaShare.ACCESS_READWRITE
     val selectedItems get() = items.orEmpty().filter { it.handle in selection }
@@ -56,9 +59,10 @@ class FolderViewModel(private val mode: DriveMode, requested: Long) : ViewModel(
 
     private val graph = MegaGlassApp.graph
     private val nodes = graph.nodes
-    private val _state = MutableStateFlow(FolderState())
+    private val _state = MutableStateFlow(FolderState(isRoot = requested == ROOT))
     val state: StateFlow<FolderState> = _state.asStateFlow()
     private var loadJob: Job? = null
+    private var order = FolderSorts.DEFAULT
 
     private val handle: Long = when {
         requested != ROOT -> requested
@@ -71,8 +75,8 @@ class FolderViewModel(private val mode: DriveMode, requested: Long) : ViewModel(
         // The first value loads the folder; later values come from a sort or "show hidden" change.
         viewModelScope.launch {
             combine(graph.folderSorts.flow(handle), graph.settings.state.map { it.showHidden }.distinctUntilChanged()) { order, _ -> order }
-                .collect { order ->
-                    _state.update { it.copy(sortOrder = order) }
+                .collect {
+                    order = it
                     load()
                 }
         }
@@ -104,7 +108,7 @@ class FolderViewModel(private val mode: DriveMode, requested: Long) : ViewModel(
         if (refresh) _state.update { it.copy(refreshing = true) }
         loadJob = viewModelScope.launch {
             val s = graph.settings.current
-            val order = _state.value.sortOrder
+            val order = order
             catching {
                 val items = nodes.children(handle, order, s.showHidden)
                 val path = nodes.path(handle)
@@ -119,6 +123,7 @@ class FolderViewModel(private val mode: DriveMode, requested: Long) : ViewModel(
                         title = self?.name.orEmpty(),
                         path = path,
                         items = items,
+                        sortOrder = order,
                         error = null,
                         refreshing = false,
                         isRoot = isRoot,
@@ -129,8 +134,17 @@ class FolderViewModel(private val mode: DriveMode, requested: Long) : ViewModel(
                     )
                 }
             }.onFailure { e ->
-                // The folder itself is gone (deleted, or the share ended): its old items must not stay.
-                _state.update { it.copy(error = graph.context.resources.userMessage(e), refreshing = false, items = emptyList(), selection = emptySet()) }
+                // The folder itself is gone (deleted, or the share ended): its old items must not stay,
+                // and nothing can go into it.
+                _state.update {
+                    it.copy(
+                        error = graph.context.resources.userMessage(e),
+                        refreshing = false,
+                        items = emptyList(),
+                        selection = emptySet(),
+                        access = MegaShare.ACCESS_READ,
+                    )
+                }
             }
         }
     }
@@ -153,8 +167,11 @@ class FolderViewModel(private val mode: DriveMode, requested: Long) : ViewModel(
 
     fun clearSelection() = _state.update { it.copy(selection = emptySet()) }
 
-    fun emptyRubbish() = viewModelScope.launch {
+    /** App scope: an error must also show after the user left the screen. */
+    fun emptyRubbish() = graph.scope.launch {
+        _state.update { it.copy(emptying = true) }
         catching { nodes.emptyRubbish() }.onFailure { graph.messenger.show(graph.context.resources.userMessage(it)) }
+        _state.update { it.copy(emptying = false) }
     }
 
     val rootHandle get() = handle

@@ -27,16 +27,16 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.ToggleFloatingActionButton
 import androidx.compose.material3.ToggleFloatingActionButtonDefaults.animateIcon
-import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -57,13 +57,13 @@ import app.megaglass.android.ui.components.ErrorState
 import app.megaglass.android.ui.components.IconAction
 import app.megaglass.android.ui.components.LoadingBox
 import app.megaglass.android.ui.components.NodeCollection
-import app.megaglass.android.ui.components.TextInputDialog
-import app.megaglass.android.ui.components.invalidNameError
 import app.megaglass.android.ui.nav.Backups
 import app.megaglass.android.ui.nav.CleanUp
 import app.megaglass.android.ui.nav.Folder
 import app.megaglass.android.ui.nav.LocalNavigator
+import app.megaglass.android.ui.nav.LocalTabRoot
 import app.megaglass.android.ui.nav.MediaSource
+import app.megaglass.android.ui.nav.ROOT
 import app.megaglass.android.ui.nav.Rubbish
 import app.megaglass.android.ui.nav.Search
 import kotlinx.coroutines.launch
@@ -85,7 +85,10 @@ private fun DriveFolder(mode: DriveMode, handle: Long) {
     val settings by graph.settings.state.collectAsStateWithLifecycle()
     val offline by graph.offline.handles.collectAsStateWithLifecycle()
     val nav = LocalNavigator.current
-    val context = when (mode) {
+    // Where the folder is now. It can differ from the screen: a folder that moved to the Rubbish bin, or
+    // one that was restored. An incoming share has no section.
+    val section = state.top ?: mode
+    val context = when (section) {
         DriveMode.RUBBISH -> NodeContext.RUBBISH
         DriveMode.BACKUPS -> NodeContext.BACKUPS
         DriveMode.CLOUD -> if (state.access < nz.mega.sdk.MegaShare.ACCESS_OWNER) NodeContext.INCOMING else NodeContext.CLOUD
@@ -93,88 +96,92 @@ private fun DriveFolder(mode: DriveMode, handle: Long) {
     val actions = rememberNodeActions(context, onDone = vm::clearSelection)
     val uploader = rememberUploader(vm.rootHandle)
     val selecting = state.selection.isNotEmpty()
-    var fabOpen by rememberSaveable { mutableStateOf(false) }
+    var fabOpen by remember { mutableStateOf(false) }
     var newFolder by remember { mutableStateOf(false) }
     var confirmEmpty by remember { mutableStateOf(false) }
     var overflow by remember { mutableStateOf(false) }
 
+    // The selection hides the menu: it must not take Back, or come back open.
+    LaunchedEffect(selecting) { if (selecting) fabOpen = false }
     BackHandler(enabled = selecting || fabOpen) {
         if (fabOpen) fabOpen = false else vm.clearSelection()
     }
 
-    val rootTitle = stringResource(mode.title)
-    val title = if (state.isRoot) rootTitle else state.title
+    val title = when {
+        selecting -> pluralStringResource(R.plurals.n_selected, state.selection.size, state.selection.size)
+        state.isRoot -> stringResource(section.title)
+        else -> state.title
+    }
     val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
-    val isTopLevelTab = mode == DriveMode.CLOUD && state.isRoot
-    val canCleanUp = mode == DriveMode.CLOUD && state.access >= nz.mega.sdk.MegaShare.ACCESS_FULL && state.items != null
+    val cloudRoot = section == DriveMode.CLOUD && state.isRoot
+    val canCleanUp = section == DriveMode.CLOUD && state.access >= nz.mega.sdk.MegaShare.ACCESS_FULL && state.items != null
+    val canEmpty = section == DriveMode.RUBBISH && state.isRoot && !state.items.isNullOrEmpty() && !state.emptying
 
     Scaffold(
         modifier = Modifier.nestedScroll(scroll.nestedScrollConnection),
         topBar = {
-            if (selecting) {
-                TopAppBar(
-                    title = { Text(pluralStringResource(R.plurals.n_selected, state.selection.size, state.selection.size)) },
-                    navigationIcon = { IconAction(R.drawable.ic_close, stringResource(R.string.close), vm::clearSelection) },
-                    actions = { IconAction(R.drawable.ic_select_all, stringResource(R.string.select_all), vm::selectAll) },
-                    colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-                )
-            } else {
-                Column {
-                    MediumFlexibleTopAppBar(
-                        title = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                        subtitle = state.items?.let { items ->
-                            { Text(pluralStringResource(R.plurals.n_items, items.size, items.size)) }
-                        },
-                        navigationIcon = { if (!isTopLevelTab) BackButton { nav.back() } },
-                        actions = {
-                            if (mode != DriveMode.RUBBISH) {
-                                IconAction(R.drawable.ic_search, stringResource(R.string.search), { nav.navigate(Search(vm.rootHandle)) })
-                            }
-                            ViewOptionsActions(folderSort = state.sortOrder, onFolderSort = vm::sort, folderGrid = state.grid, onFolderGrid = vm::setGrid)
-                            if (mode == DriveMode.RUBBISH && !state.items.isNullOrEmpty()) {
-                                IconAction(R.drawable.ic_delete_forever, stringResource(R.string.empty_rubbish), { confirmEmpty = true })
-                            }
-                            if (isTopLevelTab || canCleanUp) {
-                                Box {
-                                    IconAction(R.drawable.ic_more_vert, stringResource(R.string.more), { overflow = true })
-                                    DropdownMenu(expanded = overflow, onDismissRequest = { overflow = false }) {
-                                        if (canCleanUp) DropdownMenuItem(
-                                            text = { Text(stringResource(R.string.clean_up_this_folder)) },
-                                            leadingIcon = { Icon(painterResource(R.drawable.ic_cleaning_services), null) },
-                                            onClick = { overflow = false; nav.navigate(CleanUp(vm.rootHandle)) },
-                                        )
-                                        if (isTopLevelTab) DropdownMenuItem(
-                                            text = { Text(stringResource(R.string.rubbish_bin)) },
-                                            leadingIcon = { Icon(painterResource(R.drawable.ic_delete), null) },
-                                            onClick = { overflow = false; nav.navigate(Rubbish()) },
-                                        )
-                                        if (isTopLevelTab) DropdownMenuItem(
-                                            text = { Text(stringResource(R.string.backups)) },
-                                            leadingIcon = { Icon(painterResource(R.drawable.ic_backup), null) },
-                                            onClick = { overflow = false; nav.navigate(Backups()) },
-                                        )
-                                    }
+            Column {
+                // The selection uses the same bar, so that the list does not move under the finger.
+                MediumFlexibleTopAppBar(
+                    title = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    subtitle = state.items?.let { items ->
+                        { Text(pluralStringResource(R.plurals.n_items, items.size, items.size), maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                    },
+                    navigationIcon = {
+                        if (selecting) IconAction(R.drawable.ic_close, stringResource(R.string.close), vm::clearSelection)
+                        else if (!LocalTabRoot.current) BackButton { nav.back() }
+                    },
+                    actions = {
+                        if (selecting) {
+                            IconAction(R.drawable.ic_select_all, stringResource(R.string.select_all), vm::selectAll)
+                            return@MediumFlexibleTopAppBar
+                        }
+                        if (section != DriveMode.RUBBISH) {
+                            IconAction(R.drawable.ic_search, stringResource(R.string.search), { nav.navigate(Search(vm.rootHandle)) })
+                        }
+                        ViewOptionsActions(folderSort = state.sortOrder, onFolderSort = vm::sort, folderGrid = state.grid, onFolderGrid = vm::setGrid)
+                        if (canEmpty) IconAction(R.drawable.ic_delete_forever, stringResource(R.string.empty_rubbish), { confirmEmpty = true })
+                        if (cloudRoot || canCleanUp) {
+                            Box {
+                                IconAction(R.drawable.ic_more_vert, stringResource(R.string.more), { overflow = true })
+                                DropdownMenu(expanded = overflow, onDismissRequest = { overflow = false }) {
+                                    if (canCleanUp) DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.clean_up_this_folder)) },
+                                        leadingIcon = { Icon(painterResource(R.drawable.ic_cleaning_services), null) },
+                                        onClick = { overflow = false; nav.navigate(CleanUp(vm.rootHandle)) },
+                                    )
+                                    if (cloudRoot) DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.rubbish_bin)) },
+                                        leadingIcon = { Icon(painterResource(R.drawable.ic_delete), null) },
+                                        onClick = { overflow = false; nav.navigate(Rubbish()) },
+                                    )
+                                    if (cloudRoot) DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.backups)) },
+                                        leadingIcon = { Icon(painterResource(R.drawable.ic_backup), null) },
+                                        onClick = { overflow = false; nav.navigate(Backups()) },
+                                    )
                                 }
                             }
-                        },
-                        scrollBehavior = scroll,
-                    )
-                    // The first folder is the top of a section, or the folder of an incoming share. Each
-                    // crumb opens in the section of the path, which can differ from this screen (a
-                    // folder restored from the Rubbish bin).
-                    Breadcrumbs(state.path, state.top?.let { stringResource(it.title) }, onClick = { crumb ->
-                        val section = state.top
-                        nav.popToOrNavigate(
-                            if (crumb == state.path.first() && section != null) section.route(app.megaglass.android.ui.nav.ROOT)
-                            else (section ?: mode).route(crumb.handle),
-                        )
-                    })
-                }
+                        }
+                    },
+                    colors = if (selecting) TopAppBarDefaults.topAppBarColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                        scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+                    ) else TopAppBarDefaults.topAppBarColors(),
+                    scrollBehavior = scroll,
+                )
+                // The first folder is the top of a section, or the folder of an incoming share.
+                Breadcrumbs(state.path, state.top?.let { stringResource(it.title) }, onClick = { crumb ->
+                    val route = section.route(crumb.handle)
+                    // The top of a section can be open by its own route or by its handle.
+                    if (crumb == state.path.first() && state.top != null) nav.popToOrNavigate(section.route(ROOT), route)
+                    else nav.popToOrNavigate(route)
+                })
             }
         },
         floatingActionButton = {
             AnimatedVisibility(
-                visible = mode == DriveMode.CLOUD && state.canWrite && !selecting && state.items != null,
+                visible = section == DriveMode.CLOUD && state.canWrite && !selecting && state.items != null,
                 enter = scaleIn() + fadeIn(),
                 exit = scaleOut() + fadeOut(),
             ) {
@@ -184,7 +191,7 @@ private fun DriveFolder(mode: DriveMode, handle: Long) {
                         ToggleFloatingActionButton(checked = fabOpen, onCheckedChange = { fabOpen = it }) {
                             Icon(
                                 painterResource(if (fabOpen) R.drawable.ic_close else R.drawable.ic_add),
-                                contentDescription = stringResource(R.string.add),
+                                contentDescription = stringResource(if (fabOpen) R.string.close else R.string.add),
                                 modifier = Modifier.animateIcon({ checkedProgress }),
                             )
                         }
@@ -202,14 +209,14 @@ private fun DriveFolder(mode: DriveMode, handle: Long) {
         val items = state.items
         val refresh = rememberPullToRefreshState()
         PullToRefreshBox(
-            isRefreshing = state.refreshing,
+            isRefreshing = state.refreshing || state.emptying,
             onRefresh = { vm.load(refresh = true) },
             state = refresh,
             modifier = Modifier.fillMaxSize().padding(top = padding.calculateTopPadding()),
             indicator = {
                 PullToRefreshDefaults.LoadingIndicator(
                     state = refresh,
-                    isRefreshing = state.refreshing,
+                    isRefreshing = state.refreshing || state.emptying,
                     modifier = Modifier.align(Alignment.TopCenter),
                 )
             },
@@ -218,42 +225,45 @@ private fun DriveFolder(mode: DriveMode, handle: Long) {
                 items == null -> LoadingBox()
                 state.error != null && items.isEmpty() -> ErrorState(state.error!!, onRetry = { vm.load() })
                 items.isEmpty() -> EmptyState(
-                    icon = when (mode) {
-                        DriveMode.RUBBISH -> R.drawable.ic_delete
-                        DriveMode.BACKUPS -> R.drawable.ic_backup
-                        DriveMode.CLOUD -> if (state.isRoot) R.drawable.ic_cloud_upload else R.drawable.ic_folder_open
+                    icon = when {
+                        !state.isRoot -> R.drawable.ic_folder_open
+                        section == DriveMode.RUBBISH -> R.drawable.ic_delete
+                        section == DriveMode.BACKUPS -> R.drawable.ic_backup
+                        else -> R.drawable.ic_cloud_upload
                     },
                     title = stringResource(
                         when {
-                            mode == DriveMode.RUBBISH -> R.string.empty_rubbish_title
-                            mode == DriveMode.BACKUPS -> R.string.empty_backups_title
-                            state.isRoot -> R.string.empty_cloud_title
-                            else -> R.string.empty_folder_title
+                            !state.isRoot -> R.string.empty_folder_title
+                            section == DriveMode.RUBBISH -> R.string.empty_rubbish_title
+                            section == DriveMode.BACKUPS -> R.string.empty_backups_title
+                            else -> R.string.empty_cloud_title
                         },
                     ),
-                    message = if (mode == DriveMode.CLOUD && state.canWrite) stringResource(R.string.empty_folder_hint) else null,
-                    actionLabel = if (mode == DriveMode.CLOUD && state.canWrite) stringResource(R.string.upload_files) else null,
+                    message = if (section == DriveMode.CLOUD && state.canWrite) stringResource(R.string.empty_folder_hint) else null,
+                    actionLabel = if (section == DriveMode.CLOUD && state.canWrite) stringResource(R.string.upload_files) else null,
                     onAction = uploader::files,
                 )
-                else -> NodeCollection(
-                    items = items,
-                    grid = state.grid ?: settings.gridView,
-                    selection = state.selection,
-                    offline = offline,
-                    onClick = { item ->
-                        when {
-                            selecting -> vm.toggle(item)
-                            mode == DriveMode.RUBBISH && item.isFolder -> nav.navigate(Rubbish(item.handle))
-                            mode == DriveMode.BACKUPS && item.isFolder -> nav.navigate(Backups(item.handle))
-                            mode == DriveMode.RUBBISH -> actions.openMenu(item)
-                            else -> nav.openNode(item, MediaSource.Folder(vm.rootHandle))
-                        }
-                    },
-                    onLongClick = vm::toggle,
-                    onMore = actions::openMenu,
-                    contentPadding = PaddingValues(bottom = 120.dp + padding.calculateBottomPadding()),
-                    modifier = Modifier.fillMaxSize(),
-                )
+                // A new order starts at the top of the list (see NodeCollection).
+                else -> key(state.sortOrder) {
+                    NodeCollection(
+                        items = items,
+                        grid = state.grid ?: settings.gridView,
+                        selection = state.selection,
+                        offline = offline,
+                        onClick = { item ->
+                            when {
+                                selecting -> vm.toggle(item)
+                                item.isFolder && section != DriveMode.CLOUD -> nav.navigate(section.route(item.handle))
+                                section == DriveMode.RUBBISH -> actions.openMenu(item)
+                                else -> nav.openNode(item, MediaSource.Folder(vm.rootHandle))
+                            }
+                        },
+                        onLongClick = vm::toggle,
+                        onMore = actions::openMenu,
+                        contentPadding = PaddingValues(bottom = 120.dp + padding.calculateBottomPadding()),
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
             }
             AnimatedVisibility(
                 visible = selecting,
@@ -269,13 +279,9 @@ private fun DriveFolder(mode: DriveMode, handle: Long) {
     NodeActionsHost(actions)
 
     if (newFolder) {
-        val invalid = stringResource(R.string.invalid_name)
-        val exists = stringResource(R.string.name_exists)
-        TextInputDialog(
-            title = stringResource(R.string.new_folder),
-            label = stringResource(R.string.name),
-            confirmLabel = stringResource(R.string.create),
-            onConfirm = { name ->
+        NewFolderDialog(
+            siblings = state.items.orEmpty(),
+            onCreate = { name ->
                 // App scope: the dialog closes at once, which would cancel a scope of its own.
                 graph.scope.launch {
                     catching { graph.nodes.createFolder(vm.rootHandle, name) }
@@ -283,10 +289,6 @@ private fun DriveFolder(mode: DriveMode, handle: Long) {
                 }
             },
             onDismiss = { newFolder = false },
-            validate = { name ->
-                invalidNameError(name, invalid)
-                    ?: if (state.items.orEmpty().any { it.isFolder && it.name.equals(name, ignoreCase = true) }) exists else null
-            },
         )
     }
     if (confirmEmpty) {
