@@ -25,11 +25,11 @@ import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -37,6 +37,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -92,23 +93,30 @@ fun SharedScreen(route: Shared) {
         modifier = Modifier.nestedScroll(scroll.nestedScrollConnection),
         topBar = {
             Column {
-                if (selecting) {
-                    TopAppBar(
-                        title = { Text(pluralStringResource(R.plurals.n_selected, state.selection.size, state.selection.size)) },
-                        navigationIcon = { IconAction(R.drawable.ic_close, stringResource(R.string.close), vm::clearSelection) },
-                        actions = {
-                            IconAction(R.drawable.ic_select_all, stringResource(R.string.select_all), { vm.selectAll(pager.currentPage) })
-                        },
-                        colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-                    )
-                } else {
-                    MediumFlexibleTopAppBar(
-                        title = { Text(stringResource(R.string.shared_title)) },
-                        navigationIcon = { BackButton { nav.back() } },
-                        actions = { ViewOptionsActions() },
-                        scrollBehavior = scroll,
-                    )
-                }
+                // The selection uses the same bar, so that the list does not move under the finger.
+                MediumFlexibleTopAppBar(
+                    title = {
+                        Text(
+                            if (selecting) pluralStringResource(R.plurals.n_selected, state.selection.size, state.selection.size)
+                            else stringResource(R.string.shared_title),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    },
+                    navigationIcon = {
+                        if (selecting) IconAction(R.drawable.ic_close, stringResource(R.string.close), vm::clearSelection)
+                        else BackButton { nav.back() }
+                    },
+                    actions = {
+                        if (selecting) IconAction(R.drawable.ic_select_all, stringResource(R.string.select_all), { vm.selectAll(pager.currentPage) })
+                        else ViewOptionsActions()
+                    },
+                    colors = if (selecting) TopAppBarDefaults.topAppBarColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                        scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+                    ) else TopAppBarDefaults.topAppBarColors(),
+                    scrollBehavior = scroll,
+                )
                 PrimaryTabRow(selectedTabIndex = pager.currentPage) {
                     sharedTabs.forEachIndexed { i, tab ->
                         val count = state.list(i)?.size
@@ -151,20 +159,23 @@ fun SharedScreen(route: Shared) {
                             },
                         ),
                     )
-                    else -> SharedList(
-                        entries = list,
-                        grid = settings.gridView,
-                        selection = state.selection,
-                        offline = offline,
-                        onClick = { entry ->
-                            if (selecting) vm.toggle(entry.item)
-                            else nav.openNode(entry.item, MediaSource.Folder(entry.item.parentHandle))
-                        },
-                        onLongClick = { vm.toggle(it.item) },
-                        onMore = { actions[page].openMenu(it.item) },
-                        bottomPadding = 120.dp + padding.calculateBottomPadding(),
-                        tab = tab,
-                    )
+                    // A new order starts at the top of the list (see NodeCollection).
+                    else -> key(state.order) {
+                        SharedList(
+                            entries = list,
+                            grid = settings.gridView,
+                            selection = state.selection,
+                            offline = offline,
+                            onClick = { entry ->
+                                if (selecting) vm.toggle(entry.item)
+                                else nav.openNode(entry.item, MediaSource.Folder(entry.item.parentHandle))
+                            },
+                            onLongClick = { vm.toggle(it.item) },
+                            onMore = { actions[page].openMenu(it.item) },
+                            bottomPadding = 120.dp + padding.calculateBottomPadding(),
+                            tab = tab,
+                        )
+                    }
                 }
             }
             AnimatedVisibility(

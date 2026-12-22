@@ -100,7 +100,9 @@ fun ContactsScreen() {
             } else {
                 MediumFlexibleTopAppBar(
                     title = { Text(stringResource(R.string.contacts_title)) },
-                    subtitle = contacts?.let { { Text(pluralStringResource(R.plurals.contacts_count, it.size, it.size)) } },
+                    subtitle = contacts?.let {
+                        { Text(pluralStringResource(R.plurals.contacts_count, it.size, it.size), maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                    },
                     navigationIcon = { BackButton { nav.back() } },
                     actions = { IconAction(R.drawable.ic_search, stringResource(R.string.search), { searching = true }) },
                     scrollBehavior = scroll,

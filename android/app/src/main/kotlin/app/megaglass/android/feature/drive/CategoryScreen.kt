@@ -18,11 +18,13 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -31,6 +33,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import app.megaglass.android.MegaGlassApp
 import app.megaglass.android.R
 import app.megaglass.android.core.mega.NodeItem
+import app.megaglass.android.core.storage.SortOrder
 import app.megaglass.android.core.util.whileObserved
 import app.megaglass.android.ui.components.BackButton
 import app.megaglass.android.ui.components.EmptyState
@@ -48,7 +51,8 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import nz.mega.sdk.MegaApiJava
 
-data class ListState(val items: List<NodeItem>? = null, val selection: Set<Long> = emptySet()) {
+/** [order] is the order of [items]. */
+data class ListState(val items: List<NodeItem>? = null, val order: SortOrder? = null, val selection: Set<Long> = emptySet()) {
     val selectedItems get() = items.orEmpty().filter { it.handle in selection }
 }
 
@@ -66,9 +70,10 @@ class NodeQueryViewModel(private val query: suspend () -> List<NodeItem>) : View
     }
 
     private suspend fun load() {
+        val order = graph.settings.current.sortOrder
         val items = catching { query() }.getOrDefault(emptyList())
         val handles = items.mapTo(HashSet()) { it.handle }
-        _state.update { s -> s.copy(items = items, selection = s.selection.intersect(handles)) }
+        _state.update { s -> s.copy(items = items, order = order, selection = s.selection.intersect(handles)) }
     }
 
     fun toggle(item: NodeItem) = _state.update {
@@ -123,8 +128,10 @@ private fun NodeListScreen(vm: NodeQueryViewModel, title: String, emptyIcon: Int
         modifier = Modifier.nestedScroll(scroll.nestedScrollConnection),
         topBar = {
             MediumFlexibleTopAppBar(
-                title = { Text(title) },
-                subtitle = state.items?.let { { Text(pluralStringResource(R.plurals.n_items, it.size, it.size)) } },
+                title = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                subtitle = state.items?.let {
+                    { Text(pluralStringResource(R.plurals.n_items, it.size, it.size), maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                },
                 navigationIcon = { BackButton { nav.back() } },
                 actions = { ViewOptionsActions() },
                 scrollBehavior = scroll,
@@ -136,17 +143,20 @@ private fun NodeListScreen(vm: NodeQueryViewModel, title: String, emptyIcon: Int
             when {
                 items == null -> LoadingBox()
                 items.isEmpty() -> EmptyState(emptyIcon, emptyText)
-                else -> NodeCollection(
-                    items = items,
-                    grid = settings.gridView,
-                    selection = state.selection,
-                    offline = offline,
-                    onClick = { item -> if (selecting) vm.toggle(item) else nav.openNode(item, MediaSource.Folder(item.parentHandle)) },
-                    onLongClick = vm::toggle,
-                    onMore = actions::openMenu,
-                    contentPadding = PaddingValues(bottom = 120.dp),
-                    modifier = Modifier.fillMaxSize(),
-                )
+                // A new order starts at the top of the list (see NodeCollection).
+                else -> key(state.order) {
+                    NodeCollection(
+                        items = items,
+                        grid = settings.gridView,
+                        selection = state.selection,
+                        offline = offline,
+                        onClick = { item -> if (selecting) vm.toggle(item) else nav.openNode(item, MediaSource.Folder(item.parentHandle)) },
+                        onLongClick = vm::toggle,
+                        onMore = actions::openMenu,
+                        contentPadding = PaddingValues(bottom = 120.dp),
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
             }
             AnimatedVisibility(
                 selecting,

@@ -11,6 +11,7 @@ import app.megaglass.android.R
 import app.megaglass.android.core.mega.NodeItem
 import app.megaglass.android.core.mega.dateComparator
 import app.megaglass.android.core.mega.toItem
+import app.megaglass.android.core.storage.SortOrder
 import app.megaglass.android.core.util.whileObserved
 import app.megaglass.android.feature.contacts.ContactDirectory
 import kotlinx.coroutines.Job
@@ -36,6 +37,8 @@ data class SharedState(
     val incoming: List<SharedEntry>? = null,
     val outgoing: List<SharedEntry>? = null,
     val links: List<SharedEntry>? = null,
+    /** The order of the three lists. */
+    val order: SortOrder? = null,
     val selection: Set<Long> = emptySet(),
     /** Load error of each tab, in tab order; null when the tab loaded. */
     val errors: List<String?> = listOf(null, null, null),
@@ -130,6 +133,7 @@ class SharedViewModel : ViewModel() {
                     incoming = byDate?.let(incoming::sortedWith) ?: incoming,
                     outgoing = byDate?.let(outgoing::sortedWith) ?: outgoing,
                     links = links,
+                    order = s.sortOrder,
                     selection = st.selection.filterTo(HashSet()) { it in all },
                     errors = errors.toList(),
                 )
