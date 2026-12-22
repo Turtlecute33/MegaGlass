@@ -117,11 +117,10 @@ class FileOpener(
 
     /** Ends a Send that cannot be complete any more, with its other downloads. False when it ended before. */
     private fun endBatch(key: String): Boolean {
-        synchronized(preparing) {
-            val batch = batches.remove(key) ?: return false
-            preparing -= batch.waiting.keys
-        }
-        transfers.cancelPurposePrefix(key)
+        val batch = synchronized(preparing) {
+            batches.remove(key)?.also { preparing -= it.waiting.keys }
+        } ?: return false
+        batch.waiting.values.forEach { transfers.cancelDownloadTo(it.absolutePath) }
         return true
     }
 
@@ -217,9 +216,12 @@ class FileOpener(
         synchronized(preparing) { batches[key] = Batch(ready, waiting) }
         try {
             for ((handle, target) in downloads) {
-                // The first file can fail before the last one starts.
-                if (synchronized(preparing) { key !in batches }) return
                 transfers.downloadTo(handle, target, key)
+                // An earlier file can have failed while this one started.
+                if (synchronized(preparing) { key !in batches }) {
+                    transfers.cancelDownloadTo(target.absolutePath)
+                    return
+                }
             }
         } catch (e: Exception) {
             endBatch(key)
