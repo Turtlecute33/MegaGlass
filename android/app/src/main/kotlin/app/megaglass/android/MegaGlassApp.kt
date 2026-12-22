@@ -60,7 +60,7 @@ class AppGraph(val context: Context) {
     val nodes = NodeRepository(mega)
     val transfers = TransferManager(
         mega, context.resources, scope,
-        listOf(File(context.cacheDir, "uploads"), File(context.cacheDir, "camera"), File(context.cacheDir, "edit"), File(context.filesDir, "pending-uploads")),
+        files.uploadRoots + files.capturesDir,
     )
     val offline = OfflineStore(context, transfers, scope, mega.events.filter { it.type == MegaEvent.EVENT_NODES_CURRENT })
     val session = Session(
@@ -139,8 +139,7 @@ class AppGraph(val context: Context) {
         files.openDir.deleteRecursively()
         File(context.cacheDir, "preview").deleteRecursively()
         File(context.cacheDir, "links").deleteRecursively()
-        File(context.cacheDir, "edit").deleteRecursively()
-        File(context.cacheDir, "uploads").deleteRecursively()
+        files.uploadRoots.forEach { it.deleteRecursively() }
         File(context.cacheDir, "avatar").deleteRecursively()
         coil3.SingletonImageLoader.get(context).memoryCache?.clear()
         mega.clearCaches()

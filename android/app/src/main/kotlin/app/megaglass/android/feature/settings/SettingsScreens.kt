@@ -399,9 +399,8 @@ fun StorageSettingsScreen() {
 
     LaunchedEffect(reload) {
         withContext(Dispatchers.IO) {
-            cacheSize = graph.images.sizeOnDisk() + listOf("open", "preview", "links", "uploads").sumOf { name ->
-                File(graph.context.cacheDir, name).walkTopDown().filter { it.isFile }.sumOf { it.length() }
-            }
+            val copies = listOf("open", "preview", "links").map { File(graph.context.cacheDir, it) } + graph.files.uploadRoots
+            cacheSize = graph.images.sizeOnDisk() + copies.sumOf { dir -> dir.walkTopDown().filter { it.isFile }.sumOf { it.length() } }
             offlineSize = graph.offline.sizeOnDisk()
         }
         versionsSize = catching {

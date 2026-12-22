@@ -17,7 +17,6 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalResources
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import app.megaglass.android.MegaGlassApp
@@ -58,29 +57,36 @@ suspend fun uploadUris(uris: List<Uri>, parent: Long, shared: Boolean) {
     val graph = MegaGlassApp.graph
     val resources = graph.context.resources
     val account = graph.mega.api.myUserHandle
+    val sources = uris.distinct()
     var started = 0
     var unreadable = 0
     var noSpace = 0
-    // Each file starts when its copy is ready, so that it does not wait for the copies of the
-    // other files. The transfer job starts now, while the app is visible, and keeps the app
-    // running while the copies are made.
-    graph.transfers.preparing {
-        for (uri in uris.distinct()) {
-            val result = catching { graph.files.resolveForUpload(uri, shared) }
-            val source = result.getOrNull()
-            if (source == null) {
-                if (result.exceptionOrNull() is NoSpaceException) noSpace++ else unreadable++
-                continue
-            }
-            try {
-                check(graph.session.isReady && graph.mega.api.myUserHandle == account) { "The account changed while preparing this upload" }
-                graph.transfers.upload(listOf(source), parent)
-                started++
-            } catch (e: Exception) {
-                if (source.temporary) withContext(Dispatchers.IO) { File(source.path).parentFile?.deleteRecursively() }
-                throw e
+    // The user can leave the activity, which ends its access, before the last copy starts.
+    sources.forEach(graph.files::keepAccess)
+    try {
+        // Each file starts when its copy is ready, so that it does not wait for the copies of the
+        // other files. The transfer job starts now, while the app is visible, and keeps the app
+        // running while the copies are made.
+        graph.transfers.preparing {
+            for (uri in sources) {
+                val result = catching { graph.files.resolveForUpload(uri, shared) }
+                val source = result.getOrNull()
+                if (source == null) {
+                    if (result.exceptionOrNull() is NoSpaceException) noSpace++ else unreadable++
+                    continue
+                }
+                try {
+                    check(graph.session.isReady && graph.mega.api.myUserHandle == account) { "The account changed while preparing this upload" }
+                    graph.transfers.upload(listOf(source), parent)
+                    started++
+                } catch (e: Exception) {
+                    if (source.temporary) withContext(Dispatchers.IO) { File(source.path).parentFile?.deleteRecursively() }
+                    throw e
+                }
             }
         }
+    } finally {
+        sources.forEach(graph.files::dropAccess)
     }
     if (unreadable > 0) graph.messenger.show(resources.getQuantityString(R.plurals.upload_unreadable, unreadable, unreadable))
     if (noSpace > 0) graph.messenger.show(resources.getQuantityString(R.plurals.upload_no_space, noSpace, noSpace))
@@ -101,7 +107,6 @@ private fun launchUpload(block: suspend () -> Unit) {
 @Composable
 fun rememberUploader(parent: Long): Uploader {
     val graph = MegaGlassApp.graph
-    val context = LocalContext.current
     val resources = LocalResources.current
     val target by rememberUpdatedState(parent)
     val storage = rememberStorageAccess()
@@ -153,9 +158,7 @@ fun rememberUploader(parent: Long): Uploader {
             selectBaseName = true,
             onConfirm = { name ->
                 launchUpload {
-                    val dir = File(context.cacheDir, "uploads/" + System.nanoTime()).apply { mkdirs() }
-                    val file = File(dir, name)
-                    withContext(Dispatchers.IO) { file.writeText("") }
+                    val file = withContext(Dispatchers.IO) { graph.files.uploadCopy(name).apply { writeText("") } }
                     graph.transfers.upload(listOf(LocalSource(file.absolutePath, name, temporary = true)), target)
                     graph.messenger.show(resources.getQuantityString(R.plurals.upload_started, 1, 1))
                 }
@@ -203,17 +206,19 @@ fun rememberUploader(parent: Long): Uploader {
 @Composable
 fun UploadDestinationDialog(uris: List<Uri>, onDismiss: () -> Unit) {
     val graph = MegaGlassApp.graph
-    // The names of the shared files, so that the user sees what the other app sends.
-    val names by produceState<String?>(null, uris) {
+    val files = remember(uris) { uris.distinct() }
+    // The names of the first shared files (the dialog shows three lines), so that the user sees
+    // what the other app sends.
+    val names by produceState<String?>(null, files) {
         value = withContext(Dispatchers.IO) {
-            uris.distinct().joinToString(", ") { uri -> displayName(graph.files.displayName(uri) ?: uri.lastPathSegment ?: "?") }
+            files.take(5).joinToString(", ") { uri -> displayName(graph.files.displayName(uri) ?: uri.lastPathSegment ?: "?").take(100) }
         }
     }
     // The app scope: the dialog leaves the composition before large files finish copying.
     FolderPickerDialog(
-        title = pluralStringResource(R.plurals.upload_items, uris.size, uris.size),
+        title = pluralStringResource(R.plurals.upload_items, files.size, files.size),
         confirmLabel = stringResource(R.string.upload_here),
-        onPick = { target -> launchUpload { uploadUris(uris, target, shared = true) } },
+        onPick = { target -> launchUpload { uploadUris(files, target, shared = true) } },
         onDismiss = onDismiss,
         detail = names,
     )

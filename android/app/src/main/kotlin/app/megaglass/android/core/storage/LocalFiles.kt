@@ -19,9 +19,13 @@ import android.system.ErrnoException
 import android.system.OsConstants
 import androidx.core.content.FileProvider
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
+import java.io.InputStream
+import java.io.OutputStream
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
@@ -59,14 +63,25 @@ class LocalFiles(private val context: Context) {
     /** Folder for files opened with other apps; cleared from the cache settings. */
     val openDir: File get() = File(context.cacheDir, "open").apply { mkdirs() }
 
-    private val uploadTmpDir: File get() = File(context.cacheDir, "uploads").apply { mkdirs() }
+    /**
+     * Private copies for uploads, a folder each. Not in the cache: Android deletes cache files when
+     * space is low, also while an upload or its Retry still needs them.
+     */
+    val uploadsDir: File get() = File(context.filesDir, "uploads")
+
+    /** The folders with private copies for uploads. An update can find queued copies in the cache. */
+    val uploadRoots: List<File> get() = listOf(uploadsDir, File(context.cacheDir, "uploads"), File(context.cacheDir, "edit"))
+
+    /** A new private file for an upload with the cloud name [name], in a folder of its own. */
+    fun uploadCopy(name: String): File =
+        File(File(uploadsDir, UUID.randomUUID().toString()).ensureDirectory(), localFileName(name))
 
     /** Upload copies older than this run belong to an earlier process. */
     private val startedAt = System.currentTimeMillis()
 
     /**
      * Returns a path the SDK can read for [uri]. With all-files access, a URI from the app's own
-     * pickers maps to a real path, which avoids a copy. Other content is copied into the cache.
+     * pickers maps to a real path, which avoids a copy. Other content is copied into [uploadsDir].
      * A URI [shared] by another app is always read through the content resolver, so that the
      * sender's access applies: a path, document ID or _data value from the sender can name a
      * file that only this app can read.
@@ -79,33 +94,56 @@ class LocalFiles(private val context: Context) {
         // This app can read all of MediaStore, so a MediaStore URI alone proves nothing. Android
         // always records a grant for a real share of such a URI (the provider forces URI
         // permissions); a URI that the sender only wrote into the intent has none.
-        if (shared && authority == MediaStore.AUTHORITY &&
-            context.checkUriPermission(uri, Process.myPid(), Process.myUid(), Intent.FLAG_GRANT_READ_URI_PERMISSION) != PackageManager.PERMISSION_GRANTED
-        ) return@withContext null
+        if (shared && authority == MediaStore.AUTHORITY && !hasGrant(uri)) return@withContext null
         val name = displayName(uri) ?: "file-${System.currentTimeMillis()}"
         if (!shared) realPath(uri)?.let { path ->
             val f = File(path)
-            if (f.isFile && f.canRead() && !isPrivate(f)) return@withContext LocalSource(f.absolutePath, f.name, temporary = false)
+            if (f.isFile && f.canRead()) return@withContext LocalSource(f.absolutePath, f.name, temporary = false)
         }
-        val dir = File(uploadTmpDir, UUID.randomUUID().toString()).apply { mkdirs() }
-        val target = File(dir, localFileName(name))
+        // A copy that cannot fit fails now, not after it has filled the storage.
+        size(uri)?.let(::reserve)
+        val target = uploadCopy(name)
         try {
-            // A copy that cannot fit fails now, not after it has filled the storage.
-            size(uri)?.let { reserve(dir, it) }
             context.contentResolver.openInputStream(uri)?.use { input ->
-                target.outputStream().use { input.copyTo(it, 1 shl 20) }
+                target.outputStream().use { copy(input, it) }
             } ?: throw IOException("Cannot read shared file")
-            LocalSource(target.absolutePath, target.name, temporary = true)
+            LocalSource(target.absolutePath, name, temporary = true)
         } catch (e: Exception) {
-            dir.deleteRecursively()
+            target.parentFile?.deleteRecursively()
             throw if ((e.cause as? ErrnoException)?.errno == OsConstants.ENOSPC) NoSpaceException() else e
         }
     }
 
-    /** Makes [bytes] free for [dir]: Android removes cached data for it when necessary. */
-    private fun reserve(dir: File, bytes: Long) {
+    /** In blocks, so that a cancelled upload stops before the end of a large file. */
+    private suspend fun copy(input: InputStream, output: OutputStream) {
+        val buffer = ByteArray(1 shl 20)
+        while (true) {
+            currentCoroutineContext().ensureActive()
+            val read = input.read(buffer)
+            if (read < 0) return
+            output.write(buffer, 0, read)
+        }
+    }
+
+    private fun hasGrant(uri: Uri) =
+        context.checkUriPermission(uri, Process.myPid(), Process.myUid(), Intent.FLAG_GRANT_READ_URI_PERMISSION) == PackageManager.PERMISSION_GRANTED
+
+    /**
+     * Keeps the read access to [uri] after the activity that got it from a share or a picker
+     * closes, until [dropAccess]. A URI without a grant gets none: see [resolveForUpload].
+     */
+    fun keepAccess(uri: Uri) {
+        if (hasGrant(uri)) catching { context.grantUriPermission(context.packageName, uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+    }
+
+    fun dropAccess(uri: Uri) {
+        catching { context.revokeUriPermission(context.packageName, uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+    }
+
+    /** Makes [bytes] free for a private copy: Android removes cached data for it when necessary. */
+    private fun reserve(bytes: Long) {
         val storage = context.getSystemService(StorageManager::class.java)
-        val volume = storage.getUuidForPath(dir)
+        val volume = storage.getUuidForPath(context.filesDir)
         try {
             storage.allocateBytes(volume, bytes)
         } catch (_: IOException) {
@@ -137,29 +175,25 @@ class LocalFiles(private val context: Context) {
     private fun queryRealPath(uri: Uri): String? {
         if (!hasAllFilesAccess) return null
         catching {
-            if (DocumentsContract.isDocumentUri(context, uri) && uri.authority == "com.android.externalstorage.documents") {
-                val parts = DocumentsContract.getDocumentId(uri).split(":", limit = 2)
+            val document = DocumentsContract.isDocumentUri(context, uri)
+            // A document in a tree has both IDs: its own comes first.
+            val documentId = when {
+                document -> DocumentsContract.getDocumentId(uri)
+                DocumentsContract.isTreeUri(uri) -> DocumentsContract.getTreeDocumentId(uri)
+                else -> null
+            }
+            if (documentId != null && uri.authority == "com.android.externalstorage.documents") {
+                val parts = documentId.split(":", limit = 2)
                 if (parts.size == 2) {
                     val base = if (parts[0].equals("primary", true)) Environment.getExternalStorageDirectory().path
                     else "/storage/${parts[0]}"
                     return "$base/${parts[1]}"
                 }
             }
-            if (DocumentsContract.isTreeUri(uri) && uri.authority == "com.android.externalstorage.documents") {
-                val parts = DocumentsContract.getTreeDocumentId(uri).split(":", limit = 2)
-                if (parts.size == 2) {
-                    val base = if (parts[0].equals("primary", true)) Environment.getExternalStorageDirectory().path
-                    else "/storage/${parts[0]}"
-                    return "$base/${parts[1]}"
-                }
+            if (documentId != null && uri.authority == "com.android.providers.downloads.documents") {
+                downloadsPath(documentId)?.let { return it }
             }
-            if (DocumentsContract.isDocumentUri(context, uri) && uri.authority == "com.android.providers.downloads.documents") {
-                downloadsPath(DocumentsContract.getDocumentId(uri))?.let { return it }
-            }
-            if (DocumentsContract.isTreeUri(uri) && uri.authority == "com.android.providers.downloads.documents") {
-                downloadsPath(DocumentsContract.getTreeDocumentId(uri))?.let { return it }
-            }
-            if (DocumentsContract.isDocumentUri(context, uri) && uri.authority == "com.android.providers.media.documents") {
+            if (document && uri.authority == "com.android.providers.media.documents") {
                 val (type, id) = DocumentsContract.getDocumentId(uri).split(":", limit = 2).let { it[0] to it.getOrNull(1) }
                 val base = when (type) {
                     "image" -> MediaStore.Images.Media.EXTERNAL_CONTENT_URI
@@ -197,8 +231,7 @@ class LocalFiles(private val context: Context) {
      */
     fun cleanUploadTemp(inUse: Set<String>, all: Boolean = false) {
         val before = if (all) System.currentTimeMillis() - 120_000 else startedAt
-        // Text editor saves (cache/edit) use the same folder-per-copy layout.
-        listOf(uploadTmpDir, File(context.cacheDir, "edit")).forEach { removeUploadCopies(it, inUse, before) }
+        uploadRoots.forEach { removeUploadCopies(it, inUse, before) }
     }
 
     /** Photos from "Take photo", a folder each, until their upload succeeds. */
