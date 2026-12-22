@@ -47,6 +47,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -70,6 +72,7 @@ import androidx.lifecycle.viewmodel.navigation3.rememberViewModelStoreNavEntryDe
 import androidx.navigation3.runtime.NavEntry
 import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
 import androidx.navigation3.ui.NavDisplay
+import app.megaglass.android.AppGraph
 import app.megaglass.android.MegaGlassApp
 import app.megaglass.android.R
 import app.megaglass.android.core.mega.SessionState
@@ -81,12 +84,13 @@ import app.megaglass.android.ui.components.ConfirmDialog
 import app.megaglass.android.ui.components.Ic
 import app.megaglass.android.ui.components.LocalAppLocked
 import app.megaglass.android.ui.nav.AppNavigator
+import app.megaglass.android.ui.nav.EntryContent
 import app.megaglass.android.ui.nav.LocalNavigator
 import app.megaglass.android.ui.nav.MainScaffold
 import app.megaglass.android.ui.nav.NavigationViewModels
 import app.megaglass.android.ui.nav.Folder
 import app.megaglass.android.ui.nav.PublicLink
-import app.megaglass.android.ui.nav.RouteContent
+import app.megaglass.android.ui.nav.SavedStacks
 import app.megaglass.android.ui.nav.SettingsAbout
 import app.megaglass.android.ui.nav.Tab
 import app.megaglass.android.ui.nav.Transfers
@@ -115,10 +119,25 @@ fun AppRoot(incoming: MutableStateFlow<IncomingAction?>) {
     val settings by graph.settings.state.collectAsStateWithLifecycle()
     val session by graph.session.state.collectAsStateWithLifecycle()
     val locked by graph.lock.locked.collectAsStateWithLifecycle()
+    val action by incoming.collectAsStateWithLifecycle()
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val screen = session.screenKey()
     val ready = screen == "ready"
     val ended = screen == "closing" || screen == "out"
+
+    // The open screens belong to one login: a logout ends them. They stay after a failed connection,
+    // and come back when the system stopped the app in the background.
+    // The start page applies when the app opens (or after a login), not when the setting changes.
+    val navigator = rememberSaveable(ended, saver = remember { navigatorSaver(graph) }) {
+        AppNavigator(
+            graph,
+            when (graph.settings.current.startPage) {
+                StartPage.HOME -> Tab.HOME
+                StartPage.DRIVE -> Tab.DRIVE
+                StartPage.ME -> Tab.MENU
+            },
+        )
+    }
 
     // Offline files, also without a ready session (MEGAGLASS-UX-002). Back at the root or a logout closes them.
     var showOffline by remember { mutableStateOf(false) }
@@ -128,6 +147,29 @@ fun AppRoot(incoming: MutableStateFlow<IncomingAction?>) {
     LaunchedEffect(Unit) {
         delay(5_000)
         offerOffline = true
+    }
+
+    // An incoming action waits for a ready session and for the unlock. The session screen shows meanwhile.
+    LaunchedEffect(action, ready) {
+        val a = action ?: return@LaunchedEffect
+        showOffline = false
+        if (!ready) return@LaunchedEffect
+        graph.lock.awaitOpen(lifecycle)
+        when (a) {
+            is IncomingAction.OpenLink -> navigator.navigate(PublicLink(a.url))
+            // Ends with the destination dialog in ReadyContent.
+            is IncomingAction.Upload -> return@LaunchedEffect
+            IncomingAction.ShowTransfers -> navigator.navigate(Transfers)
+            is IncomingAction.OpenPath -> {
+                val api = graph.mega.api
+                val node = withContext(Dispatchers.IO) { api.getNodeByPath(a.path, api.rootNode) }
+                val found = node != null && node.isFolder
+                // A neutral screen when the folder is missing, so that no account content shows.
+                navigator.navigate(if (found) Folder(node.handle) else SettingsAbout)
+                android.util.Log.i("MegaGlassDebug", "open path: found=$found")
+            }
+        }
+        incoming.compareAndSet(a, null)
     }
 
     // The one collector of the messages. The lock would cover a snackbar for all of its time.
@@ -180,7 +222,12 @@ fun AppRoot(incoming: MutableStateFlow<IncomingAction?>) {
                                     onOffline = if (failed?.cleanup == true) null else { { showOffline = true } },
                                 )
                             }
-                            else -> ReadyContent(incoming, snackbar)
+                            else -> {
+                                // While it fades out after a logout, it keeps its own navigator.
+                                val nav = remember { navigator }
+                                val upload = (action as? IncomingAction.Upload)?.takeIf { ready }
+                                ReadyContent(nav, snackbar, upload, onUploadDone = { incoming.compareAndSet(upload, null) })
+                            }
                         }
                     }
                     if (!ready && !showOffline) SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).navigationBarsPadding())
@@ -219,6 +266,11 @@ fun AppRoot(incoming: MutableStateFlow<IncomingAction?>) {
     }
 }
 
+private fun navigatorSaver(graph: AppGraph) = Saver<AppNavigator, String>(
+    save = { it.save() },
+    restore = { text -> SavedStacks.parse(text)?.let { AppNavigator(graph, it.startTab, saved = it.entries) } },
+)
+
 private fun SessionState.screenKey() = when (this) {
     SessionState.Starting -> "starting"
     SessionState.Closing -> "closing"
@@ -230,20 +282,8 @@ private fun SessionState.screenKey() = when (this) {
 }
 
 @Composable
-private fun ReadyContent(incoming: MutableStateFlow<IncomingAction?>, snackbar: SnackbarHostState) {
+private fun ReadyContent(navigator: AppNavigator, snackbar: SnackbarHostState, upload: IncomingAction.Upload?, onUploadDone: () -> Unit) {
     val graph = MegaGlassApp.graph
-    // The start page applies when the app opens (or after a login), not when the setting changes.
-    val navigator = remember {
-        val start = when (graph.settings.current.startPage) {
-            StartPage.HOME -> Tab.HOME
-            StartPage.DRIVE -> Tab.DRIVE
-            StartPage.ME -> Tab.MENU
-        }
-        AppNavigator(graph, start)
-    }
-    val action by incoming.collectAsStateWithLifecycle()
-    val locked by graph.lock.locked.collectAsStateWithLifecycle()
-    var uploadUris by remember { mutableStateOf<List<Uri>?>(null) }
 
     // Transfers and camera uploads show their progress in a notification: ask when the first one
     // starts, not at login. Not above the lock, and only while the app shows (MEGAGLASS-UX-015).
@@ -260,32 +300,9 @@ private fun ReadyContent(incoming: MutableStateFlow<IncomingAction?>, snackbar: 
         notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
     }
 
-    LaunchedEffect(action) {
-        val a = action ?: return@LaunchedEffect
-        // An incoming action waits for the unlock.
-        graph.lock.locked.first { !it }
-        when (a) {
-            is IncomingAction.OpenLink -> navigator.navigate(PublicLink(a.url))
-            is IncomingAction.Upload -> uploadUris = a.uris
-            IncomingAction.ShowTransfers -> navigator.navigate(Transfers)
-            is IncomingAction.OpenPath -> {
-                val api = MegaGlassApp.graph.mega.api
-                val node = withContext(Dispatchers.IO) { api.getNodeByPath(a.path, api.rootNode) }
-                val found = node != null && node.isFolder
-                // A neutral screen when the folder is missing, so that no account content shows.
-                navigator.navigate(if (found) Folder(node.handle) else SettingsAbout)
-                android.util.Log.i("MegaGlassDebug", "open path: found=$found")
-            }
-        }
-        incoming.value = null
-    }
-
     CompositionLocalProvider(LocalNavigator provides navigator) {
         MainScaffold(navigator, snackbar)
-        // Files shared from another app wait for the unlock: a dialog would show above the lock.
-        uploadUris?.takeUnless { locked && graph.lock.isEnabled }?.let { uris ->
-            UploadDestinationDialog(uris = uris, onDismiss = { uploadUris = null })
-        }
+        upload?.let { UploadDestinationDialog(uris = it.uris, onDismiss = onUploadDone) }
     }
 }
 
@@ -310,7 +327,7 @@ private fun OfflineOnlyHost(snackbar: SnackbarHostState, onClose: () -> Unit) {
                     rememberSaveableStateHolderNavEntryDecorator(),
                     rememberViewModelStoreNavEntryDecorator(viewModelStoreOwner = viewModels),
                 ),
-                entryProvider = { e -> NavEntry(e, contentKey = e.id) { RouteContent(it.route) } },
+                entryProvider = { e -> NavEntry(e, contentKey = e.id) { EntryContent(nav, it) } },
             )
             SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).navigationBarsPadding())
         }

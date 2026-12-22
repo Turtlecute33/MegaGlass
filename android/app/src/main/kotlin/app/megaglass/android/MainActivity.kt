@@ -46,7 +46,7 @@ class MainActivity : ComponentActivity() {
                 finish()
                 return
             }
-        }
+        } else incoming.value = savedInstanceState.pendingAction()
 
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.CREATED) {
@@ -68,6 +68,21 @@ class MainActivity : ComponentActivity() {
         MegaGlassApp.graph.lock.cancelReturn()
         handle(intent)
     }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        // A link or files that wait for the unlock, the login or a destination. Android keeps the
+        // access to the files as long as it keeps this activity.
+        when (val action = incoming.value) {
+            is IncomingAction.OpenLink -> outState.putString(PENDING_LINK, action.url)
+            is IncomingAction.Upload -> outState.putParcelableArrayList(PENDING_UPLOAD, ArrayList(action.uris))
+            else -> {}
+        }
+    }
+
+    private fun Bundle.pendingAction(): IncomingAction? =
+        getString(PENDING_LINK)?.let(IncomingAction::OpenLink)
+            ?: getParcelableArrayList(PENDING_UPLOAD, Uri::class.java)?.let(IncomingAction::Upload)
 
     /** False when this activity has nothing to show: the browser opens the page, or a share has no file and no link. */
     private fun handle(intent: Intent): Boolean {
@@ -128,5 +143,7 @@ class MainActivity : ComponentActivity() {
     companion object {
         const val ACTION_TRANSFERS = "app.megaglass.android.TRANSFERS"
         private const val EXTRA_DEBUG_OPEN_PATH = "debug_open_path"
+        private const val PENDING_LINK = "pending_link"
+        private const val PENDING_UPLOAD = "pending_upload"
     }
 }

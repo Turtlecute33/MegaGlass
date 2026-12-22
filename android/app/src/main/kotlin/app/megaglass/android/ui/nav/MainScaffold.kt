@@ -136,12 +136,7 @@ fun MainScaffold(nav: AppNavigator, snackbar: SnackbarHostState) {
                 predictivePopTransitionSpec = { backward() },
                 entryProvider = { e ->
                     NavEntry(e, contentKey = e.id, metadata = mapOf(TAB_METADATA to e.tab.name)) {
-                        Box(propagateMinConstraints = true) {
-                            CompositionLocalProvider(LocalSelectionToolbars provides toolbars) { RouteContent(it.route) }
-                            // A screen that is leaving (or shown behind a Back gesture) takes no taps,
-                            // so a second tap on Back or on an item does not navigate again.
-                            if (nav.backStack.lastOrNull()?.id != it.id) Spacer(Modifier.matchParentSize().pointerInput(Unit) {})
-                        }
+                        CompositionLocalProvider(LocalSelectionToolbars provides toolbars) { EntryContent(nav, it) }
                     }
                 },
             )
@@ -154,6 +149,18 @@ fun MainScaffold(nav: AppNavigator, snackbar: SnackbarHostState) {
             )
             SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 72.dp))
         }
+    }
+}
+
+/**
+ * The screen of [entry]. While it is leaving (or shows behind a Back gesture) it takes no taps, so a
+ * second tap on Back or on an item does not navigate again.
+ */
+@Composable
+fun EntryContent(nav: AppNavigator, entry: StackEntry) {
+    Box(propagateMinConstraints = true) {
+        CompositionLocalProvider(LocalTabRoot provides (entry.route == entry.tab.root)) { RouteContent(entry.route) }
+        if (nav.backStack.lastOrNull()?.id != entry.id) Spacer(Modifier.matchParentSize().pointerInput(Unit) {})
     }
 }
 

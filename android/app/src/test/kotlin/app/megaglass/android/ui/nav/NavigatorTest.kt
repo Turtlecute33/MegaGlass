@@ -9,12 +9,18 @@ import org.junit.Test
 class NavigatorTest {
     private val openedOther = ArrayList<Long>()
 
-    private fun navigator(start: Tab = Tab.HOME, onExit: (() -> Unit)? = null) = AppNavigator(
+    private fun navigator(start: Tab = Tab.HOME, onExit: (() -> Unit)? = null, saved: List<StackEntry> = emptyList()) = AppNavigator(
         start,
         openOther = { item, _ -> openedOther += item.handle },
         viewOther = { fail("No local file in these tests") },
         onExit = onExit,
+        saved = saved,
     )
+
+    private fun restored(nav: AppNavigator): AppNavigator {
+        val saved = SavedStacks.parse(nav.save())!!
+        return navigator(saved.startTab, saved = saved.entries)
+    }
 
     private val AppNavigator.routes get() = backStack.map { it.route }
 
@@ -59,6 +65,30 @@ class NavigatorTest {
         assertEquals(listOf(Folder(), Folder(1)), nav.routes)
         nav.popToOrNavigate(Search(1))
         assertEquals(listOf(Folder(), Folder(1), Search(1)), nav.routes)
+        nav.popToOrNavigate(Folder(9), same = Folder(1))
+        assertEquals(listOf(Folder(), Folder(1)), nav.routes)
+    }
+
+    @Test fun navigateToTheRouteOnTopOpensItAgainInItsPlace() {
+        val nav = navigator()
+        nav.navigate(Transfers)
+        val first = nav.backStack.last().id
+        nav.navigate(Transfers)
+        assertEquals(listOf(Home, Transfers), nav.routes)
+        assertNotEquals(first, nav.backStack.last().id)
+    }
+
+    @Test fun aTextEditorBelowOtherScreensStaysOpen() {
+        val nav = navigator(Tab.DRIVE)
+        nav.navigate(Folder(1))
+        nav.navigate(TextEditor(2))
+        nav.navigate(Transfers)
+        nav.switchTab(Tab.DRIVE)
+        assertEquals(listOf(Folder(), Folder(1), TextEditor(2)), nav.routes)
+        nav.navigate(NodeInfo(2))
+        nav.navigate(Folder(3))
+        nav.popToOrNavigate(Folder(1))
+        assertEquals(listOf(Folder(), Folder(1), TextEditor(2)), nav.routes)
     }
 
     @Test fun backFromRemovesOnlyThatRoute() {
@@ -123,6 +153,41 @@ class NavigatorTest {
         nav.navigate(Transfers)
         val ids = nav.backStack.map { it.id }
         assertEquals(ids.size, ids.toSet().size)
+    }
+
+    @Test fun savedStacksComeBackWithTheirTabsAndIds() {
+        val nav = navigator(Tab.DRIVE)
+        nav.navigate(Folder(5))
+        nav.switchTab(Tab.MENU)
+        nav.navigate(Album(-7, system = true))
+        nav.navigate(PublicLink("https://mega.nz/folder/a#b"))
+        val back = restored(nav)
+        assertEquals(nav.backStack.toList(), back.backStack.toList())
+        assertEquals(Tab.DRIVE, back.startTab)
+        assertEquals(Tab.MENU, back.currentTab)
+        back.back()
+        back.back()
+        back.back()
+        assertEquals(listOf(Folder(), Folder(5)), back.routes)
+    }
+
+    @Test fun viewersAndTheScreensAboveThemDoNotComeBack() {
+        val nav = navigator()
+        nav.navigate(Folder(1))
+        nav.navigate(ImageViewer(2, MediaSource.Folder(1)))
+        nav.navigate(NodeInfo(2))
+        nav.switchTab(Tab.DRIVE)
+        nav.navigate(AudioPlayer(3))
+        assertEquals(listOf(Home, Folder(1), Folder()), restored(nav).routes)
+    }
+
+    @Test fun aSavedTextOfAnotherVersionIsIgnored() {
+        assertNull(SavedStacks.parse("{\"startTab\":\"HOME\",\"entries\":[{\"tab\":\"HOME\",\"route\":{\"type\":\"gone\"},\"id\":\"1\"}]}"))
+        assertNull(SavedStacks.parse("text"))
+    }
+
+    @Test fun entryIdsAreNotUsedAgain() {
+        assertNotEquals(navigator().backStack.single().id, navigator().backStack.single().id)
     }
 
     @Test fun offlineOnlyOpensOnlyLocalRoutesAndExitsAtTheRoot() {

@@ -15,11 +15,27 @@ import app.megaglass.android.core.util.isEditableText
 import app.megaglass.android.core.util.catching
 import app.megaglass.android.core.util.userMessage
 import kotlinx.coroutines.launch
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
 import java.io.File
+import java.util.UUID
 
-/** One back stack entry. [id] keeps entries unique when the same route is open in two tabs. */
+/**
+ * One back stack entry. The saved state of its screen is stored under [id], so an id is never used
+ * again, also not in a later process.
+ */
 @Immutable
-data class StackEntry(val tab: Tab, val route: Route, val id: Long)
+@Serializable
+data class StackEntry(val tab: Tab, val route: Route, val id: String)
+
+/** The open screens in the saved state: [entries] has the order of [AppNavigator.backStack]. */
+@Serializable
+data class SavedStacks(val startTab: Tab, val entries: List<StackEntry>) {
+    companion object {
+        /** Null when another version of the app wrote [text] and its routes changed. */
+        fun parse(text: String): SavedStacks? = catching { Json.decodeFromString<SavedStacks>(text) }.getOrNull()
+    }
+}
 
 /**
  * Back stacks, one per tab. NavDisplay gets all of them flattened, in the order the tabs were
@@ -38,9 +54,11 @@ class AppNavigator(
     private val viewOther: (File) -> Unit,
     /** Set for the offline-only stack (MEGAGLASS-UX-002): Back at its root calls it. */
     private val onExit: (() -> Unit)? = null,
+    /** The open screens of an earlier navigator, from [SavedStacks]. */
+    saved: List<StackEntry> = emptyList(),
 ) {
     /** The app navigator: [AppGraph.opener] opens the files in other apps and shows its errors. */
-    constructor(graph: AppGraph, startTab: Tab, onExit: (() -> Unit)? = null) : this(
+    constructor(graph: AppGraph, startTab: Tab, onExit: (() -> Unit)? = null, saved: List<StackEntry> = emptyList()) : this(
         startTab,
         openOther = { item, folderLink ->
             graph.scope.launch {
@@ -50,13 +68,13 @@ class AppNavigator(
         },
         viewOther = { graph.opener.view(it) },
         onExit = onExit,
+        saved = saved,
     )
 
     /** No ready session: the stack starts at Offline and opens only local routes. */
     val offlineOnly: Boolean get() = onExit != null
 
     private val stacks = LinkedHashMap<Tab, SnapshotStateList<StackEntry>>()
-    private var nextId = 0L
 
     var currentTab by mutableStateOf(startTab)
         private set
@@ -66,11 +84,22 @@ class AppNavigator(
     val currentRoute: Route get() = backStack.lastOrNull()?.route ?: Home
 
     init {
-        stacks[startTab] = mutableStateListOf(entry(startTab, if (offlineOnly) Offline else startTab.root))
+        if (saved.isEmpty()) stacks[startTab] = mutableStateListOf(entry(startTab, if (offlineOnly) Offline else startTab.root))
+        else {
+            saved.forEach { stacks.getOrPut(it.tab) { mutableStateListOf() } += it }
+            currentTab = saved.last().tab
+        }
         rebuild()
     }
 
-    private fun entry(tab: Tab, route: Route) = StackEntry(tab, route, nextId++)
+    private fun entry(tab: Tab, route: Route) = StackEntry(tab, route, UUID.randomUUID().toString())
+
+    /**
+     * The open screens as text, for [SavedStacks.parse]. A viewer does not come back, and neither do
+     * the screens above it: it would start to play, or its file can be gone.
+     */
+    fun save(): String =
+        Json.encodeToString(SavedStacks(startTab, stacks.values.flatMap { stack -> stack.takeWhile { !it.route.isViewer() } }))
 
     private fun rebuild() {
         val flat = stacks.values.flatten()
@@ -80,7 +109,10 @@ class AppNavigator(
 
     fun navigate(route: Route) {
         if (offlineOnly && !route.isLocal()) return
-        stacks.getValue(currentTab).add(entry(currentTab, route))
+        val stack = stacks.getValue(currentTab)
+        // The screen on top opens again in its own place, so that Back does not show it two times.
+        if (stack.last().route == route) stack.removeAt(stack.lastIndex)
+        stack.add(entry(currentTab, route))
         rebuild()
     }
 
@@ -93,17 +125,25 @@ class AppNavigator(
         rebuild()
     }
 
-    /** Pops back to [route] if it is on the current tab's stack, otherwise opens it. */
-    fun popToOrNavigate(route: Route) {
+    /**
+     * Pops back to [route] if it is on the current tab's stack, otherwise opens it. [same] is a
+     * second route of the same screen, for example the root of a section by its handle.
+     */
+    fun popToOrNavigate(route: Route, same: Route = route) {
+        val index = stacks.getValue(currentTab).indexOfLast { it.route == route || it.route == same }
+        if (index >= 0) popAbove(index) else navigate(route)
+    }
+
+    /**
+     * Removes the entries above [index] on the current tab. A text editor above it stays and comes
+     * to the front: only the user can discard its unsaved edits.
+     */
+    private fun popAbove(index: Int) {
         val stack = stacks.getValue(currentTab)
-        val index = stack.indexOfLast { it.route == route }
-        if (index >= 0) {
-            if (index < stack.lastIndex) {
-                stack.removeRange(index + 1, stack.size)
-                rebuild()
-            }
-        } else {
-            navigate(route)
+        val keep = maxOf(index, stack.indexOfLast { it.route is TextEditor })
+        if (keep < stack.lastIndex) {
+            stack.removeRange(keep + 1, stack.size)
+            rebuild()
         }
     }
 
@@ -117,7 +157,6 @@ class AppNavigator(
         }
         if (currentTab != startTab) {
             stacks.remove(currentTab)
-            if (startTab !in stacks) stacks[startTab] = mutableStateListOf(entry(startTab, startTab.root))
             currentTab = stacks.keys.last()
             rebuild()
             return true
@@ -134,11 +173,7 @@ class AppNavigator(
     /** Selecting the current tab again goes back to its root. */
     fun switchTab(tab: Tab) {
         if (tab == currentTab) {
-            val stack = stacks.getValue(tab)
-            if (stack.size > 1) {
-                stack.removeRange(1, stack.size)
-                rebuild()
-            }
+            popAbove(0)
             return
         }
         val stack = stacks.remove(tab) ?: mutableStateListOf(entry(tab, tab.root))
@@ -178,6 +213,9 @@ class AppNavigator(
     }
 }
 
+/** Routes that show or play one file. */
+private fun Route.isViewer() = this is FullScreen || this is AudioPlayer
+
 /** Routes that use only local files: the offline screens and the viewers of [AppNavigator.openLocal]. */
 private fun Route.isLocal() = when (this) {
     Offline, is OfflineFolder -> true
@@ -190,3 +228,6 @@ private fun Route.isLocal() = when (this) {
 }
 
 val LocalNavigator = staticCompositionLocalOf<AppNavigator> { error("No AppNavigator") }
+
+/** True in the root screen of a tab: it has no Back arrow. The same route can also be open above another screen. */
+val LocalTabRoot = staticCompositionLocalOf { false }
