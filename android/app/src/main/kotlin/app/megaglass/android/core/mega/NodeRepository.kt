@@ -188,22 +188,34 @@ class NodeRepository(private val mega: Mega) {
         api.await { createFolder(name, require(parent), it) }.nodeHandle
     }
 
-    suspend fun rename(handle: Long, name: String) {
-        io { api.await { renameNode(require(handle), name, it) } }
+    suspend fun rename(handle: Long, name: String) = io {
+        val node = require(handle)
+        val other = api.getParentNode(node)?.let { api.getChildNode(it, name) }
+        if (other != null && other.handle != handle) {
+            throw MegaException(MegaError.API_EEXIST, "The folder already contains an item named ${displayName(name)}")
+        }
+        api.await { renameNode(node, name, it) }
     }
 
     suspend fun move(handles: Collection<Long>, target: Long) = io {
         val dest = require(target)
-        val selected = handles.distinct().map(::require)
-        val names = HashSet<String>()
-        for (node in selected) {
+        val used = HashSet<String>()
+        val planned = handles.distinct().map(::require).map { node ->
             val name = node.name ?: throw MegaException(MegaError.API_EARGS, "Item has no name")
             val existing = api.getChildNode(dest, name)
-            if (!names.add(name) || existing != null && existing.handle != node.handle) {
-                throw MegaException(MegaError.API_EEXIST, "The destination already contains an item named $name")
+            if (existing != null && existing.handle != node.handle) {
+                throw MegaException(MegaError.API_EEXIST, "The destination already contains an item named ${displayName(name)}")
             }
+            // Of two selected items with the same name, the second one gets a free name, as in a copy.
+            val free = availableName(name, node.isFolder) { it in used || it != name && api.getChildNode(dest, it) != null }.also { used += it }
+            node to free.takeIf { it != name }
         }
-        forEach(handles) { node -> api.await { moveNode(node, dest, it) } }
+        batched(planned) { (node, name) -> moveTo(node, dest, name) }
+    }
+
+    /** Moves [node] into [dest], with a new name when [name] is not null. */
+    private suspend fun moveTo(node: MegaNode, dest: MegaNode, name: String?) {
+        if (name != null) api.await { moveNode(node, dest, name, it) } else api.await { moveNode(node, dest, it) }
     }
 
     suspend fun copy(handles: Collection<Long>, target: Long) = io {
@@ -232,7 +244,8 @@ class NodeRepository(private val mega: Mega) {
     /** Moves [nodes] to the Rubbish bin. [onMoved] gets the handle of each node after it moved. */
     private suspend fun moveNodesToRubbish(nodes: List<MegaNode>, onMoved: (Long) -> Unit = {}) {
         val dest = require(rubbishHandle)
-        val used = HashSet<String>()
+        // The user's own nodes keep their names, so a copy from a share must not use one of them.
+        val used = nodes.filter { api.getAccess(it) >= MegaShare.ACCESS_OWNER }.mapTo(HashSet()) { it.name.orEmpty() }
         val planned = nodes.map { node ->
             // Across share boundaries the SDK uses copy-delete, which can overwrite a file in the
             // target. Preserve existing trash entries with a distinct target name. An ordinary
@@ -243,7 +256,7 @@ class NodeRepository(private val mega: Mega) {
             node to name
         }
         batched(planned) { (node, name) ->
-            if (name != null) api.await { moveNode(node, dest, name, it) } else api.await { moveNode(node, dest, it) }
+            moveTo(node, dest, name)
             onMoved(node.handle)
         }
     }
