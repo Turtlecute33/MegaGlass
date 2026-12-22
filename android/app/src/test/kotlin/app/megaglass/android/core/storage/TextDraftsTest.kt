@@ -27,7 +27,7 @@ class TextDraftsTest {
     @Test fun aDraftFollowsItsFileToTheNextVersion() = runBlocking {
         val drafts = TextDrafts(temp.root, this)
         for (key in listOf("deleted", "old", "same", "old2", "new2")) drafts.write(key, key)
-        drafts.rekey { mapOf("old" to "new", "same" to "same", "old2" to "new2", "new2" to "new2")[it] }
+        drafts.rekey { mapOf("old" to "new", "same" to "same", "old2" to "new2", "new2" to "new2")[it.name] }
         assertEquals(setOf("new", "same", "new2"), temp.root.list()!!.toSet())
         assertEquals("old", drafts.read("new"))
         assertEquals("new2", drafts.read("new2"))

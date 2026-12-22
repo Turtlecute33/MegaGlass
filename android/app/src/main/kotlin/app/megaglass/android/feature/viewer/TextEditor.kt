@@ -142,6 +142,8 @@ fun TextEditorScreen(route: TextEditor) {
         if (!doc.dirty) askDiscard = false
         if (close) nav.backFrom(route)
     }
+    // A save makes a new node. When this screen starts again (a session that failed), it opens that one.
+    LaunchedEffect(doc.handle) { if (doc.handle != route.handle) nav.replaceTop(route, route.copy(handle = doc.handle)) }
 
     BackHandler(enabled = doc.dirty) { askDiscard = true }
 

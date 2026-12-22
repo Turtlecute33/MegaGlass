@@ -54,6 +54,16 @@ class NavigatorTest {
         assertEquals(listOf(Home, Transfers), root.routes)
     }
 
+    @Test fun replaceTopKeepsTheIdOfTheScreen() {
+        val nav = navigator()
+        nav.navigate(TextEditor(1))
+        val id = nav.backStack.last().id
+        nav.replaceTop(TextEditor(1), TextEditor(2))
+        assertEquals(listOf(id, TextEditor(2)), nav.backStack.last().let { listOf(it.id, it.route) })
+        nav.replaceTop(TextEditor(1), TextEditor(3))
+        assertEquals(TextEditor(2), nav.currentRoute)
+    }
+
     @Test fun popToOrNavigatePopsToAnOpenRouteOrOpensIt() {
         val nav = navigator(Tab.DRIVE)
         nav.navigate(Folder(1))

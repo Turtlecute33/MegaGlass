@@ -170,6 +170,14 @@ class AppNavigator(
         if (currentRoute == route) back()
     }
 
+    /** Gives the screen on top another route, only while [route] is on top. The screen keeps its id, and so its state. */
+    fun replaceTop(route: Route, new: Route) {
+        val stack = stacks.getValue(currentTab)
+        if (stack.last().route != route) return
+        stack[stack.lastIndex] = stack.last().copy(route = new)
+        rebuild()
+    }
+
     /** Selecting the current tab again goes back to its root. */
     fun switchTab(tab: Tab) {
         if (tab == currentTab) {

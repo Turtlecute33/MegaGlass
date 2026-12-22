@@ -4,6 +4,7 @@ import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import app.megaglass.android.MegaGlassApp
@@ -73,7 +74,8 @@ private fun ByteArray.startsWith(first: Int, second: Int) = size >= 2 && this[0]
 @Stable
 class TextDocument private constructor(private val route: TextEditor) {
     /** Each save makes a new node; the old one becomes a version. */
-    private var handle = route.handle
+    var handle by mutableLongStateOf(route.handle)
+        private set
     var title by mutableStateOf(route.localPath?.let { File(it).name }.orEmpty())
         private set
     /** The content of the last load or save. Null until the file is loaded. */
@@ -87,6 +89,9 @@ class TextDocument private constructor(private val route: TextEditor) {
         private set
     /** The editors that hold this document. A save can end after the last one closed. */
     var editors = 0
+
+    /** The draft on the disk is from this document. The same file can be open in another tab, with edits. */
+    private var hasDraft = false
 
     private val graph get() = MegaGlassApp.graph
 
@@ -109,7 +114,11 @@ class TextDocument private constructor(private val route: TextEditor) {
         val bytes = withContext(Dispatchers.IO) { file.readBytes() }
         val (content, utf8) = withContext(Dispatchers.Default) { decodeText(bytes) }
         editable = editable && utf8 && bytes.size <= EDIT_LIMIT
-        if (editable) setText(graph.drafts.read(MegaApiJava.handleToBase64(handle)) ?: content)
+        if (editable) {
+            val draft = graph.drafts.read(MegaApiJava.handleToBase64(handle))
+            hasDraft = draft != null
+            setText(draft ?: content)
+        }
         saved = content
         canEdit = editable
     }
@@ -125,7 +134,8 @@ class TextDocument private constructor(private val route: TextEditor) {
     fun keepDraft() {
         // After a logout no data of the account may stay.
         if (!canEdit || graph.session.state.value.let { it == SessionState.Closing || it == SessionState.LoggedOut }) return
-        graph.drafts.write(MegaApiJava.handleToBase64(handle), if (dirty) editor.text.toString() else null)
+        if (dirty || hasDraft) graph.drafts.write(MegaApiJava.handleToBase64(handle), if (dirty) editor.text.toString() else null)
+        hasDraft = dirty
     }
 
     fun discard() {
@@ -157,6 +167,7 @@ class TextDocument private constructor(private val route: TextEditor) {
                     title = name
                     saved = content
                     graph.drafts.write(MegaApiJava.handleToBase64(old), null)
+                    hasDraft = false
                     // The new version stays available offline (MEGAGLASS-UX-001). On a failure the old copy stays, marked old.
                     graph.scope.launch { catching { graph.offline.replaceVersion(old, new) } }
                     graph.scope.launch { showSaved(displayName(name)) }
