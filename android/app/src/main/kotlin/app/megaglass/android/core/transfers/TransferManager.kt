@@ -22,6 +22,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -212,6 +213,7 @@ class TransferManager(
     /** The downloads into an exact path that this process started, from their request to their end. */
     private val targets = HashMap<String, MegaCancelToken>()
     private val tokens = HashMap<Int, MegaCancelToken>()
+    /** One upload at a time looks for a free name and reserves it. */
     private val uploadGate = Mutex()
     private val reservedNames = HashSet<Pair<Long, String>>()
     /** History items whose Retry already started (tag, finishedAt). Stops a double tap from starting two copies. */
@@ -527,26 +529,33 @@ class TransferManager(
         onActive?.invoke()
     }
 
-    /** Uploads local files or folders into [parent]. A folder uploads with all its contents. */
-    suspend fun upload(sources: List<LocalSource>, parent: Long, purpose: String = Purpose.UPLOAD, startFirst: Boolean = false) =
-        withContext(Dispatchers.IO) { uploadGate.withLock {
+    /**
+     * Uploads local files or folders into [parent]. A folder uploads with all its contents. Other
+     * uploads get a free name, so that they keep the existing items even if the account has file
+     * versioning disabled. With [exactName], a file replaces the file of that name (a Save in the
+     * text editor), and a folder continues in the folder of that name (a Retry).
+     */
+    suspend fun upload(
+        sources: List<LocalSource>, parent: Long, purpose: String = Purpose.UPLOAD, startFirst: Boolean = false,
+        exactName: Boolean = Purpose.of(purpose) == Purpose.EDIT,
+    ) =
+        withContext(Dispatchers.IO) {
             check(accepting) { "The session has ended" }
             val node = api.getNodeByHandle(parent) ?: throw MegaException(MegaError.API_ENOENT, "Folder not found")
             if (!node.isFolder) throw IOException("Upload destination is not a folder")
+            if (api.isInRubbish(node)) throw MegaException(MegaError.API_ENOENT, "Folder not found")
             sources.forEach { s ->
                 val file = File(s.path)
                 if (!s.isContentUri && (!file.exists() || !file.canRead())) throw IOException("Cannot read upload source: ${s.name}")
             }
             for (s in sources) {
-                // The exact name: a Save in the text editor must replace the file of that name.
-                val requested = pathComponent(s.name)
-                // A Save in the text editor explicitly replaces a file. Other uploads preserve
-                // existing names even if the account has file versioning disabled.
-                val name = if (Purpose.of(purpose) == Purpose.EDIT) requested else availableName(requested, File(s.path).isDirectory) { candidate ->
-                    api.getChildNode(node, candidate) != null || synchronized(lock) { parent to candidate in reservedNames }
+                ensureActive()
+                val name = uploadGate.withLock {
+                    val free = if (exactName) s.name else availableName(pathComponent(s.name), File(s.path).isDirectory) { isNameTaken(node, it) }
+                    synchronized(lock) { reservedNames += parent to free }
+                    free
                 }
                 val reservation = parent to name
-                synchronized(lock) { reservedNames += reservation }
                 val options = MegaUploadOptions().apply {
                     setAppData(if (s.temporary && !purpose.endsWith(Purpose.TEMP_SUFFIX)) purpose + Purpose.TEMP_SUFFIX else purpose)
                     // The SDK deletes temporary sources on failure and cancellation too. Keep
@@ -566,7 +575,14 @@ class TransferManager(
                 }
             }
             if (sources.isNotEmpty()) onActive?.invoke()
-        } }
+        }
+
+    /** An upload in the queue has no cloud node yet, also one that the SDK resumed from an earlier process. */
+    private fun isNameTaken(parent: MegaNode, name: String): Boolean = synchronized(lock) {
+        parent.handle to name in reservedNames || records.values.any {
+            it.item.direction == Direction.UPLOAD && it.item.parentHandle == parent.handle && it.item.name == name
+        }
+    } || api.getChildNode(parent, name) != null
 
     fun pauseAll(pause: Boolean) {
         scope.launch(Dispatchers.IO) {
@@ -664,7 +680,7 @@ class TransferManager(
     /**
      * Starts a failed or cancelled transfer again. Returns false, and keeps the item in the list,
      * when it cannot start: the node is not in the account (link downloads), the source file of
-     * an upload is gone, or the target folder is gone.
+     * an upload is gone, or the target folder is gone or in the Rubbish bin.
      */
     suspend fun retry(item: TransferItem): Boolean {
         val key = item.tag to item.finishedAt
@@ -684,7 +700,8 @@ class TransferManager(
             if (item.direction == Direction.DOWNLOAD) {
                 File(item.localPath).parentFile != null && api.getNodeByHandle(item.nodeHandle) != null
             } else {
-                (isContentUri(item.localPath) || File(item.localPath).exists()) && api.getNodeByHandle(item.parentHandle) != null
+                (isContentUri(item.localPath) || File(item.localPath).exists()) &&
+                    api.getNodeByHandle(item.parentHandle)?.let { !api.isInRubbish(it) } == true
             }
         }
         if (!ready) return false
@@ -698,7 +715,9 @@ class TransferManager(
         if (item.direction == Direction.DOWNLOAD) {
             download(listOf(item.nodeHandle), File(item.localPath).parentFile!!, item.purpose.ifEmpty { Purpose.DOWNLOAD })
         } else {
-            upload(listOf(LocalSource(item.localPath, item.name, item.appData.endsWith(Purpose.TEMP_SUFFIX))), item.parentHandle, item.appData)
+            // The first try can have made the folder and some of its files.
+            upload(listOf(LocalSource(item.localPath, item.name, item.appData.endsWith(Purpose.TEMP_SUFFIX))), item.parentHandle, item.appData,
+                exactName = item.isFolder)
         }
         removeFromHistory(item)
         return true
