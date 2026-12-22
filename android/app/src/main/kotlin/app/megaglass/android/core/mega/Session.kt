@@ -235,6 +235,7 @@ class Session(
         // A block or a logout can come before this.
         _state.update { if (it is SessionState.Loading) SessionState.Loading(SessionState.Stage.FETCH_NODES, null) else it }
         val progressAt = AtomicLong(System.nanoTime())
+        var received = 0L
         coroutineScope {
             val watchdog = launch {
                 while (System.nanoTime() - progressAt.get() < FETCH_STALL_MS * 1_000_000) delay(1_000)
@@ -242,7 +243,11 @@ class Session(
             }
             try {
                 api.await(onUpdate = { r ->
-                    progressAt.set(System.nanoTime())
+                    // The SDK also sends an update for each connection that fails.
+                    if (r.transferredBytes > 0 && r.transferredBytes != received) {
+                        received = r.transferredBytes
+                        progressAt.set(System.nanoTime())
+                    }
                     val total = r.totalBytes
                     if (total > 0) {
                         _state.update { if (it is SessionState.Loading) SessionState.Loading(SessionState.Stage.FETCH_NODES, r.transferredBytes.toFloat() / total) else it }
@@ -258,16 +263,25 @@ class Session(
         _state.update { if (it is SessionState.Loading) SessionState.Ready else it }
     }
 
-    suspend fun createAccount(email: String, password: String, firstName: String, lastName: String) {
+    /**
+     * Without a network the SDK repeats a request for ever. No local logout after the timeout:
+     * [resendSignupLink] needs the session of the signup.
+     */
+    private suspend fun bounded(request: suspend () -> Unit) {
+        withTimeoutOrNull(LOGIN_TIMEOUT_MS) { request() }
+            ?: throw MegaException(MegaError.API_EAGAIN, res.getString(R.string.auth_timed_out))
+    }
+
+    suspend fun createAccount(email: String, password: String, firstName: String, lastName: String) = bounded {
         api.await { createAccount(email.trim(), password, firstName.trim(), lastName.trim(), it) }
     }
 
-    suspend fun resendSignupLink(email: String, name: String) {
+    suspend fun resendSignupLink(email: String, name: String) = bounded {
         api.await { resendSignupLink(email.trim(), name, it) }
     }
 
     /** Sends the password reset e-mail. The reset itself happens on mega.nz with the recovery key. */
-    suspend fun sendPasswordReset(email: String) {
+    suspend fun sendPasswordReset(email: String) = bounded {
         api.await { resetPassword(email.trim(), true, it) }
     }
 
