@@ -313,7 +313,7 @@ private fun LinkRow(link: String?, item: NodeItem, actions: NodeActionsState, ca
         enabled = canCreate && item.access >= MegaShare.ACCESS_OWNER && !item.isTakenDown,
         leadingContent = { Ic(R.drawable.ic_link) },
         supportingContent = { Text(link ?: stringResource(R.string.no_link), maxLines = 1, overflow = TextOverflow.Ellipsis) },
-        trailingContent = if (link != null) {
+        trailingContent = if (link != null && !item.isTakenDown) {
             { TextButton(onClick = { actions.run(NodeAction.REMOVE_LINK, listOf(item)) }) { Text(stringResource(R.string.action_remove_link)) } }
         } else null,
         colors = ListItemDefaults.colors(containerColor = Color.Transparent),
