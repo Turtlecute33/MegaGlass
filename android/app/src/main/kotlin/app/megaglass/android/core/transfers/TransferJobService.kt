@@ -25,16 +25,16 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.sample
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * A user-initiated data transfer job (Android 14+). While it runs, the system keeps the process
  * alive with no time limit, so the SDK can finish large transfers in the background.
- * The SDK does the transfers; this job only shows progress and ends when the queue is empty.
+ * The SDK does the transfers; this job only shows progress and ends when the queue is empty or paused.
  */
 class TransferJobService : JobService() {
 
@@ -51,20 +51,25 @@ class TransferJobService : JobService() {
             withTimeoutOrNull(RESUME_WAIT_MS) {
                 combine(MegaGlassApp.graph.session.state, transfers.resumed) { _, _ -> resuming() }.first { !it }
             }
-            // Give the SDK a moment to register the transfers that were just queued.
-            transfers.state.sample(1000).collect { state ->
-                if (state.isIdle) {
-                    // The snapshot can miss a transfer that started just now. That transfer found
-                    // this job running and did not schedule another one.
-                    if (!transfers.isIdleNow) return@collect
-                    jobFinished(params, false)
-                    s.cancel()
-                    return@collect
-                }
+            var shown: TransfersState? = null
+            while (true) {
+                // The first pause also gives the SDK time to register the transfers that were just queued.
+                delay(CHECK_MS)
+                val state = transfers.state.value
+                // Paused transfers do not need the job, which keeps the CPU awake: a resume starts it again.
+                if (transfers.isIdleNow || state.allPaused) break
+                if (state == shown) continue
+                shown = state
                 setNotification(params, TransferNotifications.ID, notifications.build(state), JOB_END_NOTIFICATION_POLICY_REMOVE)
                 val down = state.active.filter { it.direction == Direction.DOWNLOAD }.sumOf { it.transferred }
                 val up = state.active.filter { it.direction == Direction.UPLOAD }.sumOf { it.transferred }
                 updateTransferredNetworkBytes(params, down, up)
+            }
+            jobFinished(params, false)
+            // A transfer that started or resumed just now found this job and did not schedule another one.
+            MegaGlassApp.graph.scope.launch {
+                delay(CHECK_MS)
+                if (transfers.needsJob) schedule(applicationContext)
             }
         }
         return true
@@ -75,7 +80,7 @@ class TransferJobService : JobService() {
         scope = null
         // The system stopped the job (for example, the network was lost): it runs again when it
         // can, because the SDK continues the queue. The user or the app stopped it: it ends.
-        return (!MegaGlassApp.graph.transfers.isIdleNow || resuming()) &&
+        return (MegaGlassApp.graph.transfers.needsJob || resuming()) &&
             params.stopReason != JobParameters.STOP_REASON_USER &&
             params.stopReason != JobParameters.STOP_REASON_CANCELLED_BY_APP
     }
@@ -92,6 +97,7 @@ class TransferJobService : JobService() {
         private const val JOB_ID = 1001
         /** A session that loads longer than this: the job ends when the queue is empty. */
         private const val RESUME_WAIT_MS = 3 * 60_000L
+        private const val CHECK_MS = 1_000L
 
         /**
          * Schedules the job. A user-initiated job can only start while the app is visible;
@@ -134,14 +140,10 @@ class TransferNotifications(private val context: Context) {
         // Before the first transfer has a size, and for work that is not listed.
         val unknown = state.totalBytes <= 0
         val title = when {
+            state.allPaused -> context.getString(R.string.notif_paused)
             state.active.isEmpty() && state.syncing > 0 -> context.getString(R.string.notif_syncing)
             // Copies for uploads, viewer copies, or a queue that the SDK has not resumed yet.
             state.active.isEmpty() -> context.getString(R.string.notif_preparing)
-            // Pause all, or each transfer paused: the progress does not move until a resume.
-            state.active.all {
-                it.status == TransferStatus.PAUSED ||
-                    if (it.direction == Direction.UPLOAD) state.uploadsPaused else state.downloadsPaused
-            } -> context.getString(R.string.notif_paused)
             state.downloads > 0 && state.uploads > 0 ->
                 context.getString(
                     R.string.notif_transfers_both,

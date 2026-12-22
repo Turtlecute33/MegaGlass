@@ -183,7 +183,7 @@ class MegaGlassApp : Application(), SingletonImageLoader.Factory {
             // The transfer job can only start while the app is visible. Transfers that continued
             // without it (the system stopped it) get it back here.
             override fun onStart(owner: LifecycleOwner) {
-                if (!graph.transfers.isIdleNow) TransferJobService.schedule(this@MegaGlassApp)
+                if (graph.transfers.needsJob) TransferJobService.schedule(this@MegaGlassApp)
             }
 
             // All-files access can change while the app is in the background.

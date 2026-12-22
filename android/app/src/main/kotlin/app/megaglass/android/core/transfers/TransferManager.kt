@@ -112,6 +112,8 @@ data class TransfersState(
     val syncing: Int = 0,
     /** Uploads that are not in the queue yet (local copies), and transfers that the SDK has not started yet. */
     val preparing: Int = 0,
+    /** There are transfers, and none can continue before the user resumes them. */
+    val allPaused: Boolean = false,
 ) {
     val totalBytes: Long get() = active.sumOf { it.total }
     val transferredBytes: Long get() = active.sumOf { it.transferred }
@@ -158,6 +160,9 @@ class TransferManager(
 
     /** Same as `state.value.isIdle`, without the delay of the snapshot. */
     val isIdleNow: Boolean get() = synchronized(lock) { records.isEmpty() && batches.isEmpty() && pending == 0 }
+
+    /** Transfers run or can start: the background job must keep the process alive. */
+    val needsJob: Boolean get() = !isIdleNow && !state.value.allPaused
 
     private val _resumed = MutableStateFlow(false)
     /**
@@ -446,6 +451,8 @@ class TransferManager(
                 } else r.item
             }
             val (syncs, viewerCopies) = hidden.map { it.item }.partition { it.isSync }
+            fun paused(item: TransferItem) =
+                item.status == TransferStatus.PAUSED || if (item.direction == Direction.UPLOAD) uploadsPaused else downloadsPaused
             _state.value = TransfersState(
                 active = active,
                 finished = finished.toList(),
@@ -458,6 +465,8 @@ class TransferManager(
                 viewerProgress = viewerCopies.associate { it.localPath to it.progress },
                 syncing = syncs.size,
                 preparing = pending + batches.size,
+                allPaused = records.isNotEmpty() && pending == 0 && (batches.isEmpty() || downloadsPaused) &&
+                    records.values.all { paused(it.item) },
             )
         }
     }
@@ -607,6 +616,7 @@ class TransferManager(
                 catching { mega.folderApi.await { pauseTransfers(pause, it) } }.onFailure { onError?.invoke(res.userMessage(it)) }
             }
             markDirty()
+            if (!pause && !isIdleNow) onActive?.invoke()
         }
     }
 
@@ -617,6 +627,7 @@ class TransferManager(
         scope.launch(Dispatchers.IO) {
             catching { a.await { pauseTransferByTag(t, pause, it) } }.onFailure { onError?.invoke(res.userMessage(it)) }
             markDirty()
+            if (!pause) onActive?.invoke()
         }
     }
 
