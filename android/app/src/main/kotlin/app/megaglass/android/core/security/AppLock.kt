@@ -1,20 +1,23 @@
 package app.megaglass.android.core.security
 
-import app.megaglass.android.core.util.catching
-
+import android.content.ActivityNotFoundException
 import android.os.SystemClock
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import androidx.lifecycle.DefaultLifecycleObserver
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import app.megaglass.android.core.storage.Settings
+import app.megaglass.android.core.util.catching
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import java.security.KeyStore
 import java.security.MessageDigest
@@ -46,6 +49,23 @@ class AppLock(private val settings: Settings) : DefaultLifecycleObserver {
      * return from it does not lock (MEGAGLASS-UX-004). A normal exit to Home or Recents still locks.
      */
     fun expectReturn() = grace.expect()
+
+    /**
+     * Starts a picker, the camera or a settings page with [expectReturn]. False when no app can
+     * open it: then the grace does not start. Call it on the main thread.
+     */
+    fun startOutside(start: () -> Unit): Boolean = try {
+        start()
+        expectReturn()
+        true
+    } catch (_: ActivityNotFoundException) {
+        false
+    }
+
+    /** Waits until the activity of [lifecycle] is in front and the app is not locked. */
+    suspend fun awaitOpen(lifecycle: Lifecycle) {
+        combine(lifecycle.currentStateFlow, locked) { state, locked -> state.isAtLeast(Lifecycle.State.RESUMED) && !locked }.first { it }
+    }
 
     override fun onStop(owner: LifecycleOwner) {
         backgroundSince = SystemClock.elapsedRealtime()
