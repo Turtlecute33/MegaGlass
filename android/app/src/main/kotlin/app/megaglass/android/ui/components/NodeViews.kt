@@ -26,7 +26,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Checkbox
@@ -363,9 +365,13 @@ fun NodeCollection(
     footer: (@Composable () -> Unit)? = null,
 ) {
     val selecting = selection.isNotEmpty()
+    // Both outside the branches: each view keeps its position while the other one shows.
+    val gridState = rememberLazyGridState()
+    val listState = rememberLazyListState()
     if (grid) {
         LazyVerticalGrid(
             columns = GridCells.Adaptive(152.dp),
+            state = gridState,
             modifier = modifier,
             contentPadding = PaddingValues(
                 start = 12.dp, end = 12.dp, top = contentPadding.calculateTopPadding() + 4.dp,
@@ -390,7 +396,7 @@ fun NodeCollection(
             if (footer != null) item(key = "footer", span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) { footer() }
         }
     } else {
-        LazyColumn(modifier = modifier, contentPadding = contentPadding) {
+        LazyColumn(modifier = modifier, state = listState, contentPadding = contentPadding) {
             items(items, key = { it.handle }, contentType = { if (it.isFolder) 0 else 1 }) { item ->
                 NodeRow(
                     item = item,
