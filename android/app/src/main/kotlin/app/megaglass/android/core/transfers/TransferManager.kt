@@ -21,6 +21,8 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -28,6 +30,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import nz.mega.sdk.MegaApiJava
@@ -178,6 +181,8 @@ class TransferManager(
      * transfer from its start request until the SDK reports it. The transfer job counts it.
      */
     private var pending = 0
+    /** The jobs that make local copies for uploads now. Cancel all stops them too. */
+    private val preparations = HashSet<Job>()
 
     private val _completed = MutableSharedFlow<TransferItem>(extraBufferCapacity = 256)
     // SDK callbacks cannot suspend. A single drain preserves completion order without dropping
@@ -219,12 +224,15 @@ class TransferManager(
      * Runs [block], which makes the local copies for uploads, as pending work: the transfer job
      * starts now, while the app is visible, and does not end before the uploads are queued.
      */
-    suspend fun <T> preparing(block: suspend () -> T): T {
+    suspend fun <T> preparing(block: suspend () -> T): T = coroutineScope {
+        val job = coroutineContext.job
         val work = Pending()
+        synchronized(lock) { preparations += job }
         onActive?.invoke()
         try {
-            return block()
+            block()
         } finally {
+            synchronized(lock) { preparations -= job }
             work.done()
         }
     }
@@ -675,6 +683,8 @@ class TransferManager(
         api.getTransfers(MegaTransfer.TYPE_DOWNLOAD)?.map { it.toItem(key(api, it.tag)) }.orEmpty()
 
     fun cancelAll() {
+        // The copies first, so that they do not start new uploads.
+        synchronized(lock) { preparations.toList() }.forEach { it.cancel() }
         synchronized(lock) { (records.keys + batches).toList() }.forEach(::cancel)
     }
 
