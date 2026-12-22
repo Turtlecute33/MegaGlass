@@ -1,6 +1,7 @@
 package app.megaglass.android.feature.viewer
 
 import android.app.PendingIntent
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Process
@@ -21,16 +22,18 @@ import app.megaglass.android.MainActivity
 import app.megaglass.android.MegaGlassApp
 import app.megaglass.android.R
 import app.megaglass.android.core.media.NodeImage
+import app.megaglass.android.core.mega.SessionState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.IOException
 import java.util.UUID
-import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Background audio playback with the system media controls and notification.
@@ -81,6 +84,14 @@ class PlaybackService : MediaSessionService() {
                 }
             })
             .build()
+        // A logout in the background: the player screen can keep the service bound, and then
+        // stopService does not end it.
+        scope.launch {
+            MegaGlassApp.graph.session.state.first { it == SessionState.Closing || it == SessionState.LoggedOut }
+            player.stop()
+            player.clearMediaItems()
+            stopSelf()
+        }
         // The app lock can change while the queue plays: the system controls follow it.
         scope.launch {
             MegaGlassApp.graph.settings.state.map { it.passcodeHash != null }.distinctUntilChanged().collect { hidden ->
@@ -115,11 +126,21 @@ class PlaybackService : MediaSessionService() {
         return spec.withUri(Uri.parse(link))
     }
 
-    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
+    /**
+     * No session for a media button without a queue, for example from the notification of a process
+     * that has stopped: Media3 then ends the service in the way that Android needs.
+     */
+    @OptIn(UnstableApi::class)
+    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session?.takeUnless {
+        it.player.mediaItemCount == 0 &&
+            controllerInfo.connectionHints.getString(CONNECTION_HINT_KEY_CONTROLLER_INFO_TYPE) == Intent.ACTION_MEDIA_BUTTON
+    }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
         val player = session?.player
-        if (player == null || !player.playWhenReady || player.mediaItemCount == 0) stopSelf()
+        // After the end and after an error the player still "wants" to play. An empty queue is in one of these states too.
+        if (player == null || !player.playWhenReady ||
+            player.playbackState == Player.STATE_IDLE || player.playbackState == Player.STATE_ENDED) stopSelf()
     }
 
     override fun onDestroy() {
@@ -132,6 +153,15 @@ class PlaybackService : MediaSessionService() {
         PlaybackQueue.clear()
         StreamServer.releasePlayback()
         super.onDestroy()
+    }
+
+    companion object {
+        /** Ends the playback and forgets its tracks. */
+        fun stop(context: Context) {
+            context.stopService(Intent(context, PlaybackService::class.java))
+            StreamServer.releasePlayback()
+            PlaybackQueue.clear()
+        }
     }
 }
 
@@ -173,17 +203,28 @@ internal fun cachedArt(entry: MediaEntry): Uri? =
  */
 object PlaybackQueue {
     private const val SCHEME = "megaglass-track"
-    private val entries = ConcurrentHashMap<String, MediaEntry>()
+    private val entries = MutableStateFlow<Map<String, MediaEntry>>(emptyMap())
 
-    /** Returns a new media id for each entry. */
-    fun add(list: List<MediaEntry>): List<String> = list.map { e -> UUID.randomUUID().toString().also { entries[it] = e } }
+    /** Makes [list] the queue, in place of the last one. Returns a new media id for each entry. */
+    fun replace(list: List<MediaEntry>): List<String> {
+        val ids = list.map { UUID.randomUUID().toString() }
+        entries.value = ids.zip(list).toMap()
+        return ids
+    }
 
-    operator fun get(mediaId: String?): MediaEntry? = mediaId?.let(entries::get)
+    operator fun get(mediaId: String?): MediaEntry? = mediaId?.let(entries.value::get)
+
+    /** Waits until no track of the queue matches [uses], so that the files or the link of these tracks can go. */
+    suspend fun awaitGone(uses: (MediaEntry) -> Boolean) {
+        entries.first { it.values.none(uses) }
+    }
 
     /** Player URI of a cloud track; PlaybackService replaces it with a server link. */
     fun uri(mediaId: String): Uri = Uri.Builder().scheme(SCHEME).authority(mediaId).build()
 
     fun idOf(uri: Uri): String? = uri.authority?.takeIf { uri.scheme == SCHEME }
 
-    fun clear() = entries.clear()
+    fun clear() {
+        entries.value = emptyMap()
+    }
 }

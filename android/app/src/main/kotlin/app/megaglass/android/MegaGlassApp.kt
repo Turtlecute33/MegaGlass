@@ -14,10 +14,7 @@ import app.megaglass.android.core.mega.SessionState
 import app.megaglass.android.feature.contacts.ContactDirectory
 import app.megaglass.android.feature.photos.PhotosRepository
 import app.megaglass.android.feature.viewer.PreviewCache
-import app.megaglass.android.feature.viewer.StreamServer
-import app.megaglass.android.feature.viewer.PlaybackQueue
 import app.megaglass.android.feature.viewer.PlaybackService
-import android.content.Intent
 import app.megaglass.android.core.Messenger
 import app.megaglass.android.core.mega.Mega
 import app.megaglass.android.core.security.AppLock
@@ -141,9 +138,7 @@ class AppGraph(val context: Context) {
             showSaved(files.rescueCaptures(emptySet(), all = true))
         }
         opener.clear()
-        context.stopService(Intent(context, PlaybackService::class.java))
-        StreamServer.releasePlayback()
-        PlaybackQueue.clear()
+        PlaybackService.stop(context)
         ContactDirectory.clearIfCreated()
         val sortsCleared = catching { folderSorts.clear() }
         images.clear()

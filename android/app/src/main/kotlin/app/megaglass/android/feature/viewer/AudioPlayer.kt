@@ -95,9 +95,7 @@ fun AudioPlayerScreen(route: AudioPlayer) {
         }
     }
 
-    val folderLink = route.source is MediaSource.FolderLink
     val requestedId = route.localPath?.let { "f:" + File(it).absolutePath } ?: "h:${route.handle}"
-    val serverError = stringResource(R.string.viewer_stream_error)
     val appName = stringResource(R.string.app_name)
     val emptyText = stringResource(R.string.viewer_not_found)
 
@@ -118,25 +116,21 @@ fun AudioPlayerScreen(route: AudioPlayer) {
             error = emptyText
             return@LaunchedEffect
         }
-        val api = if (folderLink) graph.mega.folderApi else graph.mega.api
         // With the app lock on, the notification and the lock screen show no names or covers.
         val hidden = graph.lock.isEnabled
-        val items = withContext(Dispatchers.IO) {
-            if (list.any { !it.isLocal } && !StreamServer.holdForPlayback(api)) return@withContext null
-            list.zip(PlaybackQueue.add(list)).map { (e, id) ->
-                // Artwork: the cached thumbnail only. The start item loads its thumbnail after play starts.
-                val art = if (hidden) null else cachedArt(e)
-                val metadata = if (hidden) hiddenMetadata(appName) else trackMetadata(e, art)
-                MediaItem.Builder()
-                    .setMediaId(id)
-                    .setUri(e.file?.let(Uri::fromFile) ?: PlaybackQueue.uri(id))
-                    .setMediaMetadata(metadata)
-                    .build()
-            }
+        // Artwork: the cached thumbnail only. The start item loads its thumbnail after play starts.
+        val metadata = withContext(Dispatchers.IO) {
+            list.map { if (hidden) hiddenMetadata(appName) else trackMetadata(it, cachedArt(it)) }
         }
-        if (items == null) {
-            error = serverError
-            return@LaunchedEffect
+        // The last queue ends, and the service releases its stream server. It opens a server again
+        // when a track needs one.
+        c.stop()
+        val items = PlaybackQueue.replace(list).mapIndexed { i, id ->
+            MediaItem.Builder()
+                .setMediaId(id)
+                .setUri(list[i].file?.let(Uri::fromFile) ?: PlaybackQueue.uri(id))
+                .setMediaMetadata(metadata[i])
+                .build()
         }
         val start = index.coerceIn(0, items.size - 1)
         c.setMediaItems(items, start, 0)
