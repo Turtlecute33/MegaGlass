@@ -76,6 +76,7 @@
         <item quantity="other">%d uploads</item>
     </plurals>
     <string name="notif_preparing">Preparing transfers</string>
+    <string name="notif_syncing">Syncing</string>
     <string name="notif_paused">Transfers paused</string>
     <plurals name="notif_uploading">
         <item quantity="one">Uploading %d file</item>

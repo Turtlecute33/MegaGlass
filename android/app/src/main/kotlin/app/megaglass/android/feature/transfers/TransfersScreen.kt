@@ -105,7 +105,7 @@ fun TransfersScreen() {
                             DropdownMenu(menu, onDismissRequest = { menu = false }) {
                                 DropdownMenuItem(
                                     text = { Text(stringResource(R.string.cancel_all)) },
-                                    enabled = !state.isIdle,
+                                    enabled = state.active.isNotEmpty() || state.preparing > 0,
                                     leadingIcon = { Ic(R.drawable.ic_cancel) },
                                     onClick = { menu = false; confirmCancel = true },
                                 )

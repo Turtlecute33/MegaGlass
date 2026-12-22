@@ -87,9 +87,13 @@ data class TransferItem(
     val error: String? = null,
     val finishedAt: Long = 0,
     val fileCount: Long = 0,
+    /** Part of a sync or a backup. The sync engine starts it, and starts it again after an error. */
+    val isSync: Boolean = false,
 ) {
     val progress: Float get() = if (total > 0) (transferred.toFloat() / total).coerceIn(0f, 1f) else 0f
     val purpose: String get() = Purpose.of(appData)
+    /** Not in the lists: a viewer copy is part of opening a file, and the sync screen shows the syncs. */
+    val hidden: Boolean get() = isSync || purpose == Purpose.PREVIEW
 }
 
 @Immutable
@@ -104,13 +108,15 @@ data class TransfersState(
     /** Hidden viewer downloads still need the background job to stay alive. */
     val internalTransfers: Int = 0,
     val viewerProgress: Map<String, Float> = emptyMap(),
+    /** Transfers of syncs. They are not listed, but they also need the background job. */
+    val syncing: Int = 0,
     /** Uploads that are not in the queue yet (local copies), and transfers that the SDK has not started yet. */
     val preparing: Int = 0,
 ) {
     val totalBytes: Long get() = active.sumOf { it.total }
     val transferredBytes: Long get() = active.sumOf { it.transferred }
     val progress: Float get() = totalBytes.let { if (it > 0) transferredBytes.toFloat() / it else 0f }
-    val isIdle: Boolean get() = active.isEmpty() && internalTransfers == 0 && preparing == 0
+    val isIdle: Boolean get() = active.isEmpty() && internalTransfers == 0 && syncing == 0 && preparing == 0
     val downloads: Int get() = active.count { it.direction == Direction.DOWNLOAD }
     val uploads: Int get() = active.count { it.direction == Direction.UPLOAD }
 }
@@ -304,8 +310,10 @@ class TransferManager(
                     transferred = if (status == TransferStatus.COMPLETED) transfer.totalBytes else transfer.transferredBytes,
                 )
                 if ((r?.folderTag ?: parentOf(api, transfer)) == 0) {
-                    finished.addFirst(item)
-                    while (finished.size > MAX_HISTORY) finished.removeLast()
+                    if (!item.hidden) {
+                        finished.addFirst(item)
+                        while (finished.size > MAX_HISTORY) finished.removeLast()
+                    }
                     completionQueue.trySend(epoch to item)
                 }
                 if (records.isEmpty()) overQuota = false
@@ -404,6 +412,7 @@ class TransferManager(
         isFolder = isFolderTransfer,
         appData = appData ?: "",
         fileCount = fileCount,
+        isSync = isSyncTransfer || isBackupTransfer,
     )
 
     /** Top-level items only: the files of a folder transfer add their bytes to the folder item. */
@@ -423,24 +432,25 @@ class TransferManager(
                     acc[2] += r.item.speed
                 }
             }
-            // Viewer copies (Purpose.PREVIEW) are part of opening a file, not user transfers.
-            val (viewerCopies, listed) = records.values.filter { it.folderTag == 0 }.partition { it.item.purpose == Purpose.PREVIEW }
+            val (hidden, listed) = records.values.filter { it.folderTag == 0 }.partition { it.item.hidden }
             val active = listed.map { r ->
                 val acc = folders[r.item.tag]
                 if (r.item.isFolder && acc != null && acc[1] > r.item.total) {
                     r.item.copy(transferred = acc[0], total = acc[1], speed = acc[2])
                 } else r.item
             }
+            val (syncs, viewerCopies) = hidden.map { it.item }.partition { it.isSync }
             _state.value = TransfersState(
                 active = active,
-                finished = finished.filter { it.purpose != Purpose.PREVIEW },
+                finished = finished.toList(),
                 downloadSpeed = downloadSpeed,
                 uploadSpeed = uploadSpeed,
                 downloadsPaused = downloadsPaused,
                 uploadsPaused = uploadsPaused,
                 overQuota = overQuota,
                 internalTransfers = viewerCopies.size,
-                viewerProgress = viewerCopies.associate { it.item.localPath to it.item.progress },
+                viewerProgress = viewerCopies.associate { it.localPath to it.progress },
+                syncing = syncs.size,
                 preparing = pending + batches.size,
             )
         }

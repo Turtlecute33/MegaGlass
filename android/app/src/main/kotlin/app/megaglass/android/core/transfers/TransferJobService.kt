@@ -132,6 +132,7 @@ class TransferNotifications(private val context: Context) {
         )
         val percent = (state.progress * 100).toInt()
         val title = when {
+            state.active.isEmpty() && state.syncing > 0 -> context.getString(R.string.notif_syncing)
             // Copies for uploads, viewer copies, or a queue that the SDK has not resumed yet.
             state.active.isEmpty() -> context.getString(R.string.notif_preparing)
             // Pause all, or each transfer paused: the progress does not move until a resume.
