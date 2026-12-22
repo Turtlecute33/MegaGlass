@@ -321,32 +321,44 @@ class NodeRepository(private val mega: Mega) {
         api.await { remove(node, it) }
     }
 
-    /** Deletes items in the Rubbish bin; nothing when one of them is no longer there (restored meanwhile). */
-    suspend fun deleteFromRubbish(handles: Collection<Long>) = io {
-        val selected = topLevel(handles).map(::require)
-        if (selected.any { !api.isInRubbish(it) }) throw MegaException(MegaError.API_EARGS, "An item is no longer in the rubbish bin")
-        batched(selected) { node -> api.await { remove(node, it) } }
+    /** A restored item, also from another device, must not be deleted or moved with the rest of a selection. */
+    private fun checkInRubbish(node: MegaNode) {
+        if (!api.isInRubbish(node)) throw MegaException(MegaError.API_EARGS, "An item is no longer in the rubbish bin")
     }
 
-    /** Moves items out of the Rubbish bin to where they were, or to Cloud drive; nothing when one of them is no longer there. */
-    suspend fun restore(handles: Collection<Long>) = io {
+    /** Deletes items in the Rubbish bin; nothing when one of them is no longer there at the start. */
+    suspend fun deleteFromRubbish(handles: Collection<Long>) = io {
         val selected = topLevel(handles).map(::require)
-        // Restored meanwhile on another device: a second move would take the live item away.
-        if (selected.any { !api.isInRubbish(it) }) throw MegaException(MegaError.API_EARGS, "An item is no longer in the rubbish bin")
-        val used = HashMap<Long, MutableSet<String>>()
-        val planned = selected.map { node ->
-            val original = api.getNodeByHandle(node.restoreHandle)
-            val dest = original?.takeIf { !api.isInRubbish(it) } ?: require(rootHandle)
-            // Into an incoming share the SDK uses copy-delete, which replaces a file of the same
-            // name there. Restore under a distinct name, as moveToRubbish does.
-            val name = if (api.getAccess(dest) < MegaShare.ACCESS_OWNER) {
-                val taken = used.getOrPut(dest.handle) { HashSet() }
-                availableName(node.name.orEmpty(), node.isFolder) { it in taken || api.getChildNode(dest, it) != null }.also { taken += it }
-            } else null
-            Triple(node, dest, name)
+        selected.forEach(::checkInRubbish)
+        batched(selected) { node ->
+            checkInRubbish(node)
+            api.await { remove(node, it) }
         }
-        batched(planned) { (node, dest, name) ->
-            if (name != null) api.await { moveNode(node, dest, name, it) } else api.await { moveNode(node, dest, it) }
+    }
+
+    /** Moves items out of the Rubbish bin to where they were, or to Cloud drive; nothing when one of them is no longer there at the start. */
+    suspend fun restore(handles: Collection<Long>) = io {
+        var left = topLevel(handles)
+        left.map(::require).forEach(::checkInRubbish)
+        val used = HashMap<Long, MutableSet<String>>()
+        while (left.isNotEmpty()) {
+            val first = restoreFirst(left, { api.getNodeByHandle(it)?.restoreHandle }, { api.getNodeByHandle(it)?.parentHandle })
+            val planned = first.map(::require).map { node ->
+                val original = api.getNodeByHandle(node.restoreHandle)
+                val dest = original?.takeIf { !api.isInRubbish(it) && api.getAccess(it) >= MegaShare.ACCESS_READWRITE } ?: require(rootHandle)
+                // Into an incoming share the SDK uses copy-delete, which replaces a file of the same
+                // name there. Restore under a distinct name, as moveToRubbish does.
+                val name = if (api.getAccess(dest) < MegaShare.ACCESS_OWNER) {
+                    val taken = used.getOrPut(dest.handle) { HashSet() }
+                    availableName(node.name.orEmpty(), node.isFolder) { it in taken || api.getChildNode(dest, it) != null }.also { taken += it }
+                } else null
+                Triple(node, dest, name)
+            }
+            batched(planned) { (node, dest, name) ->
+                checkInRubbish(node)
+                moveTo(node, dest, name)
+            }
+            left = left - first.toSet()
         }
     }
 
