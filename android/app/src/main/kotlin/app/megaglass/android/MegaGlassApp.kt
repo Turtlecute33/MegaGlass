@@ -33,6 +33,7 @@ import app.megaglass.android.core.storage.trimImageCache
 import app.megaglass.android.core.transfers.TransferJobService
 import app.megaglass.android.core.transfers.TransferManager
 import app.megaglass.android.core.util.userMessage
+import app.megaglass.android.core.util.catching
 import coil3.ImageLoader
 import coil3.PlatformContext
 import coil3.SingletonImageLoader
@@ -94,7 +95,7 @@ class AppGraph(val context: Context) {
                 .map { it.isAtLeast(Lifecycle.State.STARTED) }.distinctUntilChanged().filter { it }
                 .collect {
                     lock.locked.first { !it }
-                    showSaved(files.rescueCaptures(transfers.uploadingPaths()))
+                    if (!files.capturesDir.list().isNullOrEmpty()) showSaved(files.rescueCaptures(transfers.uploadingPaths()))
                 }
         }
         // Decrypted copies of cloud files stay only up to a size limit.
@@ -118,28 +119,29 @@ class AppGraph(val context: Context) {
     }
 
     private suspend fun clearUserData() {
-        settings.update { it.copy(cameraUploads = false, cuSince = 0) }
+        // A step that writes or that checks its result can fail, for example with full storage. The
+        // steps after it still remove their data, and the first error goes to the session at the end.
+        val settingsCleared = catching { settings.update { it.copy(cameraUploads = false, cuSince = 0) } }
         CameraUploads.cancel(context)
         transfers.endSession()
         // Photos from "Take photo" that did not upload belong to the user of this device, not to
-        // the account: they go to the gallery, not with the session of the next account. With the
-        // app lock, only after an unlock: the gallery is open to anyone who has the phone. The
+        // the account: they go to the gallery, not with the session of the next account. Only when
+        // the app is in front and unlocked: the gallery is open to anyone who has the phone, the app
+        // locks on its return from the background, and the camera app can still write a photo. The
         // lock screen also covers the login, so no other account can log in before.
-        if (lock.isEnabled && lock.locked.value) {
-            scope.launch(Dispatchers.IO) {
-                lock.locked.first { !it }
-                showSaved(files.rescueCaptures(emptySet(), all = true))
-            }
-        } else showSaved(files.rescueCaptures(emptySet(), all = true))
+        scope.launch(Dispatchers.IO) {
+            lock.awaitOpen(ProcessLifecycleOwner.get().lifecycle)
+            showSaved(files.rescueCaptures(emptySet(), all = true))
+        }
         opener.clear()
         context.stopService(Intent(context, PlaybackService::class.java))
         StreamServer.releasePlayback()
         PlaybackQueue.clear()
         ContactDirectory.clearIfCreated()
-        folderSorts.clear()
+        val sortsCleared = catching { folderSorts.clear() }
         images.clear()
         PhotosRepository.clear()
-        offline.clear()
+        val offlineCleared = catching { offline.clear() }
         files.openDir.deleteRecursively()
         File(context.cacheDir, "preview").deleteRecursively()
         File(context.cacheDir, "links").deleteRecursively()
@@ -147,6 +149,7 @@ class AppGraph(val context: Context) {
         File(context.cacheDir, "avatar").deleteRecursively()
         coil3.SingletonImageLoader.get(context).memoryCache?.clear()
         mega.clearCaches()
+        listOf(settingsCleared, sortsCleared, offlineCleared).forEach { it.getOrThrow() }
     }
 
     /** Most settings writes have no caller that waits: on a full disk they show a message, not a crash. */
