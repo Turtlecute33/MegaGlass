@@ -24,25 +24,39 @@ import app.megaglass.android.core.util.FileType
 import app.megaglass.android.feature.viewer.PreviewCache
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import nz.mega.sdk.MegaApiJava
 import nz.mega.sdk.MegaNode
 import java.io.File
+import java.util.concurrent.atomic.AtomicInteger
 
-/** A short message for the snackbar. */
-data class UiMessage(val text: String, val actionLabel: String? = null, val onAction: (() -> Unit)? = null)
+/** A short message for the snackbar. [round] counts the calls of [Messenger.clear] before it. */
+class UiMessage(val text: String, val actionLabel: String?, val onAction: (() -> Unit)?, val round: Int)
 
-/** App-wide snackbar messages. */
+/** App-wide snackbar messages. They wait for the UI; of a long queue, the newest stay. */
 class Messenger {
-    private val _messages = MutableSharedFlow<UiMessage>(extraBufferCapacity = 16)
-    val messages: SharedFlow<UiMessage> = _messages
+    private val queue = Channel<UiMessage>(16, BufferOverflow.DROP_OLDEST)
+    /** Each message goes to one collector only (AppRoot). */
+    val messages: Flow<UiMessage> = queue.receiveAsFlow()
+
+    private val round = AtomicInteger()
 
     fun show(text: String, actionLabel: String? = null, onAction: (() -> Unit)? = null) {
-        _messages.tryEmit(UiMessage(text, actionLabel, onAction))
+        queue.trySend(UiMessage(text, actionLabel, onAction, round.get()))
     }
+
+    /** Forgets the messages up to now, also one that waits in the UI: after a logout they must not show names of files. */
+    fun clear() {
+        round.incrementAndGet()
+    }
+
+    fun isCleared(message: UiMessage) = message.round != round.get()
 }
 
 /**

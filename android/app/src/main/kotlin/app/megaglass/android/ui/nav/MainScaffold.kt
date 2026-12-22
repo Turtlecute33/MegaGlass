@@ -24,10 +24,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Badge
 import androidx.compose.material3.CircularWavyProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.adaptive.currentWindowAdaptiveInfo
@@ -60,6 +58,7 @@ import app.megaglass.android.core.util.Format
 import app.megaglass.android.ui.components.Ic
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.merge
+import kotlinx.coroutines.flow.onSubscription
 import kotlinx.coroutines.withContext
 
 private data class TabInfo(val tab: Tab, val label: Int, val icon: Int, val selectedIcon: Int)
@@ -70,22 +69,14 @@ private val tabs = listOf(
     TabInfo(Tab.MENU, R.string.tab_menu, R.drawable.ic_account_circle, R.drawable.ic_account_circle_fill),
 )
 
+/** [snackbar] shows the messages of the app: AppRoot collects them. */
 @Composable
-fun MainScaffold(nav: AppNavigator) {
+fun MainScaffold(nav: AppNavigator, snackbar: SnackbarHostState) {
     val graph = MegaGlassApp.graph
     val route = nav.currentRoute
     val fullScreen = route is FullScreen
-    val snackbar = remember { SnackbarHostState() }
     val viewModels = remember(nav) { NavigationViewModels() }
     DisposableEffect(viewModels) { onDispose { viewModels.close() } }
-
-    LaunchedEffect(Unit) {
-        graph.messenger.messages.collect { m ->
-            // With an action the default duration is Indefinite, which would hold back all later messages.
-            val result = snackbar.showSnackbar(m.text, m.actionLabel, withDismissAction = m.actionLabel == null, duration = SnackbarDuration.Long)
-            if (result == SnackbarResult.ActionPerformed) m.onAction?.invoke()
-        }
-    }
 
     // Syncs paused without all-files access, also before this screen showed.
     val pausedText = stringResource(R.string.sync_access_paused_short)
@@ -94,8 +85,7 @@ fun MainScaffold(nav: AppNavigator) {
         graph.mega.syncsPausedForAccess.collect { paused ->
             if (!paused) return@collect
             graph.mega.syncsPausedForAccess.value = false
-            val result = snackbar.showSnackbar(pausedText, openLabel, duration = SnackbarDuration.Long)
-            if (result == SnackbarResult.ActionPerformed) nav.navigate(Syncs)
+            graph.messenger.show(pausedText, openLabel) { nav.navigate(Syncs) }
         }
     }
 
@@ -105,8 +95,8 @@ fun MainScaffold(nav: AppNavigator) {
         suspend fun count() = withContext(Dispatchers.IO) {
             graph.mega.api.numUnreadUserAlerts + graph.mega.api.incomingContactRequests.size
         }
-        badge = count()
-        merge(graph.mega.alerts, graph.mega.contactRequests).collect { badge = count() }
+        // The first count comes after the subscription, so that no change is missed between the two.
+        merge(graph.mega.alerts, graph.mega.contactRequests.onSubscription { emit(Unit) }).collect { badge = count() }
     }
 
     // Selection toolbars on screen. The transfer pill hides while one shows, so that it does not take their taps.
@@ -192,7 +182,8 @@ fun HideTransferPill() {
 private fun TransferPill(visible: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val state by MegaGlassApp.graph.transfers.state.collectAsStateWithLifecycle()
     AnimatedVisibility(
-        visible = visible && !state.isIdle,
+        // Not for the downloads of a viewer: Transfers does not list them.
+        visible = visible && (state.active.isNotEmpty() || state.preparing > 0),
         modifier = modifier,
         enter = scaleIn() + fadeIn() + slideInVertically { it },
         exit = scaleOut() + fadeOut() + slideOutVertically { it },

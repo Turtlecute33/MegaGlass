@@ -124,6 +124,7 @@ class AppGraph(val context: Context) {
         val settingsCleared = catching { settings.update { it.copy(cameraUploads = false, cuSince = 0) } }
         CameraUploads.cancel(context)
         transfers.endSession()
+        messenger.clear()
         // Photos from "Take photo" that did not upload belong to the user of this device, not to
         // the account: they go to the gallery, not with the session of the next account. Only when
         // the app is in front and unlocked: the gallery is open to anyone who has the phone, the app

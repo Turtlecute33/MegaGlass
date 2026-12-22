@@ -31,8 +31,10 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -113,7 +115,9 @@ fun AppRoot(incoming: MutableStateFlow<IncomingAction?>) {
     val settings by graph.settings.state.collectAsStateWithLifecycle()
     val session by graph.session.state.collectAsStateWithLifecycle()
     val locked by graph.lock.locked.collectAsStateWithLifecycle()
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
     val screen = session.screenKey()
+    val ready = screen == "ready"
     val ended = screen == "closing" || screen == "out"
 
     // Offline files, also without a ready session (MEGAGLASS-UX-002). Back at the root or a logout closes them.
@@ -126,12 +130,24 @@ fun AppRoot(incoming: MutableStateFlow<IncomingAction?>) {
         offerOffline = true
     }
 
+    // The one collector of the messages. The lock would cover a snackbar for all of its time.
+    val snackbar = remember { SnackbarHostState() }
+    LaunchedEffect(Unit) {
+        graph.messenger.messages.collect { m ->
+            graph.lock.awaitOpen(lifecycle)
+            if (graph.messenger.isCleared(m)) return@collect
+            // With an action the default duration is Indefinite, which would hold back all later messages.
+            val result = snackbar.showSnackbar(m.text, m.actionLabel, withDismissAction = m.actionLabel == null, duration = SnackbarDuration.Long)
+            if (result == SnackbarResult.ActionPerformed) m.onAction?.invoke()
+        }
+    }
+
     MegaGlassTheme(settings) {
         Surface(color = MaterialTheme.colorScheme.surface) {
             Box(Modifier.fillMaxSize()) {
                 CompositionLocalProvider(LocalAppLocked provides (locked && graph.lock.isEnabled)) {
                     if (showOffline && !ended) {
-                        OfflineOnlyHost(onClose = { showOffline = false })
+                        OfflineOnlyHost(snackbar, onClose = { showOffline = false })
                     } else AnimatedContent(
                         targetState = screen,
                         transitionSpec = { fadeIn() togetherWith fadeOut() },
@@ -164,9 +180,10 @@ fun AppRoot(incoming: MutableStateFlow<IncomingAction?>) {
                                     onOffline = if (failed?.cleanup == true) null else { { showOffline = true } },
                                 )
                             }
-                            else -> ReadyContent(incoming)
+                            else -> ReadyContent(incoming, snackbar)
                         }
                     }
+                    if (!ready && !showOffline) SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).navigationBarsPadding())
                 }
                 if (locked && graph.lock.isEnabled) {
                     // Covers the app at once (no fade), so that its content does not show for a frame.
@@ -213,7 +230,7 @@ private fun SessionState.screenKey() = when (this) {
 }
 
 @Composable
-private fun ReadyContent(incoming: MutableStateFlow<IncomingAction?>) {
+private fun ReadyContent(incoming: MutableStateFlow<IncomingAction?>, snackbar: SnackbarHostState) {
     val graph = MegaGlassApp.graph
     // The start page applies when the app opens (or after a login), not when the setting changes.
     val navigator = remember {
@@ -264,7 +281,7 @@ private fun ReadyContent(incoming: MutableStateFlow<IncomingAction?>) {
     }
 
     CompositionLocalProvider(LocalNavigator provides navigator) {
-        MainScaffold(navigator)
+        MainScaffold(navigator, snackbar)
         // Files shared from another app wait for the unlock: a dialog would show above the lock.
         uploadUris?.takeUnless { locked && graph.lock.isEnabled }?.let { uris ->
             UploadDestinationDialog(uris = uris, onDismiss = { uploadUris = null })
@@ -277,13 +294,11 @@ private fun ReadyContent(incoming: MutableStateFlow<IncomingAction?>) {
  * which open only local routes. AppRoot keeps it below the lock.
  */
 @Composable
-private fun OfflineOnlyHost(onClose: () -> Unit) {
+private fun OfflineOnlyHost(snackbar: SnackbarHostState, onClose: () -> Unit) {
     val graph = MegaGlassApp.graph
     val nav = remember { AppNavigator(graph, Tab.HOME, onExit = onClose) }
     val viewModels = remember { NavigationViewModels() }
     DisposableEffect(viewModels) { onDispose { viewModels.close() } }
-    val snackbar = remember { SnackbarHostState() }
-    LaunchedEffect(Unit) { graph.messenger.messages.collect { snackbar.showSnackbar(it.text, withDismissAction = true) } }
     // Back at the root returns to the session screen; NavDisplay takes Back when it has more entries.
     BackHandler { nav.back() }
     CompositionLocalProvider(LocalNavigator provides nav) {
