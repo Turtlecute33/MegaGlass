@@ -1,6 +1,7 @@
 package app.megaglass.android.ui.nav
 
 import androidx.navigation3.runtime.NavKey
+import app.megaglass.android.feature.photos.MediaFilter
 import kotlinx.serialization.Serializable
 
 /** Routes that hide the navigation bar (viewers and editors). */
@@ -11,8 +12,8 @@ interface FullScreen
 sealed interface MediaSource {
     /** The images and videos of a cloud folder. */
     @Serializable data class Folder(val parent: Long) : MediaSource
-    /** All photos and videos in Cloud drive (the Photos timeline). */
-    @Serializable data object Timeline : MediaSource
+    /** The photos and videos in Cloud drive that match [filter] (the Photos timeline). */
+    @Serializable data class Timeline(val filter: MediaFilter) : MediaSource
     /** An album: a user album id, or with [system] one of the system album ids in [Album]. */
     @Serializable data class Album(val id: Long, val system: Boolean = false) : MediaSource
     /** Only this item. */

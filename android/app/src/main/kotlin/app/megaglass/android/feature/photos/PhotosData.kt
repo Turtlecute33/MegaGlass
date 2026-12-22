@@ -28,7 +28,15 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 
-enum class MediaFilter { ALL, PHOTOS, VIDEOS }
+enum class MediaFilter {
+    ALL, PHOTOS, VIDEOS;
+
+    fun matches(item: MediaItem): Boolean = when (this) {
+        ALL -> true
+        PHOTOS -> item.node.type == FileType.IMAGE
+        VIDEOS -> item.node.type == FileType.VIDEO
+    }
+}
 
 /** A photo or video with the time it was taken (seconds), for the timeline. */
 @Immutable
@@ -86,7 +94,7 @@ object PhotosRepository {
         !api.isInRubbish(node) && (showHidden || !(node.isMarkedSensitive || api.isSensitiveInherited(node)))
 
     /** The last timeline, until the next node change (MEGAGLASS-PERF-004). */
-    private val timelines = GenerationCache<Pair<MediaFilter, Boolean>, List<MediaItem>>()
+    private val timelines = GenerationCache<Boolean, List<MediaItem>>()
 
     /** Call on each node change: the next [timeline] searches again. */
     fun onNodesChanged() = timelines.invalidate()
@@ -98,20 +106,15 @@ object PhotosRepository {
      * All photos and videos in Cloud drive, newest first. The full search is slow for large
      * accounts, so the result stays cached until the next node change.
      */
-    suspend fun timeline(filter: MediaFilter, showHidden: Boolean): List<MediaItem> =
-        timelines.get(filter to showHidden) { search(filter, showHidden) }
+    suspend fun timeline(showHidden: Boolean): List<MediaItem> = timelines.get(showHidden) { search(showHidden) }
 
-    private suspend fun search(filter: MediaFilter, showHidden: Boolean): List<MediaItem> = withContext(Dispatchers.IO) {
+    private suspend fun search(showHidden: Boolean): List<MediaItem> = withContext(Dispatchers.IO) {
+        val root = api.rootNode ?: return@withContext emptyList()
         val f = MegaSearchFilter.createInstance()
-        f.byLocation(MegaApiJava.SEARCH_TARGET_ROOTNODE)
+        // Not SEARCH_TARGET_ROOTNODE: it also covers Backups, which are read-only.
+        f.byLocationHandle(root.handle)
         f.byNodeType(MegaNode.TYPE_FILE)
-        f.byCategory(
-            when (filter) {
-                MediaFilter.ALL -> MegaApiJava.FILE_TYPE_ALL_VISUAL_MEDIA
-                MediaFilter.PHOTOS -> MegaApiJava.FILE_TYPE_PHOTO
-                MediaFilter.VIDEOS -> MegaApiJava.FILE_TYPE_VIDEO
-            },
-        )
+        f.byCategory(MegaApiJava.FILE_TYPE_ALL_VISUAL_MEDIA)
         if (!showHidden) f.bySensitivity(MegaSearchFilter.BOOL_FILTER_ONLY_TRUE)
         // A newer load cancels this one: the search and the mapping stop.
         val context = currentCoroutineContext()
@@ -200,18 +203,19 @@ object PhotosRepository {
         Unit
     }
 
-    /** Adds nodes to an album; nodes already in it are skipped. */
-    suspend fun addToAlbum(id: Long, handles: Collection<Long>) = withContext(Dispatchers.IO) {
+    /** Adds nodes to an album; nodes already in it are skipped. Returns the number of added nodes. */
+    suspend fun addToAlbum(id: Long, handles: Collection<Long>): Int = withContext(Dispatchers.IO) {
         val elements = api.getSetElements(id)
         val present = elements.keepAlive { (0 until it.size()).map { i -> it.get(i).node() }.toSet() }
         val list = MegaHandleList.createInstance()
         val names = MegaStringList.createInstance()
-        handles.filter { it !in present }.forEach {
+        val new = handles.filter { it !in present }
+        new.forEach {
             list.addMegaHandle(it)
             names.add("")
         }
-        if (list.size() > 0) api.await { createSetElements(id, list, names, it) }
-        Unit
+        if (new.isNotEmpty()) api.await { createSetElements(id, list, names, it) }
+        new.size
     }
 
     /** Removes nodes from an album, with all their elements: a node can be in it more than one time. */

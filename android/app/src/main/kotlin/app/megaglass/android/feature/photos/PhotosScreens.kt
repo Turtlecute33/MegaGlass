@@ -11,6 +11,7 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -28,9 +29,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -62,7 +66,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -73,6 +76,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -101,6 +105,7 @@ import app.megaglass.android.ui.nav.CameraUploadsSettings
 import app.megaglass.android.ui.nav.ImageViewer
 import app.megaglass.android.ui.nav.LocalNavigator
 import app.megaglass.android.ui.nav.MediaSource
+import app.megaglass.android.ui.nav.Photos
 import app.megaglass.android.ui.nav.VideoPlayer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -118,8 +123,9 @@ fun PhotosScreen() {
     val graph = MegaGlassApp.graph
     val settings by graph.settings.state.collectAsStateWithLifecycle()
     val nav = LocalNavigator.current
-    val scope = rememberCoroutineScope()
     var tab by rememberSaveable { mutableIntStateOf(0) }
+    // Here and not in the timeline: a visit to the albums keeps the position.
+    val timelineGrid = rememberLazyGridState()
     val actions = rememberNodeActions(NodeContext.CLOUD, onDone = vm::clearSelection)
     val selecting = state.selection.isNotEmpty()
     var addToAlbum by remember { mutableStateOf(false) }
@@ -165,13 +171,14 @@ fun PhotosScreen() {
                 Timeline(
                     state = state,
                     columns = settings.photosGridColumns.coerceIn(MIN_COLUMNS, MAX_COLUMNS),
-                    onColumns = { c -> scope.launch { graph.settings.update { it.copy(photosGridColumns = c) } } },
+                    onColumns = { c -> graph.scope.launch { graph.settings.update { it.copy(photosGridColumns = c) } } },
                     onFilter = { vm.setFilter(it) },
-                    onClick = { item -> if (selecting) vm.toggle(item.handle) else nav.openMedia(item, MediaSource.Timeline) },
+                    onClick = { item -> if (selecting) vm.toggle(item.handle) else nav.openMedia(item, MediaSource.Timeline(state.filter)) },
                     onLongClick = { vm.toggle(it.handle) },
                     onToggleDay = vm::toggleDay,
                     onCameraUploads = { nav.navigate(CameraUploadsSettings) },
                     onRetry = vm::load,
+                    grid = timelineGrid,
                     contentPadding = PaddingValues(bottom = 120.dp + padding.calculateBottomPadding()),
                 )
             } else {
@@ -216,7 +223,8 @@ fun PhotosScreen() {
             title = stringResource(R.string.album_new),
             label = stringResource(R.string.name),
             confirmLabel = stringResource(R.string.create),
-            onConfirm = { name -> vm.createAlbum(name, withSelection) { id -> nav.navigate(Album(id)) } },
+            // The user may have left the screen before the album exists.
+            onConfirm = { name -> vm.createAlbum(name, withSelection) { id -> if (nav.currentRoute == Photos) nav.navigate(Album(id)) } },
             onDismiss = { newAlbum = null },
         )
     }
@@ -233,6 +241,7 @@ private fun Timeline(
     onToggleDay: (DaySection) -> Unit,
     onCameraUploads: () -> Unit,
     onRetry: () -> Unit,
+    grid: LazyGridState,
     contentPadding: PaddingValues,
 ) {
     val all = state.all
@@ -240,13 +249,21 @@ private fun Timeline(
         all == null -> LoadingBox()
         // A failed load is not an empty timeline (MEGAGLASS-UX-005).
         all.isEmpty() && state.error != null -> ErrorState(state.error, onRetry = onRetry)
-        all.isEmpty() -> EmptyState(
-            icon = R.drawable.ic_photo_library,
-            title = stringResource(R.string.photos_empty_title),
-            message = stringResource(R.string.photos_empty_text),
-            actionLabel = stringResource(R.string.cu_title),
-            onAction = onCameraUploads,
-        )
+        all.isEmpty() -> {
+            val status by CameraUploads.status.collectAsStateWithLifecycle()
+            val off = status == CuStatus.Off
+            Column(Modifier.fillMaxSize()) {
+                if (!off) CameraUploadsCard(onCameraUploads)
+                EmptyState(
+                    icon = R.drawable.ic_photo_library,
+                    title = stringResource(R.string.photos_empty_title),
+                    message = if (off) stringResource(R.string.photos_empty_text) else null,
+                    actionLabel = if (off) stringResource(R.string.cu_title) else null,
+                    onAction = onCameraUploads,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
         else -> MediaGrid(
             sections = state.sections,
             columns = columns,
@@ -255,11 +272,21 @@ private fun Timeline(
             onLongClick = onLongClick,
             onToggleDay = onToggleDay,
             onColumnsChange = onColumns,
+            state = grid,
             contentPadding = contentPadding,
             modifier = Modifier.fillMaxSize(),
             header = {
                 fullWidthItem("filters") { FilterRow(state.filter, onFilter) }
                 fullWidthItem("cu") { CameraUploadsCard(onCameraUploads) }
+                if (state.sections.isEmpty()) fullWidthItem("empty") {
+                    Text(
+                        stringResource(R.string.no_results),
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth().padding(32.dp),
+                    )
+                }
             },
         )
     }
@@ -267,7 +294,7 @@ private fun Timeline(
 
 @Composable
 private fun FilterRow(filter: MediaFilter, onFilter: (MediaFilter) -> Unit) {
-    Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         listOf(
             MediaFilter.ALL to R.string.photos_filter_all,
             MediaFilter.PHOTOS to R.string.photos_filter_photos,
@@ -454,7 +481,6 @@ fun AlbumScreen(route: Album) {
     val graph = MegaGlassApp.graph
     val settings by graph.settings.state.collectAsStateWithLifecycle()
     val nav = LocalNavigator.current
-    val scope = rememberCoroutineScope()
     val actions = rememberNodeActions(NodeContext.CLOUD, onDone = vm::clearSelection)
     val selecting = state.selection.isNotEmpty()
     var menu by remember { mutableStateOf(false) }
@@ -466,7 +492,7 @@ fun AlbumScreen(route: Album) {
     BackHandler(enabled = selecting) { vm.clearSelection() }
     LaunchedEffect(state.deleted) { if (state.deleted) nav.backFrom(route) }
 
-    val sections = remember(state.entries) { PhotosViewModel.group(state.media, MediaFilter.ALL) }
+    val sections = remember(state.entries) { PhotosViewModel.group(state.media) }
     val user = !state.isSystem
 
     Scaffold(
@@ -559,7 +585,7 @@ fun AlbumScreen(route: Album) {
                     onClick = { item -> if (selecting) vm.toggle(item.handle) else nav.openMedia(item, MediaSource.Album(route.id, route.system)) },
                     onLongClick = { vm.toggle(it.handle) },
                     onToggleDay = null,
-                    onColumnsChange = { c -> scope.launch { graph.settings.update { it.copy(photosGridColumns = c) } } },
+                    onColumnsChange = { c -> graph.scope.launch { graph.settings.update { it.copy(photosGridColumns = c) } } },
                     contentPadding = PaddingValues(bottom = 120.dp + padding.calculateBottomPadding()),
                     modifier = Modifier.fillMaxSize(),
                 )
@@ -628,8 +654,8 @@ private fun MediaPickerSheet(exclude: Set<Long>, onPick: (Set<Long>) -> Unit, on
     var sections by remember { mutableStateOf<List<DaySection>?>(null) }
     var selection by remember { mutableStateOf(emptySet<Long>()) }
     LaunchedEffect(Unit) {
-        val all = catching { PhotosRepository.timeline(MediaFilter.ALL, graph.settings.current.showHidden) }.getOrDefault(emptyList())
-        sections = withContext(Dispatchers.Default) { PhotosViewModel.group(all.filter { it.handle !in exclude }, MediaFilter.ALL) }
+        val all = catching { PhotosRepository.timeline(graph.settings.current.showHidden) }.getOrDefault(emptyList())
+        sections = withContext(Dispatchers.Default) { PhotosViewModel.group(all.filter { it.handle !in exclude }) }
     }
     val toggle = { m: MediaItem -> selection = if (m.handle in selection) selection - m.handle else selection + m.handle }
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)

@@ -13,7 +13,6 @@ import app.megaglass.android.core.storage.trimImageCache
 import app.megaglass.android.core.transfers.Purpose
 import app.megaglass.android.core.transfers.TransferStatus
 import app.megaglass.android.core.util.FileType
-import app.megaglass.android.feature.photos.MediaFilter
 import app.megaglass.android.feature.photos.PhotosRepository
 import app.megaglass.android.ui.nav.MediaSource
 import kotlinx.coroutines.CancellationException
@@ -91,11 +90,11 @@ suspend fun loadEntries(source: MediaSource, handle: Long, types: Set<FileType>)
             is MediaSource.Folder ->
                 children(graph.mega.api, source.parent, graph.folderSorts.order(source.parent), types, settings.showHidden, folderLink = false)
             is MediaSource.FolderLink -> children(graph.mega.folderApi, source.parent, settings.sortOrder, types, true, folderLink = true)
-            MediaSource.Timeline -> PhotosRepository.timeline(MediaFilter.ALL, settings.showHidden)
-                .filter { it.node.type in types }.map { it.node.toEntry(false) }
+            is MediaSource.Timeline -> PhotosRepository.timeline(settings.showHidden)
+                .filter { it.node.type in types && source.filter.matches(it) }.map { it.node.toEntry(false) }
             is MediaSource.Album -> {
                 val media = if (source.system) {
-                    PhotosRepository.systemAlbum(source.id, PhotosRepository.timeline(MediaFilter.ALL, settings.showHidden))
+                    PhotosRepository.systemAlbum(source.id, PhotosRepository.timeline(settings.showHidden))
                 } else {
                     PhotosRepository.albumEntries(source.id, settings.showHidden).map { it.media }
                 }
