@@ -116,9 +116,6 @@ kotlin {
         optIn.addAll(
             "androidx.compose.material3.ExperimentalMaterial3Api",
             "androidx.compose.material3.ExperimentalMaterial3ExpressiveApi",
-            "androidx.compose.foundation.ExperimentalFoundationApi",
-            "androidx.compose.animation.ExperimentalSharedTransitionApi",
-            "kotlinx.coroutines.ExperimentalCoroutinesApi",
             "kotlinx.coroutines.FlowPreview",
         )
     }
@@ -143,8 +140,6 @@ dependencies {
     implementation(project(":sdk"))
 
     implementation(libs.kotlinx.coroutines.android)
-    // No app code uses it: it keeps kotlinx-serialization-core (from navigation3) at the
-    // MEGAGLASS-SEC-010 version.
     implementation(libs.kotlinx.serialization.json)
 
     implementation(platform(libs.compose.bom))
