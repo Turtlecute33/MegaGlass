@@ -155,7 +155,7 @@ class NodeRepository(private val mega: Mega) {
 
     suspend fun node(handle: Long): MegaNode? = io { api.getNodeByHandle(handle) }
 
-    suspend fun item(handle: Long): NodeItem? = io { api.getNodeByHandle(handle)?.toItem(api) }
+    suspend fun item(handle: Long): NodeItem? = io { api.getNodeByHandle(handle)?.toItem(api, withCounts = false) }
 
     suspend fun children(parent: Long, order: SortOrder, showHidden: Boolean): List<NodeItem> = io {
         val node = require(parent)
@@ -227,14 +227,20 @@ class NodeRepository(private val mega: Mega) {
         withoutNested(handles.distinct()) { api.getNodeByHandle(it)?.parentHandle }
     }
 
-    /** Copies [nodes] into [dest] without replacing an item there. Also public (link) nodes. */
-    suspend fun copyNodes(nodes: List<MegaNode>, dest: MegaNode) = io {
+    /**
+     * Copies [nodes] into [dest] without replacing an item there. Also public (link) nodes.
+     * [onCopied] gets each node after its copy is done, on several threads.
+     */
+    suspend fun copyNodes(nodes: List<MegaNode>, dest: MegaNode, onCopied: (MegaNode) -> Unit = {}) = io {
         val used = HashSet<String>()
         // Every name is chosen before the first request: a copy in flight is not a child yet.
         val planned = nodes.map { node ->
             node to availableName(node.name.orEmpty(), node.isFolder) { it in used || api.getChildNode(dest, it) != null }.also { used += it }
         }
-        batched(planned) { (node, name) -> api.await { copyNode(node, dest, name, it) } }
+        batched(planned) { (node, name) ->
+            api.await { copyNode(node, dest, name, it) }
+            onCopied(node)
+        }
     }
 
     suspend fun moveToRubbish(handles: Collection<Long>) = io {
