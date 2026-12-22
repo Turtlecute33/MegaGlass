@@ -1,6 +1,13 @@
 package app.megaglass.android.ui.nav
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
 import app.megaglass.android.feature.account.AccountScreen
 import app.megaglass.android.feature.contacts.ContactDetailScreen
 import app.megaglass.android.feature.contacts.ContactRequestsScreen
@@ -44,9 +51,19 @@ import app.megaglass.android.feature.viewer.PdfViewerScreen
 import app.megaglass.android.feature.viewer.TextEditorScreen
 import app.megaglass.android.feature.viewer.VideoPlayerScreen
 
-/** The screen for each route. */
+/**
+ * The screen of [route], beside the system bars and cutouts at the sides (landscape). The screens
+ * use only the top and bottom insets. A full-screen route handles all insets itself.
+ */
 @Composable
 fun RouteContent(route: Route) {
+    val sides = if (route is FullScreen) Modifier
+    else Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
+    Box(sides, propagateMinConstraints = true) { Screen(route) }
+}
+
+@Composable
+private fun Screen(route: Route) {
     when (route) {
         Home -> HomeScreen()
         is Folder -> FolderScreen(route)
