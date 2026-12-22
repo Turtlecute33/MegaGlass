@@ -500,7 +500,7 @@ class TransferManager(
             val nodes = handles.distinct().map { h -> api.getNodeByHandle(h) ?: throw MegaException(MegaError.API_ENOENT, "Item not found") }
             if (nodes.isEmpty()) return@withContext
             if (nodes.size > 1) {
-                // The selected items get safe names; the SDK names the files inside folders.
+                // Safe names for the selected items. An SDK patch does the same for the files inside folders.
                 val items = MegaDownloadItemList.createInstance()
                 for (node in nodes) items.add(node, path, localFileName(node.name ?: "file"), purpose, startFirst)
                 downloadBatch(items)
