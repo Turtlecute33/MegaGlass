@@ -52,6 +52,7 @@
     <string name="cu_pending">Some photos and videos are not uploaded yet</string>
     <string name="cu_last_run">Up to date · last check %1$s</string>
     <string name="cu_upload_now">Upload now</string>
+    <string name="cu_allow_access">Allow access</string>
     <string name="cu_error">Camera uploads stopped. It tries again later.</string>
     <plurals name="cu_failed">
         <item quantity="one">%d file did not upload. It tries again later.</item>
