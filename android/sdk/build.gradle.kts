@@ -43,6 +43,7 @@ tasks.named("preBuild") {
     val provenance = file("src/main/assets/mega-build.properties")
     val sdkVersion = rootProject.file("scripts/sdk-version.sh")
     val patches = rootProject.file("patches")
+    val ports = rootProject.file("scripts/ports")
     doFirst {
         if (!nativeLib.exists()) {
             throw GradleException("libmega.so is missing. Run scripts/bootstrap-sdk.sh and scripts/build-sdk.sh.")
@@ -56,19 +57,24 @@ tasks.named("preBuild") {
             "libmediainfo" to "26.10", "cryptopp" to "8.9.0", "icu" to "74.2", "libuv" to "1.51.0",
             "tinyxml2" to "11.0.0", "zstd" to "1.5.7", "libzen" to "0.4.41",
         )
-        if (expected.any { (name, version) -> versions.getProperty(name) != version }) {
+        // The other entries are the hashes, the SDK commit and the build tools.
+        val recorded = versions.stringPropertyNames() - setOf("libSha256", "patchesSha256", "sdkRevision", "swig", "cmake", "ndk")
+        if (recorded != expected.keys || expected.any { (name, version) -> versions.getProperty(name) != version }) {
             throw GradleException("Native dependencies are out of date. Rebuild with scripts/build-sdk.sh.")
         }
         val sdkCommit = Regex("SDK_COMMIT=\"([0-9a-f]{40})\"").find(sdkVersion.readText())?.groupValues?.get(1)
         if (sdkCommit == null || versions.getProperty("sdkRevision") != sdkCommit) {
             throw GradleException("libmega.so was not built from the pinned MEGA SDK. Run scripts/bootstrap-sdk.sh and scripts/build-sdk.sh.")
         }
-        // Same hash as scripts/native-provenance.py: the SDK patches, sorted by name.
+        // Same hash as scripts/native-provenance.py: the SDK patches, sorted by name, then the
+        // files of the overlay ports, sorted by path.
         val patchDigest = MessageDigest.getInstance("SHA-256")
         patches.listFiles { f -> f.name.startsWith("mega-sdk-") && f.name.endsWith(".patch") }.orEmpty()
             .sortedBy { it.name }.forEach { patchDigest.update(it.readBytes()) }
+        ports.walk().filter { it.isFile && it.name != ".DS_Store" }
+            .sortedBy { it.relativeTo(ports).invariantSeparatorsPath }.forEach { patchDigest.update(it.readBytes()) }
         if (patchDigest.digest().joinToString("") { "%02x".format(it) } != versions.getProperty("patchesSha256")) {
-            throw GradleException("libmega.so was not built with the current SDK patches. Run scripts/bootstrap-sdk.sh and scripts/build-sdk.sh.")
+            throw GradleException("libmega.so was not built with the current SDK patches and ports. Run scripts/bootstrap-sdk.sh and scripts/build-sdk.sh.")
         }
         val digest = MessageDigest.getInstance("SHA-256")
         nativeLib.inputStream().use { input ->
