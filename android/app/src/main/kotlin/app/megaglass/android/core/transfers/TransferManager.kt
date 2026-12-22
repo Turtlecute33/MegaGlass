@@ -522,14 +522,20 @@ class TransferManager(
             onActive?.invoke()
         }
 
-    private fun downloadBatch(items: MegaDownloadItemList) {
+    /**
+     * Downloads the files of a public link, each to the path in its item. [onEnd] runs one time,
+     * on the SDK thread, when the last file has ended. It does not run when this function throws.
+     */
+    fun downloadPublic(items: MegaDownloadItemList, onEnd: (() -> Unit)? = null) = downloadBatch(items, onEnd)
+
+    private fun downloadBatch(items: MegaDownloadItemList, onEnd: (() -> Unit)? = null) {
         check(accepting) { "The session has ended" }
         val token = MegaCancelToken.createInstance()
         val work = Pending()
         try {
             api.startDownloadBatch(items, token,
                 MegaTransfer.COLLISION_CHECK_FINGERPRINT, MegaTransfer.COLLISION_RESOLUTION_NEW_WITH_N,
-                cancellationListener(token, work))
+                cancellationListener(token, work, onEnd = onEnd))
         } catch (e: Exception) {
             work.done()
             throw e
@@ -691,10 +697,10 @@ class TransferManager(
     /**
      * Cancel tokens avoid the SDK's documented deadlock during folder enumeration. [work] ends
      * when the transfer is in the queue that the transfer job watches, or when it ends. The end of
-     * the transfer also frees its [reservation] or its [target] path.
+     * the transfer also frees its [reservation] or its [target] path, and calls [onEnd].
      */
     private fun cancellationListener(
-        token: MegaCancelToken, work: Pending, reservation: Pair<Long, String>? = null, target: String? = null,
+        token: MegaCancelToken, work: Pending, reservation: Pair<Long, String>? = null, target: String? = null, onEnd: (() -> Unit)? = null,
     ) = object : MegaTransferListenerInterface {
         // The sink gets each callback before this listener, and it removes the token.
         override fun onTransferStart(api: MegaApiJava, transfer: MegaTransfer) {
@@ -707,6 +713,7 @@ class TransferManager(
                 if (target != null) targets.remove(target, token)
             }
             work.done()
+            onEnd?.invoke()
         }
         override fun onTransferUpdate(api: MegaApiJava, transfer: MegaTransfer) {}
         override fun onTransferTemporaryError(api: MegaApiJava, transfer: MegaTransfer, e: MegaError) {}
