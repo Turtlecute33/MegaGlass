@@ -29,8 +29,14 @@ class TextDrafts(private val root: File, private val scope: CoroutineScope) {
         replaceFile(tmp, file)
     }
 
-    suspend fun keepOnly(wanted: (key: String) -> Boolean): Unit = withContext(io) {
-        root.listFiles()?.forEach { if (!wanted(it.name)) it.delete() }
+    /** Gives each draft its new key: null removes it. A draft that has the new key already stays. */
+    suspend fun rekey(newKey: (key: String) -> String?): Unit = withContext(io) {
+        root.listFiles()?.forEach { file ->
+            val key = newKey(file.name)
+            if (key == file.name) return@forEach
+            val target = key?.let { File(root, it) }
+            if (target == null || target.exists() || !file.renameTo(target)) file.delete()
+        }
     }
 
     suspend fun clear() {

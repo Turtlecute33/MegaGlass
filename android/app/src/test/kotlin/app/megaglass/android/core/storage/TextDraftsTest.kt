@@ -24,12 +24,14 @@ class TextDraftsTest {
         assertNull(drafts.read("a"))
     }
 
-    @Test fun unwantedDraftsGo() = runBlocking {
+    @Test fun aDraftFollowsItsFileToTheNextVersion() = runBlocking {
         val drafts = TextDrafts(temp.root, this)
-        for (key in listOf("a", "b", "c")) drafts.write(key, key)
-        drafts.keepOnly { it == "b" }
-        assertEquals(listOf(null, "b", null), listOf("a", "b", "c").map { drafts.read(it) })
+        for (key in listOf("deleted", "old", "same", "old2", "new2")) drafts.write(key, key)
+        drafts.rekey { mapOf("old" to "new", "same" to "same", "old2" to "new2", "new2" to "new2")[it] }
+        assertEquals(setOf("new", "same", "new2"), temp.root.list()!!.toSet())
+        assertEquals("old", drafts.read("new"))
+        assertEquals("new2", drafts.read("new2"))
         drafts.clear()
-        assertNull(drafts.read("b"))
+        assertNull(drafts.read("same"))
     }
 }

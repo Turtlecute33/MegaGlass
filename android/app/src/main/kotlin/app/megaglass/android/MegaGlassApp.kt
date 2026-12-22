@@ -95,10 +95,12 @@ class AppGraph(val context: Context) {
         scope.launch(Dispatchers.IO, start = CoroutineStart.UNDISPATCHED) {
             mega.events.first { it.type == MegaEvent.EVENT_NODES_CURRENT }
             files.cleanUploadTemp(transfers.uploadingPaths())
-            // A draft belongs to one version of a file: a save of another device, or one that the SDK resumed, replaced it.
-            drafts.keepOnly { key ->
-                val node = mega.api.getNodeByHandle(MegaApiJava.base64ToHandle(key))
-                node != null && mega.api.getParentNode(node)?.isFolder == true
+            // A save of another device, or one that the SDK resumed, can have replaced the file of a draft.
+            // The parent of an old version is the version after it: the draft goes to the newest one.
+            drafts.rekey { key ->
+                generateSequence(mega.api.getNodeByHandle(MegaApiJava.base64ToHandle(key))) { node ->
+                    mega.api.getParentNode(node)?.takeUnless { it.isFolder }
+                }.lastOrNull()?.let { MegaApiJava.handleToBase64(it.handle) }
             }
             // The same for photos from "Take photo": no screen shows them, so they go to the
             // gallery. Each time the app comes to the foreground: the camera app can save a photo
