@@ -140,8 +140,10 @@ fun AccountScreen(vm: AccountViewModel = viewModel()) {
                                 leadingIcon = { Ic(R.drawable.ic_add_photo_alternate) },
                                 onClick = {
                                     avatarMenu = false
-                                    MegaGlassApp.graph.lock.expectReturn()
-                                    picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                                    val opened = MegaGlassApp.graph.lock.startOutside {
+                                        picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                                    }
+                                    if (!opened) MegaGlassApp.graph.messenger.show(resources.getString(R.string.no_app_to_open))
                                 },
                             )
                             DropdownMenuItem(

@@ -4,7 +4,6 @@ import app.megaglass.android.core.util.catching
 import app.megaglass.android.core.util.userMessage
 
 import android.app.NotificationManager
-import android.content.ActivityNotFoundException
 import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -281,20 +280,21 @@ fun TransferSettingsScreen() {
         }
     }
 
+    fun startOutside(start: () -> Unit) {
+        if (!graph.lock.startOutside(start)) graph.messenger.show(resources.getString(R.string.no_app_to_open))
+    }
+
     val notificationRows = if (!notificationsOff) emptyList() else listOf(
         SettingRow.Link(
             R.drawable.ic_notifications,
             stringResource(R.string.settings_notifications_off),
             summary = stringResource(R.string.settings_notifications_off_summary),
         ) {
-            graph.lock.expectReturn()
-            try {
+            startOutside {
                 context.startActivity(
                     Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
                         .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, context.packageName),
                 )
-            } catch (_: ActivityNotFoundException) {
-                graph.messenger.show(resources.getString(R.string.no_app_to_open))
             }
         },
     )
@@ -358,10 +358,7 @@ fun TransferSettingsScreen() {
             selected = if (settings.downloadDir == null) 0 else 1,
             onSelect = { i ->
                 if (i == 0) updateSettings { it.copy(downloadDir = null) }
-                else storage.ensure {
-                    graph.lock.expectReturn()
-                    folder.launch(null)
-                }
+                else storage.ensure { startOutside { folder.launch(null) } }
             },
             onDismiss = { chooseLocation = false },
         )
