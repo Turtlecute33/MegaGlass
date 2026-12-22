@@ -32,11 +32,13 @@ import app.megaglass.android.core.storage.Settings
 import app.megaglass.android.core.storage.trimImageCache
 import app.megaglass.android.core.transfers.TransferJobService
 import app.megaglass.android.core.transfers.TransferManager
+import app.megaglass.android.core.util.userMessage
 import coil3.ImageLoader
 import coil3.PlatformContext
 import coil3.SingletonImageLoader
 import coil3.memory.MemoryCache
 import coil3.request.crossfade
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -48,10 +50,11 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import nz.mega.sdk.MegaEvent
 import java.io.File
+import java.io.IOException
 
 /** The app's objects, created once. Features get their dependencies from here. */
 class AppGraph(val context: Context) {
-    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default + CoroutineExceptionHandler { _, e -> uncaught(e) })
     val mega = Mega(context)
     val settings = Settings(context, scope)
     val folderSorts = FolderSorts(context)
@@ -144,6 +147,12 @@ class AppGraph(val context: Context) {
         File(context.cacheDir, "avatar").deleteRecursively()
         coil3.SingletonImageLoader.get(context).memoryCache?.clear()
         mega.clearCaches()
+    }
+
+    /** Most settings writes have no caller that waits: on a full disk they show a message, not a crash. */
+    private fun uncaught(e: Throwable) {
+        if (e is IOException) messenger.show(context.resources.userMessage(e))
+        else Thread.currentThread().run { uncaughtExceptionHandler?.uncaughtException(this, e) }
     }
 
     private fun showSaved(photos: Int) {
