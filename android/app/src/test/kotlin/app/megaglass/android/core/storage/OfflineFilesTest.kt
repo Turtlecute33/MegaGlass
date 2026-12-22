@@ -107,6 +107,38 @@ class OfflineFilesTest {
         assertTrue(store.keys().isEmpty())
     }
 
+    @Test fun aDownloadKeepsItsKeyUntilItsCopyIsInPlace() {
+        val store = OfflineFiles(temp.root)
+        store.stage("download", "node")
+        try {
+            store.commit("download", "node")
+            fail("An empty staging directory must not be committed")
+        } catch (_: IOException) { }
+        assertEquals("node", store.stagedKey("download"))
+        File(store.stage("download", "node"), "file").writeText("data")
+        store.commit("download", "node")
+        assertEquals(setOf(".complete", "data"), File(temp.root, "node").list()!!.toSet())
+    }
+
+    @Test fun aRemovedCopyLeavesNothingBehind() {
+        val store = OfflineFiles(temp.root)
+        File(store.stage("first", "node"), "file").writeText("data")
+        store.commit("first", "node")
+        assertTrue(store.remove("node"))
+        assertTrue(store.remove("node"))
+        assertTrue(store.keys().isEmpty())
+        assertTrue(store.stagedIds().isEmpty())
+    }
+
+    @Test fun clearRemovesCopiesAndStaging() {
+        val store = OfflineFiles(temp.root)
+        File(store.stage("first", "node"), "file").writeText("data")
+        store.commit("first", "node")
+        store.stage("second", "other")
+        assertTrue(store.clear())
+        assertFalse(temp.root.exists())
+    }
+
     @Test fun stagingRejectsTraversal() {
         try {
             OfflineFiles(temp.root).stage("../outside", "node")

@@ -63,6 +63,10 @@ class OfflineStore(
     /** Handles of the nodes that are available offline (complete downloads only). */
     val handles: StateFlow<Set<Long>> = _handles.asStateFlow()
 
+    private val _pendingHandles = MutableStateFlow<Set<Long>>(emptySet())
+    /** Handles of the nodes that download now to be available offline. [remove] cancels them. */
+    val pendingHandles: StateFlow<Set<Long>> = _pendingHandles.asStateFlow()
+
     init {
         scope.launch(Dispatchers.IO) {
             operations.withLock {
@@ -147,17 +151,17 @@ class OfflineStore(
     private suspend fun start(handle: Long): String {
         val id = UUID.randomUUID().toString()
         pending[handle] = id
+        _pendingHandles.value = pending.keys.toSet()
         try {
             transfers.download(listOf(handle), index.stage(id, MegaApiJava.handleToBase64(handle)), "${Purpose.OFFLINE}:$handle:$id")
         } catch (e: Exception) {
             pending.remove(handle)
+            _pendingHandles.value = pending.keys.toSet()
             index.discard(id)
             throw e
         }
         return id
     }
-
-    fun dirFor(handle: Long): File = File(root, MegaApiJava.handleToBase64(handle))
 
     /**
      * The local copy of a node, if it is available offline. The viewers and Open with use it, so
@@ -177,19 +181,26 @@ class OfflineStore(
 
     /**
      * A save made [new], the new version of [old]. When [old] is offline, [new] downloads and
-     * its copy replaces the copy of [old] when it is complete (MEGAGLASS-UX-001).
+     * its copy replaces the copy of [old] when it is complete (MEGAGLASS-UX-001). When [old] still
+     * downloads, [new] takes its place and replaces the copy that [old] was to replace.
      */
     suspend fun replaceVersion(old: Long, new: Long) = withContext(Dispatchers.IO) {
         operations.withLock {
-            val h = versionToKeepOffline(old, new, _handles.value) ?: return@withLock
-            if (h !in pending) replacing[start(h)] = old
+            val h = versionToKeepOffline(old, new, _handles.value + pending.keys) ?: return@withLock
+            val waiting = pending[old]
+            val replaced = waiting?.let(replacing::get) ?: old
+            if (waiting != null) removeCopy(old)
+            replacing[start(h)] = replaced
         }
     }
 
     suspend fun remove(handles: Collection<Long>) = withContext(Dispatchers.IO) {
         operations.withLock {
-            handles.forEach(::removeCopy)
-            refresh()
+            try {
+                handles.forEach(::removeCopy)
+            } finally {
+                refresh()
+            }
         }
     }
 
@@ -198,11 +209,13 @@ class OfflineStore(
         // Invalidate the completion first: a late SDK finish cannot re-create the copy.
         // This includes downloads that the SDK resumed after a restart.
         val key = MegaApiJava.handleToBase64(h)
-        pending.remove(h)
+        pending.remove(h)?.let(replacing::remove)
+        // A new version that waits to replace this copy must not bring the item back.
+        pending.filterValues { replacing[it] == h }.keys.forEach(::removeCopy)
         transfers.cancelPurposePrefix("${Purpose.OFFLINE}:$h:")
         index.stagedIds().filter { index.stagedKey(it) == key }.forEach(index::discard)
         index.removePrevious(key)
-        if (!dirFor(h).deleteRecursively()) throw java.io.IOException("Cannot remove offline copy")
+        if (!index.remove(key)) throw java.io.IOException("Cannot remove offline copy")
     }
 
     /** Top-level offline items, or the content of [folder] inside an offline folder. */
@@ -225,15 +238,19 @@ class OfflineStore(
     }
 
     // Copies of earlier versions can keep raw cloud names: the name on screen drops their marks.
-    private fun entry(f: File, handle: Long) = OfflineEntry(
-        handle = handle,
-        file = f,
-        name = displayName(f.name),
-        isFolder = f.isDirectory,
-        type = FileType.of(f.name, f.isDirectory),
-        size = if (f.isDirectory) f.walkTopDown().filter { it.isFile }.sumOf { it.length() } else f.length(),
-        modified = f.lastModified(),
-    )
+    private fun entry(f: File, handle: Long): OfflineEntry {
+        val name = displayName(f.name)
+        val isFolder = f.isDirectory
+        return OfflineEntry(
+            handle = handle,
+            file = f,
+            name = name,
+            isFolder = isFolder,
+            type = FileType.of(name, isFolder),
+            size = if (isFolder) f.walkTopDown().filter { it.isFile }.sumOf { it.length() } else f.length(),
+            modified = f.lastModified(),
+        )
+    }
 
     fun sizeOnDisk(): Long = root.walkTopDown().filter { it.isFile }.sumOf { it.length() }
 
@@ -242,20 +259,25 @@ class OfflineStore(
             transfers.cancelPurposePrefix("${Purpose.OFFLINE}:")
             pending.clear()
             replacing.clear()
-            if (!root.deleteRecursively()) throw java.io.IOException("Cannot clear offline copies")
-            root.ensureDirectory()
-            refresh()
+            try {
+                if (!index.clear()) throw java.io.IOException("Cannot clear offline copies")
+            } finally {
+                root.mkdirs()
+                refresh()
+            }
         }
     }
 
     private fun refresh() {
         _handles.value = index.keys().map { MegaApiJava.base64ToHandle(it) }.toSet()
+        _pendingHandles.value = pending.keys.toSet()
     }
 }
 
 /**
- * The new version to keep offline after a save made [new] from [old]: only when [old] is
- * offline and the save made a new node. Null when nothing changes (MEGAGLASS-UX-001).
+ * The new version to keep offline after a save made [new] from [old]: only when [old] is in
+ * [offline] (complete or still downloading) and the save made a new node. Null when nothing
+ * changes (MEGAGLASS-UX-001).
  */
 internal fun versionToKeepOffline(old: Long, new: Long, offline: Set<Long>): Long? =
     new.takeIf { old in offline && new != old && new != MegaApiJava.INVALID_HANDLE && new !in offline }
