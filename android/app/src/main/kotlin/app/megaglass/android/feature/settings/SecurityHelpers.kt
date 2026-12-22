@@ -1,5 +1,6 @@
 package app.megaglass.android.feature.settings
 
+import android.content.Context
 import android.view.WindowManager
 import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.background
@@ -15,6 +16,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -27,29 +29,47 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.autofill.ContentType
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentType
+import androidx.compose.ui.semantics.isSensitiveData
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import app.megaglass.android.MegaGlassApp
 import app.megaglass.android.R
+import app.megaglass.android.core.mega.MegaException
 import app.megaglass.android.core.mega.awaitResult
+import app.megaglass.android.core.util.userMessage
 import app.megaglass.android.ui.components.Ic
 import app.megaglass.android.ui.components.NoLearning
 import app.megaglass.android.ui.theme.AppTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import nz.mega.sdk.MegaError
 
 /** True when the account has two-factor authentication; null when the check fails. */
 suspend fun twoFactorEnabled(): Boolean? = withContext(Dispatchers.IO) {
     val api = MegaGlassApp.graph.mega.api
     val email = api.myEmail ?: return@withContext null
-    val (code, request) = api.awaitResult { multiFactorAuthCheck(email, it) }
+    // Without a network the SDK repeats the request for ever.
+    val (code, request) = withTimeoutOrNull(15_000) { api.awaitResult { multiFactorAuthCheck(email, it) } }
+        ?: return@withContext null
     if (code == MegaError.API_OK) request.flag else null
+}
+
+/** User text for SDK errors of the account security requests. */
+fun Context.errorText(e: Throwable): String = when ((e as? MegaException)?.code) {
+    MegaError.API_EFAILED, MegaError.API_EEXPIRED -> getString(R.string.security_wrong_code)
+    MegaError.API_EMASTERONLY -> getString(R.string.security_master_only)
+    MegaError.API_ETOOMANY -> getString(R.string.security_too_many)
+    else -> resources.userMessage(e)
 }
 
 /** Blocks screenshots and the recents preview while this screen shows a secret. */
@@ -129,5 +149,26 @@ fun StrengthBars(strength: Int) {
     }
 }
 
-/** Groups a secret in blocks of [size] characters for reading. */
-fun groupSecret(secret: String, size: Int = 4): String = secret.chunked(size).joinToString(" ")
+/** The error of a form. TalkBack reads a text that appears in a live region that is already there. */
+@Composable
+fun FormError(error: String?) {
+    Box(Modifier.semantics { liveRegion = LiveRegionMode.Polite }) {
+        if (error != null) Text(error, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 8.dp))
+    }
+}
+
+/**
+ * Shows [secret] in blocks of 4 characters. Not selectable: a system copy would skip the sensitive
+ * flag of the Copy button. Only real accessibility tools can read it.
+ */
+@Composable
+fun SecretCard(secret: String) {
+    Surface(color = MaterialTheme.colorScheme.surfaceContainerHighest, shape = MaterialTheme.shapes.large) {
+        Text(
+            secret.chunked(4).joinToString(" "),
+            style = MaterialTheme.typography.titleMedium.copy(fontFamily = FontFamily.Monospace),
+            modifier = Modifier.fillMaxWidth().padding(16.dp).semantics { isSensitiveData = true },
+            textAlign = TextAlign.Center,
+        )
+    }
+}

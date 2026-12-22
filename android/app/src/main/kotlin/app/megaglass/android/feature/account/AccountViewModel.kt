@@ -14,6 +14,7 @@ import app.megaglass.android.R
 import app.megaglass.android.core.mega.await
 import app.megaglass.android.core.mega.awaitResult
 import app.megaglass.android.core.media.UserAvatar
+import app.megaglass.android.feature.settings.errorText
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
@@ -233,12 +234,12 @@ class AccountViewModel : ViewModel() {
     }
 
     /** Sends the account cancellation e-mail. [pin] is needed with two-factor authentication. */
-    fun cancelAccount(pin: String?, onSent: () -> Unit) = run {
+    fun cancelAccount(pin: String?, onSent: () -> Unit) = run(errorText = graph.context::errorText) {
         if (pin == null) api.await { cancelAccount(it) } else api.await { multiFactorAuthCancelAccount(pin, it) }
         onSent()
     }
 
-    private fun run(block: suspend () -> Unit) {
+    private fun run(errorText: (Throwable) -> String = { graph.context.resources.userMessage(it) }, block: suspend () -> Unit) {
         if (_busy.value) return
         _busy.value = true
         viewModelScope.launch {
@@ -246,7 +247,7 @@ class AccountViewModel : ViewModel() {
                 block()
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
-                graph.messenger.show(graph.context.resources.userMessage(e))
+                graph.messenger.show(errorText(e))
             } finally {
                 _busy.value = false
             }

@@ -37,7 +37,6 @@ import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.toShape
@@ -59,7 +58,6 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentType
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
@@ -91,6 +89,8 @@ import app.megaglass.android.ui.nav.RecoveryKey
 import app.megaglass.android.ui.nav.Sessions
 import app.megaglass.android.ui.nav.TwoFactorSetup
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import nz.mega.sdk.MegaAccountSession
@@ -112,16 +112,6 @@ private fun timeoutLabel(seconds: Int): String = when {
     seconds == 0 -> stringResource(R.string.security_timeout_now)
     seconds < 60 -> pluralStringResource(R.plurals.security_seconds, seconds, seconds)
     else -> pluralStringResource(R.plurals.security_minutes, seconds / 60, seconds / 60)
-}
-
-/** User text for SDK errors that these screens can show. */
-private fun Context.errorText(e: Throwable): String = when ((e as? MegaException)?.code) {
-    MegaError.API_ENOENT -> getString(R.string.security_wrong_password)
-    MegaError.API_EFAILED, MegaError.API_EEXPIRED -> getString(R.string.security_wrong_code)
-    MegaError.API_EEXIST -> getString(R.string.security_email_used)
-    MegaError.API_EMASTERONLY -> getString(R.string.security_master_only)
-    MegaError.API_ETOOMANY -> getString(R.string.security_too_many)
-    else -> resources.userMessage(e)
 }
 
 @Composable
@@ -231,18 +221,25 @@ fun SecuritySettingsScreen() {
             keyboardType = KeyboardType.NumberPassword,
             onConfirm = { pin ->
                 scope.launch {
-                    catching {
-                        if (!graph.lock.confirm(pin)) {
-                            graph.messenger.show(resources.getString(R.string.security_wrong_passcode))
-                            return@catching
-                        }
-                        when (change) {
-                            LockChange.TurnOff -> graph.lock.setPasscode(null)
-                            LockChange.NewPasscode -> nav.navigate(PasscodeSetup)
-                            LockChange.Biometric -> graph.lock.setBiometric(true)
-                            is LockChange.Timeout -> graph.settings.update { it.copy(lockTimeout = change.seconds) }
-                        }
-                    }.onFailure { graph.messenger.show(context.errorText(it)) }
+                    if (!graph.lock.confirm(pin)) {
+                        graph.messenger.show(resources.getString(R.string.security_wrong_passcode))
+                        return@launch
+                    }
+                    if (change == LockChange.NewPasscode) {
+                        nav.navigate(PasscodeSetup)
+                        return@launch
+                    }
+                    // App scope: a confirmed change is saved also when the screen closes.
+                    graph.scope.launch(Dispatchers.Main) {
+                        catching {
+                            when (change) {
+                                LockChange.TurnOff -> graph.lock.setPasscode(null)
+                                LockChange.Biometric -> graph.lock.setBiometric(true)
+                                is LockChange.Timeout -> graph.settings.update { it.copy(lockTimeout = change.seconds) }
+                                LockChange.NewPasscode -> Unit
+                            }
+                        }.onFailure { graph.messenger.show(resources.userMessage(it)) }
+                    }
                 }
             },
             onDismiss = { lockChange = null },
@@ -255,10 +252,11 @@ fun SecuritySettingsScreen() {
             text = stringResource(R.string.security_2fa_disable_text),
             confirm = stringResource(R.string.security_turn_off),
             onCode = { pin ->
-                scope.launch {
+                // App scope: the server completes the request also when the screen closes.
+                graph.scope.launch(Dispatchers.Main) {
                     catching { withContext(Dispatchers.IO) { graph.mega.api.await { multiFactorAuthDisable(pin, it) } } }
                         .onSuccess { twoFactor = false }
-                        .onFailure { graph.messenger.show(context.errorText(it)) }
+                        .onFailure { graph.messenger.show(graph.context.errorText(it)) }
                 }
             },
             onDismiss = { disable2fa = false },
@@ -327,7 +325,7 @@ fun SessionsScreen() {
     fun close(handle: Long) = scope.launch {
         catching { withContext(Dispatchers.IO) { graph.mega.api.await { killSession(handle, it) } } }
             .onSuccess { graph.messenger.show(resources.getString(R.string.security_session_closed)) }
-            .onFailure { graph.messenger.show(context.errorText(it)) }
+            .onFailure { graph.messenger.show(resources.userMessage(it)) }
         reload++
     }
 
@@ -401,7 +399,6 @@ fun ChangePasswordScreen() {
     val graph = MegaGlassApp.graph
     val api = graph.mega.api
     val nav = LocalNavigator.current
-    val context = LocalContext.current
     val resources = LocalResources.current
     val scope = rememberCoroutineScope()
     var old by remember { mutableStateOf("") }
@@ -419,7 +416,8 @@ fun ChangePasswordScreen() {
     fun change(pin: String?) {
         val (oldPassword, newPassword) = checked
         busy = true
-        scope.launch {
+        // App scope: the server completes the change also when the screen closes.
+        graph.scope.launch(Dispatchers.Main) {
             catching {
                 withContext(Dispatchers.IO) {
                     if (pin == null) api.await { changePassword(oldPassword, newPassword, it) }
@@ -428,7 +426,10 @@ fun ChangePasswordScreen() {
             }.onSuccess {
                 graph.messenger.show(resources.getString(R.string.security_password_changed))
                 nav.backFrom(ChangePassword)
-            }.onFailure { error = context.errorText(it) }
+            }.onFailure {
+                val text = graph.context.errorText(it)
+                if (scope.isActive) error = text else graph.messenger.show(text)
+            }
             busy = false
         }
     }
@@ -491,7 +492,6 @@ fun ChangePasswordScreen() {
 fun ChangeEmailScreen() {
     val graph = MegaGlassApp.graph
     val api = graph.mega.api
-    val context = LocalContext.current
     val resources = LocalResources.current
     val scope = rememberCoroutineScope()
     var email by remember { mutableStateOf("") }
@@ -506,15 +506,22 @@ fun ChangeEmailScreen() {
     var target by remember { mutableStateOf("") }
 
     fun change(pin: String?) {
+        val address = target
         busy = true
         error = null
-        scope.launch {
+        // App scope: the server completes the change also when the screen closes.
+        graph.scope.launch(Dispatchers.Main) {
             catching {
                 withContext(Dispatchers.IO) {
-                    if (pin == null) api.await { changeEmail(target, it) } else api.await { multiFactorAuthChangeEmail(target, pin, it) }
+                    if (pin == null) api.await { changeEmail(address, it) } else api.await { multiFactorAuthChangeEmail(address, pin, it) }
                 }
-            }.onSuccess { sentTo = target }
-                .onFailure { error = context.errorText(it) }
+            }.onSuccess {
+                if (scope.isActive) sentTo = address else graph.messenger.show(resources.getString(R.string.security_email_sent, address))
+            }.onFailure {
+                val used = (it as? MegaException)?.code == MegaError.API_EEXIST
+                val text = if (used) resources.getString(R.string.security_email_used) else graph.context.errorText(it)
+                if (scope.isActive) error = text else graph.messenger.show(text)
+            }
             busy = false
         }
     }
@@ -604,7 +611,7 @@ fun TwoFactorSetupScreen() {
         scope.launch {
             catching { withContext(Dispatchers.IO) { api.await { multiFactorAuthGetCode(it) }.text } }
                 .onSuccess { secret = it; step = TwoFactorStep.SECRET }
-                .onFailure { error = context.errorText(it) }
+                .onFailure { error = graph.context.errorText(it) }
             busy = false
         }
     }
@@ -613,14 +620,17 @@ fun TwoFactorSetupScreen() {
         if (busy) return
         busy = true
         error = null
-        scope.launch {
+        // App scope: the server completes the request also when the screen closes.
+        graph.scope.launch(Dispatchers.Main) {
             catching { withContext(Dispatchers.IO) { api.await { multiFactorAuthEnable(pin, it) } } }
                 .onSuccess {
                     secret = null
                     step = TwoFactorStep.DONE
+                    if (!scope.isActive) graph.messenger.show(resources.getString(R.string.security_2fa_done_title))
                 }
                 .onFailure {
-                    error = context.errorText(it)
+                    val text = graph.context.errorText(it)
+                    if (scope.isActive) error = text else graph.messenger.show(text)
                     code = ""
                 }
             busy = false
@@ -644,15 +654,7 @@ fun TwoFactorSetupScreen() {
                         val key = secret.orEmpty()
                         Text(stringResource(R.string.security_2fa_step1), style = MaterialTheme.typography.titleMedium)
                         Gap(12)
-                        Surface(color = MaterialTheme.colorScheme.surfaceContainerHighest, shape = MaterialTheme.shapes.large) {
-                            // Not selectable: a system copy would skip the sensitive flag of the Copy button.
-                            Text(
-                                groupSecret(key),
-                                style = MaterialTheme.typography.titleMedium.copy(fontFamily = FontFamily.Monospace),
-                                modifier = Modifier.fillMaxWidth().padding(16.dp),
-                                textAlign = TextAlign.Center,
-                            )
-                        }
+                        SecretCard(key)
                         Gap(12)
                         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             OutlinedButton(onClick = {
@@ -757,7 +759,8 @@ fun RecoveryKeyScreen() {
             }.onSuccess {
                 markExported()
                 graph.messenger.show(resources.getString(R.string.security_key_saved))
-            }.onFailure { graph.messenger.show(context.errorText(it)) }
+                markExported()
+            }.onFailure { graph.messenger.show(resources.userMessage(it)) }
         }
     }
 
@@ -788,15 +791,7 @@ fun RecoveryKeyScreen() {
         } else {
             NoticeCard(R.drawable.ic_warning, stringResource(R.string.security_key_warning), Modifier.padding(top = 8.dp))
             Gap(24)
-            Surface(color = MaterialTheme.colorScheme.surfaceContainerHighest, shape = MaterialTheme.shapes.large) {
-                // Not selectable: a system copy would skip the sensitive flag of the Copy button.
-                Text(
-                    groupSecret(k),
-                    style = MaterialTheme.typography.titleMedium.copy(fontFamily = FontFamily.Monospace),
-                    modifier = Modifier.fillMaxWidth().padding(20.dp),
-                    textAlign = TextAlign.Center,
-                )
-            }
+            SecretCard(k)
             Gap(24)
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 OutlinedButton(onClick = {
