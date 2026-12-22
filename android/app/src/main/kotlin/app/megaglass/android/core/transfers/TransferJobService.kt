@@ -131,6 +131,8 @@ class TransferNotifications(private val context: Context) {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         val percent = (state.progress * 100).toInt()
+        // Before the first transfer has a size, and for work that is not listed.
+        val unknown = state.totalBytes <= 0
         val title = when {
             state.active.isEmpty() && state.syncing > 0 -> context.getString(R.string.notif_syncing)
             // Copies for uploads, viewer copies, or a queue that the SDK has not resumed yet.
@@ -150,9 +152,13 @@ class TransferNotifications(private val context: Context) {
             else -> context.resources.getQuantityString(R.plurals.notif_downloading, state.downloads, state.downloads)
         }
         val speed = state.downloadSpeed + state.uploadSpeed
-        val text = if (state.active.isEmpty()) null else buildString {
-            append(Format.size(state.transferredBytes)).append(" / ").append(Format.size(state.totalBytes))
-            if (speed > 0) append(" · ").append(Format.speed(speed))
+        val text = when {
+            state.overQuota -> context.getString(R.string.transfer_over_quota)
+            unknown -> null
+            else -> buildString {
+                append(Format.size(state.transferredBytes)).append(" / ").append(Format.size(state.totalBytes))
+                if (speed > 0) append(" · ").append(Format.speed(speed))
+            }
         }
         val builder = Notification.Builder(context, CHANNEL)
             .setSmallIcon(if (state.uploads > state.downloads) R.drawable.ic_cloud_upload else R.drawable.ic_cloud_download)
@@ -163,13 +169,18 @@ class TransferNotifications(private val context: Context) {
             .setOnlyAlertOnce(true)
             .setCategory(Notification.CATEGORY_PROGRESS)
         if (Build.VERSION.SDK_INT >= 36) {
-            builder.setStyle(Notification.ProgressStyle().setProgress(percent).setStyledByProgress(true))
-            builder.setShortCriticalText("$percent%")
+            val style = Notification.ProgressStyle()
+            if (unknown) {
+                builder.setStyle(style.setProgressIndeterminate(true))
+            } else {
+                builder.setStyle(style.setProgress(percent).setStyledByProgress(true))
+                builder.setShortCriticalText("$percent%")
+            }
             if (Build.VERSION.SDK_INT_FULL >= Build.VERSION_CODES_FULL.BAKLAVA_1) {
                 builder.setRequestPromotedOngoing(true)
             }
         } else {
-            builder.setProgress(100, percent, state.totalBytes <= 0)
+            builder.setProgress(100, percent, unknown)
         }
         return builder.build()
     }

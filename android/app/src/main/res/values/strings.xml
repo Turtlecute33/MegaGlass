@@ -79,11 +79,11 @@
     <string name="notif_syncing">Syncing</string>
     <string name="notif_paused">Transfers paused</string>
     <plurals name="notif_uploading">
-        <item quantity="one">Uploading %d file</item>
-        <item quantity="other">Uploading %d files</item>
+        <item quantity="one">Uploading %d item</item>
+        <item quantity="other">Uploading %d items</item>
     </plurals>
     <plurals name="notif_downloading">
-        <item quantity="one">Downloading %d file</item>
-        <item quantity="other">Downloading %d files</item>
+        <item quantity="one">Downloading %d item</item>
+        <item quantity="other">Downloading %d items</item>
     </plurals>
 </resources>

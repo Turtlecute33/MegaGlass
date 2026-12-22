@@ -137,7 +137,10 @@ class TransferManager(
     private val api get() = mega.api
 
     /** [folderTag] is the key of the folder transfer this file belongs to; 0 for top-level transfers. */
-    private class Record(var item: TransferItem, val folderTag: Int)
+    private class Record(var item: TransferItem, val folderTag: Int) {
+        /** The SDK waits for the transfer quota, and then tries again. */
+        var overQuota = false
+    }
 
     /**
      * Guards all the state below. The SDK callbacks wait for it on the SDK thread, so do not call
@@ -149,7 +152,6 @@ class TransferManager(
     /** A change since the last snapshot. Without changes the snapshot loop waits and does not poll (MEGAGLASS-PERF-009). */
     private val changed = Channel<Unit>(Channel.CONFLATED)
     private fun markDirty() { changed.trySend(Unit) }
-    private var overQuota = false
 
     private val _state = MutableStateFlow(TransfersState())
     val state: StateFlow<TransfersState> = _state.asStateFlow()
@@ -279,14 +281,19 @@ class TransferManager(
                 if (!accepting || k in batches || isBatch(transfer)) return
                 val r = records[k]
                 if (r == null) records[k] = Record(transfer.toItem(k), parentOf(api, transfer))
-                else r.item = transfer.toItem(k, r.item.fileCount)
+                else {
+                    r.item = transfer.toItem(k, r.item.fileCount)
+                    if (r.item.status == TransferStatus.ACTIVE) r.overQuota = false
+                }
             }
             markDirty()
         }
 
         override fun onTransferTemporaryError(api: MegaApiJava, transfer: MegaTransfer, e: MegaError) {
-            if (e.errorCode == MegaError.API_EOVERQUOTA) synchronized(lock) { overQuota = true }
             onTransferUpdate(api, transfer)
+            if (e.errorCode != MegaError.API_EOVERQUOTA) return
+            synchronized(lock) { records[key(api, transfer.tag)]?.overQuota = true }
+            markDirty()
         }
 
         override fun onTransferFinish(api: MegaApiJava, transfer: MegaTransfer, e: MegaError) {
@@ -316,7 +323,6 @@ class TransferManager(
                     }
                     completionQueue.trySend(epoch to item)
                 }
-                if (records.isEmpty()) overQuota = false
             }
             markDirty()
         }
@@ -447,7 +453,7 @@ class TransferManager(
                 uploadSpeed = uploadSpeed,
                 downloadsPaused = downloadsPaused,
                 uploadsPaused = uploadsPaused,
-                overQuota = overQuota,
+                overQuota = records.values.any { it.overQuota },
                 internalTransfers = viewerCopies.size,
                 viewerProgress = viewerCopies.associate { it.localPath to it.progress },
                 syncing = syncs.size,
@@ -757,7 +763,6 @@ class TransferManager(
         cancelAll()
         synchronized(lock) {
             records.clear(); finished.clear(); batches.clear(); targets.clear(); reservedNames.clear(); retrying.clear(); tokens.clear()
-            overQuota = false
             _state.value = TransfersState()
         }
     }
