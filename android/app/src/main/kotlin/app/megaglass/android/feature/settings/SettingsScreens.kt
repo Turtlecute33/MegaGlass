@@ -63,6 +63,8 @@ import app.megaglass.android.core.storage.StartPage
 import app.megaglass.android.core.storage.ThemeMode
 import app.megaglass.android.core.transfers.Direction
 import app.megaglass.android.core.util.Format
+import app.megaglass.android.feature.photos.MAX_COLUMNS
+import app.megaglass.android.feature.photos.MIN_COLUMNS
 import app.megaglass.android.ui.components.ConfirmDialog
 import app.megaglass.android.ui.components.Ic
 import app.megaglass.android.ui.components.SectionHeader
@@ -191,7 +193,7 @@ fun AppearanceSettingsScreen() {
         item(key = "columns") {
             SectionHeader(stringResource(R.string.settings_photo_columns))
             ConnectedChoice(
-                options = listOf(3, 4, 5, 6).map { Triple(R.drawable.ic_grid_view, null, it) },
+                options = (MIN_COLUMNS..MAX_COLUMNS).map { Triple(R.drawable.ic_grid_view, null, it) },
                 selected = settings.photosGridColumns,
                 onSelect = { n -> updateSettings { it.copy(photosGridColumns = n) } },
                 label = { it.toString() },
