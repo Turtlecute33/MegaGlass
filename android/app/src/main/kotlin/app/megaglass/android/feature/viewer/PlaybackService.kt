@@ -66,17 +66,19 @@ class PlaybackService : MediaSessionService() {
         session = MediaSession.Builder(this, player)
             .setSessionActivity(open)
             .setCallback(object : MediaSession.Callback {
-                // Other apps must not read the queue or control playback. Only this app, its media
-                // notification and trusted controllers (system UI, Bluetooth, Android Auto) connect.
-                override fun onConnect(session: MediaSession, controller: MediaSession.ControllerInfo): MediaSession.ConnectionResult =
-                    if (controller.uid == Process.myUid() || controller.isTrusted ||
-                        session.isMediaNotificationController(controller) ||
-                        session.isAutoCompanionController(controller) || session.isAutomotiveController(controller)
-                    ) {
-                        MediaSession.ConnectionResult.AcceptedResultBuilder(session, controller).build()
-                    } else {
-                        MediaSession.ConnectionResult.reject()
-                    }
+                // Other apps must not read the queue or control playback. Only this app (also its media
+                // notification) and trusted controllers (system UI, Bluetooth) connect.
+                override fun onConnect(session: MediaSession, controller: MediaSession.ControllerInfo): MediaSession.ConnectionResult {
+                    val own = controller.uid == Process.myUid()
+                    if (!own && !controller.isTrusted) return MediaSession.ConnectionResult.reject()
+                    val result = MediaSession.ConnectionResult.AcceptedResultBuilder(session, controller)
+                    // Only this app chooses what plays: the player opens files with the access of the app.
+                    if (!own) result.setAvailablePlayerCommands(
+                        MediaSession.ConnectionResult.DEFAULT_PLAYER_COMMANDS.buildUpon()
+                            .removeAll(Player.COMMAND_SET_MEDIA_ITEM, Player.COMMAND_CHANGE_MEDIA_ITEMS).build(),
+                    )
+                    return result.build()
+                }
             })
             .build()
         // The app lock can change while the queue plays: the system controls follow it.

@@ -113,9 +113,9 @@
 
         <service
             android:name=".feature.viewer.PlaybackService"
-            android:exported="true"
-            android:foregroundServiceType="mediaPlayback"
-            tools:ignore="ExportedService">
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback">
+            <!-- Media3 looks for this filter when the app connects to its own service. -->
             <intent-filter>
                 <action android:name="androidx.media3.session.MediaSessionService" />
             </intent-filter>
