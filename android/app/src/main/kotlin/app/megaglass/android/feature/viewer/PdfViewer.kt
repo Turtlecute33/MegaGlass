@@ -14,6 +14,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroid
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -61,6 +62,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalContext
@@ -84,6 +86,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlin.math.roundToInt
 import kotlin.math.sqrt
 import java.io.File
 
@@ -177,6 +180,7 @@ fun PdfViewerScreen(route: PdfViewer) {
 
     LaunchedEffect(route, attempt) {
         if (route.localPath != null) return@LaunchedEffect
+        progress = 0f
         val api = if (route.folderLink) graph.mega.folderApi else graph.mega.api
         val node = withContext(Dispatchers.IO) { api.getNodeByHandle(route.handle) }
         if (node == null) {
@@ -267,6 +271,12 @@ private fun PdfPages(doc: PdfDocument, listState: androidx.compose.foundation.la
     var offsetX by remember { mutableFloatStateOf(0f) }
     var size by remember { mutableStateOf(IntSize.Zero) }
     val maxOffset = { (size.width * (scale - 1f)) / 2f }
+    // The list scales from its top edge: it scrolls, so that the place at [y] stays on the screen.
+    val zoomTo = { new: Float, y: Float ->
+        val moved = y * (1 / scale - 1 / new)
+        scale = new
+        listState.requestScrollToItem(listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset + moved.roundToInt())
+    }
     BoxWithConstraints(
         Modifier.fillMaxSize()
             .onSizeChanged { size = it }
@@ -277,7 +287,8 @@ private fun PdfPages(doc: PdfDocument, listState: androidx.compose.foundation.la
                         val event = awaitPointerEvent(PointerEventPass.Initial)
                         val pointers = event.changes.count { it.pressed }
                         if (pointers >= 2) {
-                            scale = (scale * event.calculateZoom()).coerceIn(1f, 5f)
+                            val new = (scale * event.calculateZoom()).coerceIn(1f, 5f)
+                            if (new != scale) zoomTo(new, event.calculateCentroid().y)
                             offsetX = (offsetX + event.calculatePan().x).coerceIn(-maxOffset(), maxOffset())
                             event.changes.forEach { it.consume() }
                         } else if (pointers == 1 && scale > 1f) {
@@ -288,12 +299,12 @@ private fun PdfPages(doc: PdfDocument, listState: androidx.compose.foundation.la
                 }
             }
             .pointerInput(Unit) {
-                detectTapGestures(onDoubleTap = {
+                detectTapGestures(onDoubleTap = { place ->
                     if (scale > 1f) {
-                        scale = 1f
+                        zoomTo(1f, place.y)
                         offsetX = 0f
                     } else {
-                        scale = 2.5f
+                        zoomTo(2.5f, place.y)
                     }
                 })
             },
@@ -305,7 +316,12 @@ private fun PdfPages(doc: PdfDocument, listState: androidx.compose.foundation.la
         val renderWidth = with(density) { (maxWidth.toPx() * if (zoomed) 2 else 1).toInt() }
         LazyColumn(
             state = listState,
-            modifier = Modifier.fillMaxSize().graphicsLayer {
+            // The height that shows at this zoom: with the full height, the list would stop before its end shows.
+            modifier = Modifier.fillMaxSize().layout { measurable, constraints ->
+                val height = (constraints.maxHeight / scale).roundToInt()
+                val list = measurable.measure(constraints.copy(minHeight = height, maxHeight = height))
+                layout(constraints.maxWidth, constraints.maxHeight) { list.place(0, 0) }
+            }.graphicsLayer {
                 scaleX = scale
                 scaleY = scale
                 translationX = offsetX
