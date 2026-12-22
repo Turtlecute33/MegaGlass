@@ -43,6 +43,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -210,7 +212,8 @@ private fun SearchPill(onClick: () -> Unit, onAvatar: () -> Unit, name: String) 
                 modifier = Modifier.weight(1f),
             )
             val api = MegaGlassApp.graph.mega.api
-            Box(Modifier.clip(CircleShape).clickable(onClick = onAvatar)) {
+            val account = stringResource(R.string.tab_menu)
+            Box(Modifier.clip(CircleShape).clickable(onClick = onAvatar).semantics { contentDescription = account }) {
                 Avatar(remember { api.myUserHandle }, name.ifEmpty { api.myEmail ?: "?" }, size = 40.dp)
             }
         }
@@ -312,7 +315,7 @@ private fun BucketView(
         if (bucket.isMedia) {
             LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 items(bucket.nodes.take(30), key = { it.handle }) { item ->
-                    Box(Modifier.clip(MaterialTheme.shapes.medium).clickable { onOpen(item) }) {
+                    Box(Modifier.clip(MaterialTheme.shapes.medium).clickable { onOpen(item) }.semantics { contentDescription = item.name }) {
                         NodeThumbnail(item, size = 88.dp, cornerFraction = 0.18f)
                     }
                 }

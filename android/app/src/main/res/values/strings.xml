@@ -11,6 +11,7 @@
     <string name="close">Close</string>
     <string name="retry">Retry</string>
     <string name="more">More options</string>
+    <string name="more_for">More options for %1$s</string>
     <string name="search">Search</string>
     <string name="error_title">Something went wrong</string>
     <string name="error_quota">Your MEGA storage or transfer quota is full.</string>
@@ -47,6 +48,7 @@
     <string name="offline">Offline</string>
     <string name="taken_down">Taken down</string>
     <string name="invalid_name">A name cannot contain \\ / : * ? \" &lt; &gt; |</string>
+    <string name="shared_folder">Shared folder</string>
     <string name="name_exists">A folder with this name already exists</string>
 
     <!-- Navigation -->

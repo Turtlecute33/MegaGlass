@@ -1,13 +1,11 @@
 package app.megaglass.android.ui.components
 
 import androidx.annotation.DrawableRes
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
@@ -20,18 +18,15 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Checkbox
@@ -41,22 +36,27 @@ import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -67,7 +67,6 @@ import app.megaglass.android.core.media.UserAvatar
 import app.megaglass.android.core.util.FileType
 import app.megaglass.android.core.util.Format
 import app.megaglass.android.ui.theme.AppTheme
-import coil3.compose.SubcomposeAsyncImage
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import nz.mega.sdk.MegaNode
@@ -133,24 +132,38 @@ fun labelName(label: Int): String = when (label) {
     else -> ""
 }
 
-/** A tinted square with the file type glyph. */
+/** A tinted square with the file type glyph. TalkBack reads [description]; without it the icon is a decoration. */
 @Composable
-fun FileTypeIcon(type: FileType, modifier: Modifier = Modifier, size: Dp = 40.dp, @DrawableRes override: Int? = null) {
+fun FileTypeIcon(
+    type: FileType,
+    modifier: Modifier = Modifier,
+    size: Dp = 40.dp,
+    @DrawableRes override: Int? = null,
+    description: String? = null,
+) {
     val color = type.color()
     Box(
         modifier.size(size).clip(RoundedCornerShape(size * 0.28f)).background(color.copy(alpha = 0.16f)),
         contentAlignment = Alignment.Center,
     ) {
-        Ic(override ?: type.icon(), null, Modifier.size(size * 0.55f), tint = color)
+        Ic(override ?: type.icon(), description, Modifier.size(size * 0.55f), tint = color)
     }
 }
 
+private val NodeItem.isShared get() = isInShare || isOutShare
+
 @DrawableRes
-fun NodeItem.folderIcon(): Int = when {
-    isInShare -> R.drawable.ic_folder_shared_fill
-    isOutShare -> R.drawable.ic_folder_shared_fill
-    else -> R.drawable.ic_folder_fill
-}
+fun NodeItem.folderIcon(): Int = if (isShared) R.drawable.ic_folder_shared_fill else R.drawable.ic_folder_fill
+
+/** The icon of a node in a list. Only the icon shows that a folder is shared, so that icon has a text for TalkBack. */
+@Composable
+private fun NodeIcon(item: NodeItem, modifier: Modifier, size: Dp) = FileTypeIcon(
+    item.type,
+    modifier,
+    size,
+    override = if (item.isFolder) item.folderIcon() else null,
+    description = if (item.isShared) stringResource(R.string.shared_folder) else null,
+)
 
 /** Thumbnail if the node has one (see showsThumbnail), otherwise the type icon. */
 @Composable
@@ -161,8 +174,8 @@ fun NodeThumbnail(
     folderLink: Boolean = false,
     cornerFraction: Float = 0.28f,
 ) {
-    if (item.isFolder || !item.showsThumbnail) {
-        FileTypeIcon(item.type, modifier, size, if (item.isFolder) item.folderIcon() else null)
+    if (!item.showsThumbnail) {
+        NodeIcon(item, modifier, size)
         return
     }
     val context = LocalContext.current
@@ -179,6 +192,14 @@ fun NodeThumbnail(
             contentScale = ContentScale.Crop,
             modifier = Modifier.fillMaxSize(),
         )
+    }
+}
+
+/** The mark of a video on its thumbnail. The dark circle keeps it visible on a bright image. */
+@Composable
+fun VideoBadge(size: Dp, modifier: Modifier = Modifier) {
+    Box(modifier.size(size).clip(CircleShape).background(Color.Black.copy(alpha = 0.55f)), contentAlignment = Alignment.Center) {
+        Ic(R.drawable.ic_play_arrow_fill, null, Modifier.size(size * 0.7f), Color.White)
     }
 }
 
@@ -223,17 +244,20 @@ fun NodeRow(
     folderLink: Boolean = false,
     subtitle: String? = null,
 ) {
+    // One overload for both modes: with another one for the selection, the thumbnail would load again.
     ListItem(
-        selected = selected,
         onClick = onClick,
         onLongClick = onLongClick,
-        modifier = modifier.graphicsLayer { alpha = if (item.isSensitive) 0.55f else 1f },
+        modifier = modifier.graphicsLayer { alpha = if (item.isSensitive) 0.55f else 1f }.semantics {
+            if (selectionMode) {
+                role = Role.Checkbox
+                toggleableState = ToggleableState(selected)
+            }
+        },
         leadingContent = {
             Box {
                 NodeThumbnail(item, size = 44.dp, folderLink = folderLink)
-                if (item.isVideo && item.showsThumbnail) {
-                    Ic(R.drawable.ic_play_circle_fill, null, Modifier.size(18.dp).align(Alignment.Center), Color.White)
-                }
+                if (item.isVideo && item.showsThumbnail) VideoBadge(18.dp, Modifier.align(Alignment.Center))
             }
         },
         supportingContent = {
@@ -244,11 +268,12 @@ fun NodeRow(
             }
         },
         trailingContent = when {
-            selectionMode -> { { Checkbox(checked = selected, onCheckedChange = { onClick() }) } }
-            onMore != null -> { { IconAction(R.drawable.ic_more_vert, stringResource(R.string.more), onMore) } }
+            selectionMode -> { { Checkbox(checked = selected, onCheckedChange = null, modifier = Modifier.minimumInteractiveComponentSize()) } }
+            onMore != null -> { { IconAction(R.drawable.ic_more_vert, stringResource(R.string.more_for, item.name), onMore) } }
             else -> null
         },
-        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+        shapes = if (selected) ListItemDefaults.shapes(shape = MaterialTheme.shapes.large) else ListItemDefaults.shapes(),
+        colors = ListItemDefaults.colors(containerColor = if (selected) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent),
     ) {
         Text(item.name, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
     }
@@ -271,7 +296,7 @@ fun NodeTile(
         shape = MaterialTheme.shapes.large,
         color = if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
         modifier = modifier
-            .scale(scale)
+            .graphicsLayer { scaleX = scale; scaleY = scale }
             .clip(MaterialTheme.shapes.large)
             .semantics { if (selectionMode) this.selected = selected }
             .combinedClickable(onClick = onClick, onLongClick = onLongClick)
@@ -279,21 +304,19 @@ fun NodeTile(
     ) {
         Column {
             Box(Modifier.fillMaxWidth().aspectRatio(1f).padding(6.dp)) {
-                if (item.isFolder || !item.showsThumbnail) {
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        FileTypeIcon(item.type, size = 72.dp, override = if (item.isFolder) item.folderIcon() else null)
-                    }
-                } else {
+                // The icon stays behind the image while it loads and after an error, as in NodeThumbnail.
+                NodeIcon(item, Modifier.align(Alignment.Center), 72.dp)
+                if (item.showsThumbnail) {
                     val context = LocalContext.current
                     AsyncImage(
-                        model = remember(item.handle) { ImageRequest.Builder(context).data(NodeImage(item.handle, folderLink = folderLink)).build() },
+                        model = remember(item.handle, folderLink) {
+                            ImageRequest.Builder(context).data(NodeImage(item.handle, folderLink = folderLink)).build()
+                        },
                         contentDescription = null,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize().clip(MaterialTheme.shapes.medium),
                     )
-                    if (item.isVideo) {
-                        Ic(R.drawable.ic_play_circle_fill, null, Modifier.size(32.dp).align(Alignment.Center), Color.White)
-                    }
+                    if (item.isVideo) VideoBadge(32.dp, Modifier.align(Alignment.Center))
                 }
                 androidx.compose.animation.AnimatedVisibility(selectionMode, Modifier.align(Alignment.TopStart), enter = scaleIn() + fadeIn(), exit = scaleOut() + fadeOut()) {
                     Box(
@@ -306,13 +329,14 @@ fun NodeTile(
                     }
                 }
             }
-            Row(Modifier.padding(start = 12.dp, end = 2.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            // The height of the menu button also without it, so that the grid does not move when a selection starts.
+            Row(Modifier.padding(start = 12.dp, end = 2.dp, bottom = 4.dp).heightIn(min = 36.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(item.name, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
                     NodeBadges(item, offline)
                 }
                 if (onMore != null && !selectionMode) {
-                    IconButton(onClick = onMore, modifier = Modifier.size(36.dp)) { Ic(R.drawable.ic_more_vert, stringResource(R.string.more)) }
+                    IconButton(onClick = onMore, modifier = Modifier.size(36.dp)) { Ic(R.drawable.ic_more_vert, stringResource(R.string.more_for, item.name)) }
                 }
             }
         }
@@ -321,7 +345,8 @@ fun NodeTile(
 
 /**
  * A list or grid of nodes with selection. Keys are node handles, so items animate on changes
- * and keep their scroll position.
+ * and keep their scroll position. After a sort change this would follow the old first item, so the
+ * callers put the list in a [androidx.compose.runtime.key] block with the order of the items.
  */
 @Composable
 fun NodeCollection(
@@ -334,17 +359,13 @@ fun NodeCollection(
     modifier: Modifier = Modifier,
     offline: Set<Long> = emptySet(),
     contentPadding: PaddingValues = PaddingValues(bottom = 96.dp),
-    listState: LazyListState = rememberLazyListState(),
-    gridState: LazyGridState = rememberLazyGridState(),
     folderLink: Boolean = false,
-    header: (@Composable () -> Unit)? = null,
     footer: (@Composable () -> Unit)? = null,
 ) {
     val selecting = selection.isNotEmpty()
     if (grid) {
         LazyVerticalGrid(
             columns = GridCells.Adaptive(152.dp),
-            state = gridState,
             modifier = modifier,
             contentPadding = PaddingValues(
                 start = 12.dp, end = 12.dp, top = contentPadding.calculateTopPadding() + 4.dp,
@@ -353,7 +374,6 @@ fun NodeCollection(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            if (header != null) item(key = "header", span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) { header() }
             items(items, key = { it.handle }, contentType = { if (it.isFolder) 0 else 1 }) { item ->
                 NodeTile(
                     item = item,
@@ -370,8 +390,7 @@ fun NodeCollection(
             if (footer != null) item(key = "footer", span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) { footer() }
         }
     } else {
-        LazyColumn(state = listState, modifier = modifier, contentPadding = contentPadding) {
-            if (header != null) item(key = "header") { header() }
+        LazyColumn(modifier = modifier, contentPadding = contentPadding) {
             items(items, key = { it.handle }, contentType = { if (it.isFolder) 0 else 1 }) { item ->
                 NodeRow(
                     item = item,
@@ -390,28 +409,29 @@ fun NodeCollection(
     }
 }
 
-/** Avatar image with a coloured initial as fallback. */
+/** Avatar image over a coloured initial. TalkBack skips it: the name shows beside it, or the caller sets a text. */
 @Composable
 fun Avatar(user: String?, name: String, modifier: Modifier = Modifier, size: Dp = 40.dp, version: Int = 0, color: Color? = null) {
-    val initial = name.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "?"
-    val bg = color ?: MaterialTheme.colorScheme.primaryContainer
-    val fallback: @Composable () -> Unit = {
-        Box(Modifier.size(size).clip(CircleShape).background(bg), contentAlignment = Alignment.Center) {
-            Text(initial, style = if (size >= 64.dp) MaterialTheme.typography.headlineMedium else MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onPrimaryContainer)
+    val trimmed = name.trim()
+    // A code point, not a Char: an emoji has two Chars.
+    val initial = if (trimmed.isEmpty()) "?" else String(Character.toChars(Character.toUpperCase(trimmed.codePointAt(0))))
+    Box(
+        modifier.size(size).clip(CircleShape).background(color ?: MaterialTheme.colorScheme.primaryContainer).clearAndSetSemantics {},
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            initial,
+            style = if (size >= 64.dp) MaterialTheme.typography.headlineMedium else MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.onPrimaryContainer,
+        )
+        if (user != null) {
+            val context = LocalContext.current
+            AsyncImage(
+                model = remember(user, version) { ImageRequest.Builder(context).data(UserAvatar(user, version)).build() },
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
         }
     }
-    if (user == null) {
-        Box(modifier) { fallback() }
-        return
-    }
-    val context = LocalContext.current
-    SubcomposeAsyncImage(
-        model = remember(user, version) { ImageRequest.Builder(context).data(UserAvatar(user, version)).build() },
-        contentDescription = null,
-        contentScale = ContentScale.Crop,
-        modifier = modifier.size(size).clip(CircleShape),
-        loading = { fallback() },
-        error = { fallback() },
-    )
 }
