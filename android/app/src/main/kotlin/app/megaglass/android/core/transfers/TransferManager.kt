@@ -94,6 +94,8 @@ data class TransferItem(
     val purpose: String get() = Purpose.of(appData)
     /** Not in the lists: a viewer copy is part of opening a file, and the sync screen shows the syncs. */
     val hidden: Boolean get() = isSync || purpose == Purpose.PREVIEW
+    /** An old save of the text editor could replace newer text: the editor keeps it, and saves it again. */
+    val canRetry: Boolean get() = status != TransferStatus.COMPLETED && purpose != Purpose.EDIT
 }
 
 @Immutable
@@ -192,6 +194,8 @@ class TransferManager(
     var onActive: (() -> Unit)? = null
     var onError: ((String) -> Unit)? = null
     var retryOffline: (suspend (Long) -> Unit)? = null
+    /** Opens or shares the file again (Purpose.OPEN and Purpose.SHARE). */
+    var retryOpen: (suspend (TransferItem) -> Unit)? = null
     /** Pause all or Resume all: the app keeps it, because the SDK forgets it when the process stops. */
     var onPaused: (suspend (Boolean) -> Unit)? = null
 
@@ -728,7 +732,7 @@ class TransferManager(
     }
 
     private suspend fun startRetry(item: TransferItem): Boolean {
-        if (item.tag < 0) return false
+        if (item.tag < 0 || !item.canRetry) return false
         val ready = withContext(Dispatchers.IO) {
             if (item.direction == Direction.DOWNLOAD) {
                 File(item.localPath).parentFile != null && api.getNodeByHandle(item.nodeHandle) != null
@@ -745,7 +749,10 @@ class TransferManager(
             removeFromHistory(item)
             return true
         }
-        if (item.direction == Direction.DOWNLOAD) {
+        if (item.purpose == Purpose.OPEN || item.purpose == Purpose.SHARE) {
+            val retry = retryOpen ?: return false
+            retry(item)
+        } else if (item.direction == Direction.DOWNLOAD) {
             download(listOf(item.nodeHandle), File(item.localPath).parentFile!!, item.purpose.ifEmpty { Purpose.DOWNLOAD })
         } else {
             // The first try can have made the folder and some of its files.

@@ -30,6 +30,7 @@ import app.megaglass.android.core.storage.OfflineStore
 import app.megaglass.android.core.storage.SessionStore
 import app.megaglass.android.core.storage.Settings
 import app.megaglass.android.core.storage.trimImageCache
+import app.megaglass.android.core.transfers.Purpose
 import app.megaglass.android.core.transfers.TransferJobService
 import app.megaglass.android.core.transfers.TransferManager
 import app.megaglass.android.core.util.userMessage
@@ -80,6 +81,10 @@ class AppGraph(val context: Context) {
         transfers.onActive = { TransferJobService.schedule(context) }
         transfers.onError = { messenger.show(it) }
         transfers.retryOffline = { offline.makeAvailable(listOf(it)) }
+        transfers.retryOpen = {
+            if (it.purpose == Purpose.SHARE) opener.share(listOf(Triple(it.nodeHandle, it.name, it.total)))
+            else opener.open(it.nodeHandle, it.name, it.total)
+        }
         transfers.onPaused = { paused -> settings.update { it.copy(transfersPaused = paused) } }
         CameraUploads.install(this)
         // The SDK resumes the uploads of an earlier run when the nodes are current; the copies

@@ -343,7 +343,7 @@ private fun FinishedRow(item: TransferItem, onOpen: () -> Unit, onRetry: () -> U
         },
         trailingContent = {
             Row(horizontalArrangement = Arrangement.spacedBy(0.dp)) {
-                if (item.status != TransferStatus.COMPLETED) IconAction(R.drawable.ic_replay, stringResource(R.string.retry), onRetry)
+                if (item.canRetry) IconAction(R.drawable.ic_replay, stringResource(R.string.retry), onRetry)
                 IconAction(R.drawable.ic_close, stringResource(R.string.remove_from_list), onRemove)
             }
         },
