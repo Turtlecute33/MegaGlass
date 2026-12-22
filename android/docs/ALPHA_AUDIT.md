@@ -150,13 +150,17 @@ and checked before builds. A fresh checkout must run both SDK scripts as documen
   prolonged stalled observer its backlog can grow. Disk-image trimming has a recent-reader
   grace period and is a soft budget. Viewer and open-with copies have the same kind of budget
   (512 MB each, oldest first), applied at start and after each viewer download. Link copies go
-  when the link closes, and at the next start after a process stop.
+  when the link closes and no track of the audio queue uses it, and at the next start after a
+  process stop.
 - Only one public folder SDK session can be active. Superseded entries report that the link must
   be reopened. Native two-way sync runs while the process lives; a continuous Android sync
-  service is not implemented. Chat/calls are intentionally excluded. Navigation remains based
-  on the existing in-memory back stacks; full process-death navigation/draft restoration is not
-  established by this round. `Mega.APP_KEY` remains empty as in the alpha and must be checked
-  with service acceptance during real-account validation.
+  service is not implemented. Until version 0.2.13 the SDK refused each sync folder (a real path,
+  not a `content://` URI), so no sync ran on a device. `mega-sdk-android-path-sync.patch` corrects
+  this; a sync with a live account is not tested yet. Chat/calls are intentionally excluded. The
+  back stacks and a pending share or link are in the saved state of the activity, and unsaved text
+  is a draft in app-private storage; viewers do not open again after a process stop.
+  `Mega.APP_KEY` remains empty as in the alpha and must be checked with service acceptance during
+  real-account validation.
 - Accepted risk (MEGAGLASS-SEC-002): downloads to shared storage, folder upload and two-way
   sync need all-files access, because the SDK uses real paths for them. With this access, a
   fault in the native SDK can reach all of shared storage. The bundled FileWrapper can read SAF
