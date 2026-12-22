@@ -15,15 +15,16 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -55,6 +56,11 @@ import androidx.compose.ui.platform.PlatformTextInputMethodRequest
 import androidx.compose.ui.platform.PlatformTextInputSession
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.error
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -107,7 +113,10 @@ fun LoadingBox(modifier: Modifier = Modifier, message: String? = null) {
     }
 }
 
-/** Empty or error state: an icon in a Material shape, a title, a message, and an optional action. */
+/**
+ * Empty or error state: an icon in a Material shape, a title, a message, and an optional action.
+ * It scrolls on a short screen, and so that a pull to refresh works. In a lazy list it needs a height.
+ */
 @Composable
 fun EmptyState(
     @DrawableRes icon: Int,
@@ -116,10 +125,9 @@ fun EmptyState(
     message: String? = null,
     actionLabel: String? = null,
     onAction: (() -> Unit)? = null,
-    contentPadding: PaddingValues = PaddingValues(32.dp),
 ) {
     Column(
-        modifier.fillMaxSize().padding(contentPadding),
+        modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(32.dp),
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
@@ -147,6 +155,7 @@ fun EmptyState(
     }
 }
 
+/** An error in place of the content. TalkBack reads it when it appears. */
 @Composable
 fun ErrorState(message: String, onRetry: (() -> Unit)?, modifier: Modifier = Modifier) = EmptyState(
     icon = R.drawable.ic_cloud_off,
@@ -154,7 +163,7 @@ fun ErrorState(message: String, onRetry: (() -> Unit)?, modifier: Modifier = Mod
     message = message,
     actionLabel = if (onRetry != null) stringResource(R.string.retry) else null,
     onAction = onRetry,
-    modifier = modifier,
+    modifier = modifier.semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
 )
 
 /** True while the app lock covers the app. */
@@ -189,7 +198,7 @@ fun ConfirmDialog(
         onDismissRequest = onDismiss,
         icon = icon?.let { { Ic(it) } },
         title = { Text(title) },
-        text = text?.let { { Text(it) } },
+        text = text?.let { { Text(it, Modifier.verticalScroll(rememberScrollState())) } },
         confirmButton = {
             Button(
                 onClick = { onConfirm(); onDismiss() },
@@ -221,12 +230,18 @@ fun TextInputDialog(
     validate: (String) -> String? = { if (it.isBlank()) "" else null },
 ) {
     if (!rememberDialogAllowed()) return
-    val end = if (selectBaseName && initial.contains('.')) initial.lastIndexOf('.') else initial.length
+    // A dot at the start is not an extension (".nomedia").
+    val dot = initial.lastIndexOf('.')
+    val end = if (selectBaseName && dot > 0) dot else initial.length
     var value by remember { mutableStateOf(TextFieldValue(initial, TextRange(0, end))) }
     val error = validate(value.text.trim())
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { focus.requestFocus() }
-    val submit = { if (error == null) { onConfirm(value.text.trim()); onDismiss() } }
+    val submit = {
+        // Checks the text again: a keyboard can correct it and send Done before the next frame.
+        val text = value.text.trim()
+        if (validate(text) == null) { onConfirm(text); onDismiss() }
+    }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
@@ -245,7 +260,7 @@ fun TextInputDialog(
                         imeAction = ImeAction.Done,
                     ),
                     keyboardActions = KeyboardActions(onDone = { submit() }),
-                    modifier = Modifier.fillMaxWidth().focusRequester(focus),
+                    modifier = Modifier.fillMaxWidth().focusRequester(focus).semantics { if (!error.isNullOrEmpty()) error(error) },
                 )
             }
             if (password) NoLearning(field) else field()
@@ -288,7 +303,7 @@ fun SectionHeader(text: String, modifier: Modifier = Modifier) {
         text,
         style = MaterialTheme.typography.labelLarge,
         color = MaterialTheme.colorScheme.primary,
-        modifier = modifier.padding(start = 16.dp, end = 16.dp, top = 24.dp, bottom = 8.dp),
+        modifier = modifier.semantics { heading() }.padding(start = 16.dp, end = 16.dp, top = 24.dp, bottom = 8.dp),
     )
 }
 
