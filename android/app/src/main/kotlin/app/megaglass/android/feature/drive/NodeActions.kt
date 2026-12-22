@@ -3,7 +3,6 @@ package app.megaglass.android.feature.drive
 import app.megaglass.android.core.util.catching
 import app.megaglass.android.core.util.userMessage
 
-import android.content.Context
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import androidx.compose.foundation.background
@@ -20,6 +19,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -47,11 +48,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
@@ -82,6 +84,7 @@ import app.megaglass.android.ui.nav.Versions
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import nz.mega.sdk.MegaApiJava
 import nz.mega.sdk.MegaNode
 import nz.mega.sdk.MegaShare
@@ -93,6 +96,7 @@ enum class NodeAction(@StringRes val label: Int, @DrawableRes val icon: Int, val
     INFO(R.string.action_info, R.drawable.ic_info),
     DOWNLOAD(R.string.action_download, R.drawable.ic_download),
     OFFLINE(R.string.action_offline, R.drawable.ic_offline_pin),
+    REMOVE_OFFLINE(R.string.offline_remove, R.drawable.ic_offline_pin),
     GET_LINK(R.string.action_get_link, R.drawable.ic_link),
     REMOVE_LINK(R.string.action_remove_link, R.drawable.ic_link_off),
     SHARE_FOLDER(R.string.action_share_folder, R.drawable.ic_folder_shared),
@@ -144,7 +148,7 @@ fun actionsFor(item: NodeItem, context: NodeContext, versions: Int): List<NodeAc
     if (own) list += if (item.isSensitive) NodeAction.UNHIDE else NodeAction.HIDE
     if (item.isShareRoot) list += NodeAction.LEAVE_SHARE
     // The SDK cannot move the root of an incoming share; Leave share removes it.
-    if ((own || full) && !item.isShareRoot) list += NodeAction.RUBBISH
+    if (full && !item.isShareRoot) list += NodeAction.RUBBISH
     return list
 }
 
@@ -162,7 +166,6 @@ class NodeActionsState internal constructor(
     private val scope: CoroutineScope,
     private val navigator: AppNavigator,
     internal val storage: StorageAccess,
-    private val appContext: Context,
     private val onDone: () -> Unit,
 ) {
     internal var sheetItem by mutableStateOf<NodeItem?>(null)
@@ -175,7 +178,8 @@ class NodeActionsState internal constructor(
 
     private val nodes get() = graph.nodes
     private val messenger get() = graph.messenger
-    private fun str(id: Int, vararg args: Any) = appContext.getString(id, *args)
+    private val res get() = graph.context.resources
+    private fun str(id: Int) = res.getString(id)
 
     fun openMenu(item: NodeItem) {
         sheetItem = item
@@ -183,7 +187,7 @@ class NodeActionsState internal constructor(
         if (!item.isFolder) scope.launch {
             catching { nodes.versionCount(item.handle) }.onSuccess { versions ->
                 if (sheetItem?.handle == item.handle) sheetVersions = versions
-            }.onFailure { messenger.show(appContext.resources.userMessage(it)) }
+            }.onFailure { messenger.show(res.userMessage(it)) }
         }
     }
 
@@ -192,108 +196,118 @@ class NodeActionsState internal constructor(
      * and its result or error must still show.
      */
     private fun launch(block: suspend () -> Unit) = graph.scope.launch(Dispatchers.Main) {
-        catching { block() }.onFailure { messenger.show(appContext.resources.userMessage(it)) }
+        catching { block() }.onFailure { messenger.show(res.userMessage(it)) }
     }
 
+    /**
+     * [onDone] clears the selection. It comes before the requests, so that a second tap cannot repeat
+     * the action and its end cannot clear a new selection. Move and copy call it at the end: after
+     * a name conflict the user chooses another folder for the same items.
+     */
     fun run(action: NodeAction, items: List<NodeItem>) {
         if (items.isEmpty()) return
         val handles = items.map { it.handle }
         when (action) {
-            NodeAction.INFO -> navigator.navigate(NodeInfo(items.first().handle))
+            NodeAction.INFO -> NodeInfo(items.first().handle).let { if (navigator.currentRoute != it) navigator.navigate(it) }
             NodeAction.VERSIONS -> navigator.navigate(Versions(items.first().handle))
             NodeAction.CLEAN_UP -> navigator.navigate(CleanUp(items.first().handle))
             NodeAction.DOWNLOAD -> storage.ensure {
                 launch {
-                    graph.transfers.download(nodes.topLevel(handles), graph.files.downloadDir(graph.settings.current))
-                    messenger.show(appContext.resources.getQuantityString(R.plurals.download_started, items.size, items.size))
+                    val dir = withContext(Dispatchers.IO) { graph.files.downloadDir(graph.settings.current) }
+                    graph.transfers.download(nodes.topLevel(handles), dir)
+                    messenger.show(res.getQuantityString(R.plurals.download_started, items.size, items.size))
                 }
                 onDone()
             }
-            NodeAction.OFFLINE -> launch {
-                val offline = graph.offline.handles.value
-                if (items.all { it.handle in offline }) {
-                    graph.offline.remove(handles)
-                    messenger.show(str(R.string.offline_removed))
-                } else {
+            NodeAction.OFFLINE -> {
+                onDone()
+                launch {
                     graph.offline.makeAvailable(handles)
                     messenger.show(str(R.string.offline_started))
                 }
+            }
+            NodeAction.REMOVE_OFFLINE -> {
                 onDone()
+                launch {
+                    graph.offline.remove(handles)
+                    messenger.show(str(R.string.offline_removed))
+                }
             }
             NodeAction.GET_LINK -> linkFor = items.first()
             NodeAction.SHARE_FOLDER -> shareFolder = items.first()
-            NodeAction.SEND -> launch {
-                graph.opener.share(items.filter { !it.isFolder }.map { Triple(it.handle, it.name, it.size) })
+            NodeAction.SEND -> {
                 onDone()
+                launch { graph.opener.share(items.filter { !it.isFolder }.map { Triple(it.handle, it.name, it.size) }) }
             }
             NodeAction.OPEN_WITH -> launch { items.first().let { graph.opener.open(it.handle, it.name, it.size) } }
             NodeAction.RENAME -> renaming = items.first()
             NodeAction.MOVE, NodeAction.COPY -> picking = action to items
-            NodeAction.FAVOURITE, NodeAction.UNFAVOURITE -> launch {
-                nodes.setFavourite(handles, action == NodeAction.FAVOURITE)
+            NodeAction.FAVOURITE, NodeAction.UNFAVOURITE -> {
                 onDone()
+                launch { nodes.setFavourite(handles, action == NodeAction.FAVOURITE) }
             }
-            NodeAction.HIDE, NodeAction.UNHIDE -> launch {
-                nodes.setHidden(handles, action == NodeAction.HIDE)
-                if (action == NodeAction.HIDE) messenger.show(str(R.string.hidden_done))
+            NodeAction.HIDE, NodeAction.UNHIDE -> {
                 onDone()
+                launch {
+                    nodes.setHidden(handles, action == NodeAction.HIDE)
+                    if (action == NodeAction.HIDE) messenger.show(str(R.string.hidden_done))
+                }
             }
-            // Items of an incoming share go for all its members, with no undo (MEGAGLASS-UX-012).
-            NodeAction.RUBBISH -> if (items.any { it.access < MegaShare.ACCESS_OWNER }) confirming = action to items else moveToRubbish(items)
+            // Items of an incoming share go for all its members, with no undo (MEGAGLASS-UX-012). In the
+            // Rubbish bin MEGA removes the links and shares of an item, and a restore does not bring them back.
+            NodeAction.RUBBISH ->
+                if (items.any { it.access < MegaShare.ACCESS_OWNER || it.isExported || it.isOutShare }) confirming = action to items
+                else moveToRubbish(items)
             // A removed link stops working for everyone who has it.
-            NodeAction.LEAVE_SHARE, NodeAction.DELETE, NodeAction.REMOVE_LINK -> confirming = action to items
-            NodeAction.RESTORE -> launch {
-                nodes.restore(handles)
-                messenger.show(appContext.resources.getQuantityString(R.plurals.restored, items.size, items.size))
+            NodeAction.REMOVE_LINK -> confirming = action to items.filter { it.isExported && !it.isTakenDown }
+            NodeAction.LEAVE_SHARE, NodeAction.DELETE -> confirming = action to items
+            NodeAction.RESTORE -> {
                 onDone()
+                launch {
+                    nodes.restore(handles)
+                    messenger.show(res.getQuantityString(R.plurals.restored, items.size, items.size))
+                }
             }
         }
     }
 
-    private fun moveToRubbish(items: List<NodeItem>) = launch {
-        // Undo moves back only what moved: an item inside a moved folder stays in it.
-        val top = nodes.topLevel(items.map { it.handle }).toSet()
-        val parents = items.filter { it.handle in top }.associate { it.handle to it.parentHandle }
-        nodes.moveToRubbish(parents.keys)
+    private fun moveToRubbish(items: List<NodeItem>) {
         onDone()
-        val text = appContext.resources.getQuantityString(R.plurals.moved_to_rubbish, items.size, items.size)
-        // From an incoming share the SDK copies the items to the Rubbish bin and deletes the
-        // originals, so the handles change and an undo cannot find them.
-        if (items.any { it.access < MegaShare.ACCESS_OWNER }) {
-            messenger.show(text)
-            return@launch
-        }
-        messenger.show(text, str(R.string.undo)) {
-            // App scope: the snackbar can outlive this screen.
-            graph.scope.launch {
-                catching { parents.entries.groupBy({ it.value }, { it.key }).forEach { (p, h) -> nodes.move(h, p) } }
-                    .onFailure { messenger.show(appContext.resources.userMessage(it)) }
-            }
+        launch {
+            // An item inside a moved folder goes with it, and comes back with it.
+            val top = nodes.topLevel(items.map { it.handle })
+            nodes.moveToRubbish(top)
+            val text = res.getQuantityString(R.plurals.moved_to_rubbish, items.size, items.size)
+            // From an incoming share the SDK copies the items to the Rubbish bin and deletes the
+            // originals, so the handles change and an undo cannot find them.
+            if (items.any { it.access < MegaShare.ACCESS_OWNER }) messenger.show(text)
+            else messenger.show(text, str(R.string.undo)) { launch { nodes.restore(top) } }
         }
     }
 
-    internal fun confirmed(action: NodeAction, items: List<NodeItem>) = launch {
+    internal fun confirmed(action: NodeAction, items: List<NodeItem>) {
+        if (action == NodeAction.RUBBISH) return moveToRubbish(items)
         val handles = items.map { it.handle }
-        when (action) {
-            NodeAction.DELETE -> nodes.deleteFromRubbish(handles)
-            // Removing the root of an incoming share leaves the share.
-            NodeAction.LEAVE_SHARE -> nodes.deletePermanently(handles)
-            NodeAction.REMOVE_LINK -> {
-                nodes.disableLink(handles)
-                messenger.show(str(R.string.link_removed))
+        launch {
+            when (action) {
+                NodeAction.DELETE -> nodes.deleteFromRubbish(handles)
+                // Removing the root of an incoming share leaves the share.
+                NodeAction.LEAVE_SHARE -> nodes.deletePermanently(handles)
+                NodeAction.REMOVE_LINK -> {
+                    nodes.disableLink(handles)
+                    messenger.show(str(R.string.link_removed))
+                }
+                else -> Unit
             }
-            // moveToRubbish calls onDone itself.
-            NodeAction.RUBBISH -> { moveToRubbish(items); return@launch }
-            else -> Unit
+            onDone()
         }
-        onDone()
     }
 
     internal fun picked(action: NodeAction, items: List<NodeItem>, target: Long) = launch {
         val handles = items.map { it.handle }
         if (action == NodeAction.MOVE) nodes.move(handles, target) else nodes.copy(handles, target)
         messenger.show(
-            appContext.resources.getQuantityString(
+            res.getQuantityString(
                 if (action == NodeAction.MOVE) R.plurals.moved else R.plurals.copied, items.size, items.size,
             ),
         )
@@ -305,8 +319,8 @@ class NodeActionsState internal constructor(
     internal fun setLabel(item: NodeItem, label: Int) = launch { nodes.setLabel(listOf(item.handle), label) }
 
     internal fun copyText(text: String) {
-        copySensitive(appContext, text, expire = true)
-        messenger.show(str(R.string.copied))
+        copySensitive(graph.context, text, expire = true)
+        messenger.show(str(R.string.security_copied_secret))
     }
 
     internal fun shareText(text: String) = graph.opener.shareText(text)
@@ -321,13 +335,11 @@ fun rememberNodeActions(context: NodeContext, onDone: () -> Unit = {}): NodeActi
     val scope = rememberCoroutineScope()
     val navigator = LocalNavigator.current
     val storage = rememberStorageAccess()
-    val appContext = LocalContext.current.applicationContext
-    return remember(context) { NodeActionsState(context, graph, scope, navigator, storage, appContext, onDone) }
+    return remember(context) { NodeActionsState(context, graph, scope, navigator, storage, onDone) }
 }
 
 @Composable
 fun NodeActionsHost(state: NodeActionsState) {
-    val graph = MegaGlassApp.graph
     state.sheetItem?.let { item ->
         NodeSheet(item, state) { state.sheetItem = null }
     }
@@ -358,16 +370,17 @@ fun NodeActionsHost(state: NodeActionsState) {
     }
     state.confirming?.let { (action, items) ->
         val n = items.size
+        val shared = items.any { it.access < MegaShare.ACCESS_OWNER }
         ConfirmDialog(
             title = when (action) {
                 NodeAction.LEAVE_SHARE -> stringResource(R.string.leave_share_title)
-                NodeAction.RUBBISH -> pluralStringResource(R.plurals.shared_rubbish_title, n, n)
+                NodeAction.RUBBISH -> pluralStringResource(if (shared) R.plurals.shared_rubbish_title else R.plurals.linked_rubbish_title, n, n)
                 NodeAction.REMOVE_LINK -> pluralStringResource(R.plurals.remove_link_title, n, n)
                 else -> pluralStringResource(R.plurals.delete_forever_title, n, n)
             },
             text = when (action) {
                 NodeAction.LEAVE_SHARE -> stringResource(R.string.leave_share_text)
-                NodeAction.RUBBISH -> stringResource(R.string.shared_rubbish_text)
+                NodeAction.RUBBISH -> stringResource(if (shared) R.string.shared_rubbish_text else R.string.linked_rubbish_text)
                 NodeAction.REMOVE_LINK -> pluralStringResource(R.plurals.remove_link_text, n)
                 else -> stringResource(R.string.delete_forever_text)
             },
@@ -380,16 +393,12 @@ fun NodeActionsHost(state: NodeActionsState) {
     }
     state.linkFor?.let { item -> LinkDialog(item, state) { state.linkFor = null } }
     state.shareFolder?.let { item -> ShareFolderSheet(item.handle) { state.shareFolder = null } }
-    // Keeps the offline set fresh for the sheet labels.
-    graph.offline.handles.collectAsStateWithLifecycle()
 }
 
 @Composable
 private fun NodeSheet(item: NodeItem, state: NodeActionsState, onDismiss: () -> Unit) {
     if (!rememberDialogAllowed()) return
-    val graph = MegaGlassApp.graph
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = false)
-    val offline by graph.offline.handles.collectAsStateWithLifecycle()
     val actions = remember(item, state.sheetVersions) { actionsFor(item, state.context, state.sheetVersions) }
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheet) {
         Column(Modifier.verticalScroll(rememberScrollState()).navigationBarsPadding()) {
@@ -409,8 +418,8 @@ private fun NodeSheet(item: NodeItem, state: NodeActionsState, onDismiss: () -> 
             }
             HorizontalDivider(Modifier.padding(vertical = 4.dp))
             actions.forEach { action ->
-                val isOffline = action == NodeAction.OFFLINE && item.handle in offline
-                ListItem(
+                if (action == NodeAction.OFFLINE) OfflineRow(item, state, onDismiss)
+                else ListItem(
                     onClick = {
                         onDismiss()
                         state.run(action, listOf(item))
@@ -418,9 +427,6 @@ private fun NodeSheet(item: NodeItem, state: NodeActionsState, onDismiss: () -> 
                     leadingContent = {
                         Ic(action.icon, null, tint = if (action.destructive) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
                     },
-                    trailingContent = if (action == NodeAction.OFFLINE) {
-                        { Switch(checked = isOffline, onCheckedChange = { onDismiss(); state.run(action, listOf(item)) }) }
-                    } else null,
                     colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                 ) {
                     Text(
@@ -434,6 +440,23 @@ private fun NodeSheet(item: NodeItem, state: NodeActionsState, onDismiss: () -> 
     }
 }
 
+/** "Available offline" with its switch. [onTap] runs before the action. */
+@Composable
+internal fun OfflineRow(item: NodeItem, state: NodeActionsState, onTap: () -> Unit = {}) {
+    val offline by MegaGlassApp.graph.offline.handles.collectAsStateWithLifecycle()
+    val on = item.handle in offline
+    ListItem(
+        checked = on,
+        onCheckedChange = {
+            onTap()
+            state.run(if (it) NodeAction.OFFLINE else NodeAction.REMOVE_OFFLINE, listOf(item))
+        },
+        leadingContent = { Ic(R.drawable.ic_offline_pin) },
+        trailingContent = { Switch(checked = on, onCheckedChange = null) },
+        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+    ) { Text(stringResource(R.string.action_offline)) }
+}
+
 @Composable
 private fun LabelRow(current: Int, onPick: (Int) -> Unit) {
     val labels = listOf(
@@ -441,7 +464,7 @@ private fun LabelRow(current: Int, onPick: (Int) -> Unit) {
         MegaNode.NODE_LBL_BLUE, MegaNode.NODE_LBL_PURPLE, MegaNode.NODE_LBL_GREY,
     )
     Row(
-        Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
+        Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp).selectableGroup(),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -482,10 +505,14 @@ private fun LinkDialog(item: NodeItem, state: NodeActionsState, onDismiss: () ->
         icon = { Ic(R.drawable.ic_link) },
         title = { Text(item.name, maxLines = 1, overflow = TextOverflow.MiddleEllipsis) },
         text = {
-            Column {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
                 when {
-                    error != null -> Text(error!!, color = MaterialTheme.colorScheme.error)
-                    full == null -> Text(stringResource(R.string.creating_link))
+                    // One text for both states, so that TalkBack reads the change.
+                    full == null -> Text(
+                        error ?: stringResource(R.string.creating_link),
+                        Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                        color = if (error != null) MaterialTheme.colorScheme.error else Color.Unspecified,
+                    )
                     else -> {
                         Text(
                             if (separateKey) withoutKey!! else full,
@@ -502,9 +529,12 @@ private fun LinkDialog(item: NodeItem, state: NodeActionsState, onDismiss: () ->
                             )
                             TextButton(onClick = { state.copyText(key) }) { Text(stringResource(R.string.copy_key)) }
                         }
-                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 8.dp)) {
+                        Row(
+                            Modifier.fillMaxWidth().toggleable(separateKey, role = Role.Switch) { separateKey = it }.padding(vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
                             Text(stringResource(R.string.separate_key), Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-                            Switch(separateKey, { separateKey = it })
+                            Switch(separateKey, onCheckedChange = null)
                         }
                     }
                 }
@@ -512,10 +542,8 @@ private fun LinkDialog(item: NodeItem, state: NodeActionsState, onDismiss: () ->
         },
         confirmButton = {
             if (full != null) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = { state.shareText(if (separateKey) withoutKey!! else full) }) { Text(stringResource(R.string.action_send)) }
-                    Button(onClick = { state.copyText(if (separateKey) withoutKey!! else full) }) { Text(stringResource(R.string.copy_link)) }
-                }
+                OutlinedButton(onClick = { state.shareText(if (separateKey) withoutKey!! else full) }) { Text(stringResource(R.string.action_send)) }
+                Button(onClick = { state.copyText(if (separateKey) withoutKey!! else full) }) { Text(stringResource(R.string.copy_link)) }
             } else {
                 FilledTonalButton(onClick = onDismiss) { Text(stringResource(R.string.close)) }
             }

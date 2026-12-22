@@ -109,6 +109,8 @@ class NodeActionsTest {
         val context: NodeContext,
         val main: List<NodeAction>,
         val extra: List<NodeAction>,
+        /** How many of [items], from the first, are available offline. */
+        val offline: Int = 0,
     )
 
     @Test fun selectionActionsForEachAccessAndPlace() {
@@ -146,11 +148,24 @@ class NodeActionsTest {
                 "own and full access files", listOf(item(), item(MegaShare.ACCESS_FULL)), NodeContext.SEARCH,
                 listOf(DOWNLOAD, COPY, RUBBISH), listOf(OFFLINE, SEND),
             ),
+            Many(
+                "one own taken down exported file", listOf(item(exported = true, takenDown = true)), NodeContext.CLOUD,
+                listOf(DOWNLOAD, MOVE, COPY, RUBBISH), listOf(OFFLINE, SEND, FAVOURITE, HIDE),
+            ),
+            Many(
+                "own files, all offline", listOf(item(), item()), NodeContext.CLOUD,
+                listOf(DOWNLOAD, MOVE, COPY, RUBBISH), listOf(REMOVE_OFFLINE, SEND, FAVOURITE, HIDE), offline = 2,
+            ),
+            Many(
+                "own files, one offline", listOf(item(), item()), NodeContext.CLOUD,
+                listOf(DOWNLOAD, MOVE, COPY, RUBBISH), listOf(OFFLINE, SEND, FAVOURITE, HIDE), offline = 1,
+            ),
+            Many("backups file, offline", listOf(item()), NodeContext.BACKUPS, listOf(DOWNLOAD, REMOVE_OFFLINE, COPY), emptyList(), offline = 1),
             Many("rubbish bin files", listOf(item(), item(folder = true)), NodeContext.RUBBISH, listOf(RESTORE, DELETE), emptyList()),
             Many("backups files", listOf(item(), item(folder = true)), NodeContext.BACKUPS, listOf(DOWNLOAD, OFFLINE, COPY), emptyList()),
         )
         for (case in cases) {
-            val (main, extra) = selectionActions(case.items, case.context)
+            val (main, extra) = selectionActions(case.items, case.context, case.items.take(case.offline).mapTo(HashSet()) { it.handle })
             assertEquals("${case.name}: buttons", case.main, main)
             assertEquals("${case.name}: menu", case.extra, extra)
         }

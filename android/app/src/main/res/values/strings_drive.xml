@@ -112,6 +112,11 @@
         <item quantity="other">Move %d shared items to the rubbish bin?</item>
     </plurals>
     <string name="shared_rubbish_text">Other people in this shared folder lose access to these items. You cannot undo this here.</string>
+    <plurals name="linked_rubbish_title">
+        <item quantity="one">Move %d item to the rubbish bin?</item>
+        <item quantity="other">Move %d items to the rubbish bin?</item>
+    </plurals>
+    <string name="linked_rubbish_text">Links and shares stop working, also after a restore.</string>
     <plurals name="remove_link_title">
         <item quantity="one">Remove the link of %d item?</item>
         <item quantity="other">Remove the links of %d items?</item>

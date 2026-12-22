@@ -130,7 +130,8 @@ fun SelectionToolbar(
 ) {
     if (selected.isEmpty()) return
     HideTransferPill()
-    val (main, extra) = selectionActions(selected, context)
+    val offline by MegaGlassApp.graph.offline.handles.collectAsStateWithLifecycle()
+    val (main, extra) = selectionActions(selected, context, offline)
     var more by remember { mutableStateOf(false) }
     HorizontalFloatingToolbar(
         expanded = true,
@@ -161,20 +162,26 @@ fun SelectionToolbar(
 }
 
 /**
- * The toolbar actions for [selected] in [context]: the buttons and the overflow menu. A pure
- * function, so that unit tests can check the access rules (MEGAGLASS-UX-011).
+ * The toolbar actions for [selected] in [context]: the buttons and the overflow menu. [offline] has
+ * the handles that are available offline. A pure function, so that unit tests can check the access
+ * rules (MEGAGLASS-UX-011).
  */
-internal fun selectionActions(selected: List<NodeItem>, context: NodeContext): Pair<List<NodeAction>, List<NodeAction>> {
+internal fun selectionActions(
+    selected: List<NodeItem>,
+    context: NodeContext,
+    offline: Set<Long>,
+): Pair<List<NodeAction>, List<NodeAction>> {
     val allOwn = selected.all { it.access >= MegaShare.ACCESS_OWNER }
     // ACCESS_OWNER is above ACCESS_FULL, so allFull is also true when allOwn is true.
     val allFull = selected.all { it.access >= MegaShare.ACCESS_FULL }
+    val offlineAction = if (selected.all { it.handle in offline }) NodeAction.REMOVE_OFFLINE else NodeAction.OFFLINE
     val main = buildList {
         when (context) {
             NodeContext.RUBBISH -> { add(NodeAction.RESTORE); add(NodeAction.DELETE) }
-            NodeContext.BACKUPS -> { add(NodeAction.DOWNLOAD); add(NodeAction.OFFLINE); add(NodeAction.COPY) }
+            NodeContext.BACKUPS -> { add(NodeAction.DOWNLOAD); add(offlineAction); add(NodeAction.COPY) }
             else -> {
                 add(NodeAction.DOWNLOAD)
-                if (allOwn && selected.size == 1) add(NodeAction.GET_LINK)
+                if (allOwn && selected.size == 1 && !selected.first().isTakenDown) add(NodeAction.GET_LINK)
                 if (allOwn) add(NodeAction.MOVE)
                 add(NodeAction.COPY)
                 if (allFull && selected.none { it.isShareRoot }) add(NodeAction.RUBBISH)
@@ -183,12 +190,12 @@ internal fun selectionActions(selected: List<NodeItem>, context: NodeContext): P
     }
     val extra = buildList {
         if (context != NodeContext.RUBBISH && context != NodeContext.BACKUPS) {
-            add(NodeAction.OFFLINE)
+            add(offlineAction)
             if (selected.none { it.isFolder }) add(NodeAction.SEND)
             if (allOwn) {
                 add(if (selected.all { it.isFavourite }) NodeAction.UNFAVOURITE else NodeAction.FAVOURITE)
                 add(if (selected.all { it.isSensitive }) NodeAction.UNHIDE else NodeAction.HIDE)
-                if (selected.any { it.isExported }) add(NodeAction.REMOVE_LINK)
+                if (selected.any { it.isExported && !it.isTakenDown }) add(NodeAction.REMOVE_LINK)
             }
         }
     }

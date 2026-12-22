@@ -24,7 +24,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedListItem
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -157,8 +156,6 @@ fun NodeInfoScreen(route: NodeInfo) {
     val vm: NodeInfoViewModel = viewModel(key = "info:${route.handle}") { NodeInfoViewModel(route.handle) }
     val state by vm.state.collectAsStateWithLifecycle()
     val nav = LocalNavigator.current
-    val graph = MegaGlassApp.graph
-    val offline by graph.offline.handles.collectAsStateWithLifecycle()
     val item = state.item
     val own = (item?.access ?: MegaShare.ACCESS_OWNER) >= MegaShare.ACCESS_OWNER
     val actions = rememberNodeActions(
@@ -220,13 +217,7 @@ fun NodeInfoScreen(route: NodeInfo) {
                             ) { Text(s.user, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                         }
                     }
-                    item(key = "offline") {
-                        ListItem(
-                            leadingContent = { Ic(R.drawable.ic_offline_pin) },
-                            trailingContent = { Switch(item.handle in offline, { actions.run(NodeAction.OFFLINE, listOf(item)) }) },
-                            colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                        ) { Text(stringResource(R.string.action_offline)) }
-                    }
+                    item(key = "offline") { OfflineRow(item, actions) }
                     if (own) {
                         item(key = "description") {
                             SectionHeader(stringResource(R.string.description))
@@ -319,7 +310,7 @@ private fun InfoGroup(rows: List<InfoRow>) {
 private fun LinkRow(link: String?, item: NodeItem, actions: NodeActionsState, canCreate: Boolean) {
     ListItem(
         onClick = { actions.run(NodeAction.GET_LINK, listOf(item)) },
-        enabled = canCreate && item.access >= MegaShare.ACCESS_OWNER,
+        enabled = canCreate && item.access >= MegaShare.ACCESS_OWNER && !item.isTakenDown,
         leadingContent = { Ic(R.drawable.ic_link) },
         supportingContent = { Text(link ?: stringResource(R.string.no_link), maxLines = 1, overflow = TextOverflow.Ellipsis) },
         trailingContent = if (link != null) {
