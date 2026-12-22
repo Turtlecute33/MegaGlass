@@ -52,7 +52,9 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.megaglass.android.MegaGlassApp
 import app.megaglass.android.R
+import app.megaglass.android.core.storage.displayName
 import app.megaglass.android.core.transfers.Direction
+import app.megaglass.android.core.transfers.Purpose
 import app.megaglass.android.core.transfers.TransferItem
 import app.megaglass.android.core.transfers.TransferStatus
 import app.megaglass.android.core.transfers.TransfersState
@@ -67,7 +69,9 @@ import app.megaglass.android.ui.components.IconAction
 import app.megaglass.android.ui.nav.LocalNavigator
 import app.megaglass.android.ui.nav.NodeInfo
 import app.megaglass.android.ui.theme.AppTheme
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 
 @Composable
@@ -154,12 +158,20 @@ fun TransfersScreen() {
                                         item.status != TransferStatus.COMPLETED -> Unit
                                         item.direction == Direction.UPLOAD -> nav.navigate(NodeInfo(item.nodeHandle))
                                         item.isFolder -> Unit
-                                        File(item.localPath).exists() -> nav.openLocal(File(item.localPath))
-                                        else -> graph.messenger.show(graph.context.getString(R.string.file_moved_or_deleted))
+                                        else -> scope.launch {
+                                            // An offline copy is no longer in the folder of its download.
+                                            val file = withContext(Dispatchers.IO) {
+                                                if (item.purpose == Purpose.OFFLINE) graph.offline.fileFor(item.nodeHandle)
+                                                else File(item.localPath).takeIf { it.exists() }
+                                            }
+                                            if (file != null) nav.openLocal(file)
+                                            else graph.messenger.show(graph.context.getString(R.string.file_moved_or_deleted))
+                                        }
                                     }
                                 },
                                 onRetry = {
-                                    scope.launch {
+                                    // Not in the scope of the screen: the list must follow a transfer that has started.
+                                    graph.scope.launch {
                                         if (!catching { transfers.retry(item) }.getOrDefault(false)) {
                                             graph.messenger.show(graph.context.getString(R.string.retry_not_possible))
                                         }
@@ -266,7 +278,8 @@ private fun ActiveRow(item: TransferItem, onPause: () -> Unit, onCancel: () -> U
         },
         trailingContent = {
             Row {
-                IconAction(
+                // The SDK pauses and moves only files: a folder has Cancel and Pause all.
+                if (!item.isFolder) IconAction(
                     if (item.status == TransferStatus.PAUSED) R.drawable.ic_play_arrow else R.drawable.ic_pause,
                     stringResource(if (item.status == TransferStatus.PAUSED) R.string.resume else R.string.pause),
                     onPause,
@@ -274,7 +287,7 @@ private fun ActiveRow(item: TransferItem, onPause: () -> Unit, onCancel: () -> U
                 Box {
                     IconAction(R.drawable.ic_more_vert, stringResource(R.string.more), { menu = true })
                     DropdownMenu(menu, onDismissRequest = { menu = false }) {
-                        DropdownMenuItem(text = { Text(stringResource(R.string.move_to_top)) }, leadingIcon = { Ic(R.drawable.ic_north_east) },
+                        if (!item.isFolder) DropdownMenuItem(text = { Text(stringResource(R.string.move_to_top)) }, leadingIcon = { Ic(R.drawable.ic_north_east) },
                             onClick = { menu = false; onTop() })
                         DropdownMenuItem(text = { Text(stringResource(R.string.cancel_transfer)) }, leadingIcon = { Ic(R.drawable.ic_cancel) },
                             onClick = { menu = false; onCancel() })
@@ -283,7 +296,7 @@ private fun ActiveRow(item: TransferItem, onPause: () -> Unit, onCancel: () -> U
             }
         },
         colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-    ) { Text(item.name, maxLines = 1, overflow = TextOverflow.MiddleEllipsis) }
+    ) { Text(displayName(item.name), maxLines = 1, overflow = TextOverflow.MiddleEllipsis) }
 }
 
 @Composable
@@ -334,5 +347,5 @@ private fun FinishedRow(item: TransferItem, onOpen: () -> Unit, onRetry: () -> U
             }
         },
         colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-    ) { Text(item.name, maxLines = 1, overflow = TextOverflow.MiddleEllipsis) }
+    ) { Text(displayName(item.name), maxLines = 1, overflow = TextOverflow.MiddleEllipsis) }
 }
