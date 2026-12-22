@@ -60,6 +60,9 @@ private fun replaceKey(url: String, key: String): String {
     }
 }
 
+/** A link and the sentence punctuation after it. '@' is in it, so that a link with a user name stays whole and is not valid. */
+private val LINK = Regex("(?:https?|mega)://[A-Za-z0-9_\\-./:#!?=&%@]+", RegexOption.IGNORE_CASE)
+
 /**
  * The first MEGA link in [text], for example a link shared from a browser or a chat. Brackets,
  * quotes and sentence punctuation around a link are not part of it: handles and keys are base64url.
@@ -67,10 +70,9 @@ private fun replaceKey(url: String, key: String): String {
  * characters are read. The word at the cut is not read: a cut key can look like a valid link.
  */
 fun findMegaLink(text: String): String? =
-    (if (text.length > MAX_SHARED_TEXT) text.substring(0, MAX_SHARED_TEXT).trimEnd { !it.isWhitespace() } else text)
-        .splitToSequence(Regex("\\s+"))
-        .map { it.trimStart('(', '[', '<', '"', '\'', '“', '‘', '«', '‹').trimEnd('.', ',', ';', ':', ')', ']', '>', '"', '\'', '”', '’', '»', '›') }
-        .firstOrNull { it.isNotEmpty() && parseMegaLink(it) !is MegaLink.Invalid }
+    LINK.findAll(if (text.length > MAX_SHARED_TEXT) text.substring(0, MAX_SHARED_TEXT).trimEnd { !it.isWhitespace() } else text)
+        .map { it.value.trimEnd('.', ':', '?', '!') }
+        .firstOrNull { parseMegaLink(it) !is MegaLink.Invalid }
 
 internal const val MAX_SHARED_TEXT = 16_384
 

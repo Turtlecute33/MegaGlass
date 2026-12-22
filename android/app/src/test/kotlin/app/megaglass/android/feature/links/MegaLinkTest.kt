@@ -57,7 +57,13 @@ class MegaLinkTest {
         assertEquals("https://mega.nz/#F!h!k", findMegaLink("<https://mega.nz/#F!h!k>"))
         assertEquals("https://mega.nz/file/h#k", findMegaLink("Here: “https://mega.nz/file/h#k”"))
         assertEquals("https://mega.nz/folder/h#k", findMegaLink("«https://mega.nz/folder/h#k»"))
+        assertEquals("https://mega.nz/file/h#k", findMegaLink("[Photos](https://mega.nz/file/h#k)"))
+        assertEquals("https://mega.nz/file/h#k", findMegaLink("**https://mega.nz/file/h#k** or `https://mega.nz/file/i#k`"))
+        assertEquals("https://mega.nz/file/h#k", findMegaLink("Photos:\u00A0https://mega.nz/file/h#k\u00A0!"))
+        assertEquals("https://mega.nz/file/h#k", findMegaLink("Did you see https://mega.nz/file/h#k?"))
         assertNull(findMegaLink("(https://mega.nz.evil.test/file/h#k)"))
+        assertNull(findMegaLink("https://mega.nz@evil.test/file/h#k"))
+        assertNull(findMegaLink("https://evil.test/?u=https://mega.nz/file/h#k"))
     }
 
     @Test fun folderSubpathsRemainSeparateFromTheSdkUrl() {
