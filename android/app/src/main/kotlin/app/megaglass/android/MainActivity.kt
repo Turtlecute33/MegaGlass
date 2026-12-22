@@ -97,7 +97,9 @@ class MainActivity : ComponentActivity() {
         val action = catching { incomingAction(intent) }.getOrNull()
         // A launcher tap or a text without a link must not drop an action that waits for the unlock.
         if (action != null) {
-            incoming.value = action
+            // Shared files that wait for a destination also stay when the user taps a notification of the app.
+            val fromNotification = action == IncomingAction.ShowTransfers || action == IncomingAction.ShowPlayer
+            if (!fromNotification || incoming.value !is IncomingAction.Upload) incoming.value = action
             return true
         }
         return when (intent.action) {
