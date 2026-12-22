@@ -648,13 +648,17 @@ class TransferManager(
         override fun onTransferUpdate(api: MegaApiJava, transfer: MegaTransfer) {}
         override fun onTransferTemporaryError(api: MegaApiJava, transfer: MegaTransfer, e: MegaError) {}
         override fun onTransferData(api: MegaApiJava, transfer: MegaTransfer, buffer: ByteArray) = false
+        /** The SDK reports the files that it finds in a folder only here, not to the global listeners. */
         override fun onFolderTransferUpdate(api: MegaApiJava, transfer: MegaTransfer, stage: Int, folderCount: Long,
-            createdFolderCount: Long, fileCount: Long, currentFolder: String?, currentFileLeafName: String?) {}
+            createdFolderCount: Long, fileCount: Long, currentFolder: String?, currentFileLeafName: String?) =
+            sink.onFolderTransferUpdate(api, transfer, stage, folderCount, createdFolderCount, fileCount, currentFolder, currentFileLeafName)
     }
 
     fun moveToFirst(tag: Int) {
         val (a, t) = owner(tag)
         a.moveTransferToFirstByTag(t)
+        synchronized(lock) { records.remove(tag)?.let { records.putFirst(tag, it) } }
+        markDirty()
     }
 
     /**
