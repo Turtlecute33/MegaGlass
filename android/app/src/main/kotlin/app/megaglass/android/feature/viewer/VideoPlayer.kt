@@ -158,7 +158,7 @@ internal fun playbackErrorText(e: PlaybackException, local: Boolean): Int {
 
 /** Dark behind the white controls, also on a bright picture. The bars fade out only at their edge. */
 private val CONTROL_SCRIM = Color.Black.copy(alpha = 0.55f)
-private val TOP_SCRIM = Brush.verticalGradient(0f to Color.Black.copy(alpha = 0.7f), 0.75f to Color.Black.copy(alpha = 0.5f), 1f to Color.Transparent)
+internal val TOP_SCRIM = Brush.verticalGradient(0f to Color.Black.copy(alpha = 0.7f), 0.75f to Color.Black.copy(alpha = 0.5f), 1f to Color.Transparent)
 private val BOTTOM_SCRIM = Brush.verticalGradient(0f to Color.Transparent, 0.25f to Color.Black.copy(alpha = 0.5f), 1f to Color.Black.copy(alpha = 0.7f))
 
 private val SPEEDS = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f)
