@@ -24,6 +24,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChangedBy
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -99,6 +100,8 @@ class Session(
                 // 500 and 700: the user unblocks the account on mega.nz and the SDK keeps the session, so Retry resumes it.
                 val temporary = event.number == MegaApiJava.ACCOUNT_BLOCKED_VERIFICATION_EMAIL.toLong() ||
                     event.number == MegaApiJava.ACCOUNT_BLOCKED_VERIFICATION_SMS.toLong()
+                // A blocked SDK can leave the resume without an answer. Retry must be able to start a new one.
+                if (temporary) startJob?.cancel()
                 _state.update {
                     if (it !is SessionState.Loading && it != SessionState.Ready) it
                     else if (temporary) SessionState.Failed(text) else SessionState.Blocked(text)
@@ -146,7 +149,10 @@ class Session(
                     } catch (e: Exception) {
                         // A timed-out request continues in the SDK, and Retry would send a second
                         // login over it. A local logout stops it and keeps the saved session.
-                        if (e !is CancellationException) abortLogin()
+                        if (e !is CancellationException) {
+                            awaitBlockReason(e)
+                            abortLogin()
+                        }
                         throw e
                     }
                 }.onFailure { e ->
@@ -154,7 +160,8 @@ class Session(
                     if (e is MegaException && (e.code == MegaError.API_ESID || e.code == MegaError.API_ENOENT)) {
                         clearLocal()
                     } else {
-                        _state.update { if (it is SessionState.Loading) SessionState.Failed(res.userMessage(e)) else it }
+                        val text = if (e.isBlocked()) res.getString(R.string.auth_blocked) else res.userMessage(e)
+                        _state.update { if (it is SessionState.Loading) SessionState.Failed(text) else it }
                     }
                 }
             }
@@ -190,10 +197,18 @@ class Session(
             try {
                 fetchNodes()
             } catch (e: Throwable) {
+                // Only a logout cancels the login, and it also ends the new session on the server.
+                if (e is CancellationException) throw e
+                awaitBlockReason(e)
+                val blocked = when (val s = _state.value) {
+                    is SessionState.Blocked -> s.message
+                    is SessionState.Failed -> s.message
+                    else -> null
+                }
                 // Back to the login screen with the error, not a spinner without a way out.
                 abortLogin()
                 if (_state.value != SessionState.Closing) _state.value = SessionState.LoggedOut
-                throw e
+                throw if (blocked == null) e else MegaException(MegaError.API_EBLOCKED, blocked)
             }
         }
     }.also { authJob = it; it.start() }.await()
@@ -202,12 +217,23 @@ class Session(
         withContext(NonCancellable) { withTimeoutOrNull(LOGOUT_TIMEOUT_MS) { catching { api.await { localLogout(it) } } } }
     }
 
+    private fun Throwable.isBlocked() = this is MegaException && code == MegaError.API_EBLOCKED
+
+    /**
+     * After API_EBLOCKED the SDK asks the server for the reason, and EVENT_ACCOUNT_BLOCKED brings it
+     * into [state]. A logout stops that question, so wait for the answer first.
+     */
+    private suspend fun awaitBlockReason(e: Throwable) {
+        if (e.isBlocked()) withTimeoutOrNull(BLOCK_REASON_TIMEOUT_MS) { _state.first { it !is SessionState.Loading } }
+    }
+
     /**
      * Large accounts can load for minutes, so only a load without progress for [FETCH_STALL_MS]
      * times out (for example no network and no local cache).
      */
     private suspend fun fetchNodes() {
-        _state.value = SessionState.Loading(SessionState.Stage.FETCH_NODES, null)
+        // A block or a logout can come before this.
+        _state.update { if (it is SessionState.Loading) SessionState.Loading(SessionState.Stage.FETCH_NODES, null) else it }
         val progressAt = AtomicLong(System.nanoTime())
         coroutineScope {
             val watchdog = launch {
@@ -296,5 +322,6 @@ class Session(
         const val LOGOUT_TIMEOUT_MS = 15_000L
         const val LOGIN_TIMEOUT_MS = 90_000L
         const val FETCH_STALL_MS = 180_000L
+        const val BLOCK_REASON_TIMEOUT_MS = 15_000L
     }
 }

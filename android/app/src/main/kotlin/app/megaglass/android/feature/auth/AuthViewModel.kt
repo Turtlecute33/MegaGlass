@@ -120,7 +120,8 @@ class AuthViewModel : ViewModel() {
         MegaError.API_EEXIST -> res.getString(R.string.auth_email_used)
         MegaError.API_ETOOMANY -> res.getString(R.string.auth_too_many)
         MegaError.API_EINCOMPLETE -> res.getString(R.string.auth_not_confirmed)
-        MegaError.API_EBLOCKED -> res.getString(R.string.auth_blocked)
+        // With the reason, when MEGA gave one.
+        MegaError.API_EBLOCKED -> e.message.takeUnless { e.fromSdk } ?: res.getString(R.string.auth_blocked)
         else -> res.userMessage(e)
     }
 }
