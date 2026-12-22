@@ -75,7 +75,7 @@ class Session(
     val isReady get() = _state.value == SessionState.Ready
 
     private val _notice = MutableStateFlow<String?>(null)
-    /** Shown on the login screen: the last logout could not end the session on the server. */
+    /** Shown on the login screen: MEGA ended the session, or the last logout could not end it on the server. */
     val notice: StateFlow<String?> = _notice.asStateFlow()
 
     @Volatile private var startJob: Job? = null
@@ -86,7 +86,10 @@ class Session(
     init {
         scope.launch {
             mega.sessionEnded.collect {
-                if (_state.value == SessionState.Ready || _state.value is SessionState.Blocked) logout(localOnly = true)
+                if (_state.value == SessionState.Ready || _state.value is SessionState.Blocked) {
+                    _notice.value = res.getString(R.string.session_ended)
+                    logout(localOnly = true)
+                }
             }
         }
         scope.launch {
@@ -160,6 +163,7 @@ class Session(
                 }.onFailure { e ->
                     // Without a network the saved session stays: the SDK can still open the local cache.
                     if (e is MegaException && (e.code == MegaError.API_ESID || e.code == MegaError.API_ENOENT)) {
+                        _notice.value = res.getString(R.string.session_ended)
                         clearLocal()
                     } else {
                         val text = if (e.isBlocked()) res.getString(R.string.auth_blocked) else res.userMessage(e)
@@ -175,7 +179,6 @@ class Session(
     suspend fun login(email: String, password: String, pin: String? = null) = scope.async(Dispatchers.IO, start = CoroutineStart.LAZY) {
         lifecycle.withLock {
             check(_state.value == SessionState.LoggedOut) { "Another session operation is in progress" }
-            _notice.value = null
             _state.value = SessionState.Loading(SessionState.Stage.LOGIN, null)
             try {
                 mega.useDeviceId()
@@ -198,6 +201,7 @@ class Session(
             }
             try {
                 fetchNodes()
+                _notice.value = null
             } catch (e: Throwable) {
                 // Only a logout cancels the login, and it also ends the new session on the server.
                 if (e is CancellationException) throw e
@@ -299,6 +303,8 @@ class Session(
         startJob?.cancelAndJoin()
         authJob?.cancelAndJoin()
         lifecycle.withLock {
+            // A second logout, or the passcode wipe on the login screen, has no session to end.
+            val open = store.exists() || api.isLoggedIn != 0
             // Forget the saved session first: if the process dies during the server logout (up to
             // 15 s), the next start must not resume it. clearLocal tries again and shows a failure.
             catching { store.clear() }
@@ -309,7 +315,7 @@ class Session(
                 withTimeoutOrNull(LOGOUT_TIMEOUT_MS) { catching { api.await { localLogout(it) } } }
                 // ESID: the session ended on the server already (for example, from another device).
                 val endedOnServer = (remote?.exceptionOrNull() as? MegaException)?.code == MegaError.API_ESID
-                if (!localOnly && !endedOnServer) _notice.value = res.getString(R.string.session_server_active)
+                if (open && !localOnly && !endedOnServer) _notice.value = res.getString(R.string.session_server_active)
             }
             clearLocal()
         }
