@@ -55,11 +55,13 @@ import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.contentType
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
@@ -77,7 +79,7 @@ import app.megaglass.android.feature.lock.PinDots
 import app.megaglass.android.feature.lock.biometricAvailable
 import app.megaglass.android.ui.components.BackButton
 import app.megaglass.android.ui.components.ConfirmDialog
-import app.megaglass.android.ui.components.EmptyState
+import app.megaglass.android.ui.components.ErrorState
 import app.megaglass.android.ui.components.Ic
 import app.megaglass.android.ui.components.LoadingBox
 import app.megaglass.android.ui.components.TextInputDialog
@@ -303,14 +305,21 @@ private data class SessionUi(
     val country: String,
     val lastActive: Long,
     val current: Boolean,
-)
+) {
+    val name: String get() = agent.ifEmpty { "?" }
+
+    @Composable
+    fun summary(): String = listOfNotNull(
+        if (current) stringResource(R.string.security_this_device) else Format.dateTime(lastActive),
+        ip.ifEmpty { null },
+        country.ifEmpty { null },
+    ).joinToString(" · ")
+}
 
 @Composable
 fun SessionsScreen() {
     val graph = MegaGlassApp.graph
-    val context = LocalContext.current
     val resources = LocalResources.current
-    val scope = rememberCoroutineScope()
     var sessions by remember { mutableStateOf<List<SessionUi>?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var reload by remember { mutableIntStateOf(0) }
@@ -328,11 +337,15 @@ fun SessionsScreen() {
                     }
                     .sortedWith(compareByDescending<SessionUi> { it.current }.thenByDescending { it.lastActive })
             }
-        }.onSuccess { sessions = it; error = null }
-            .onFailure { error = resources.userMessage(it) }
+        }.onSuccess { sessions = it }
+            .onFailure {
+                val text = resources.userMessage(it)
+                if (sessions == null) error = text else graph.messenger.show(text)
+            }
     }
 
-    fun close(handle: Long) = scope.launch {
+    // App scope: the server closes the session also when the screen closes.
+    fun close(handle: Long) = graph.scope.launch(Dispatchers.Main) {
         catching { withContext(Dispatchers.IO) { graph.mega.api.await { killSession(handle, it) } } }
             .onSuccess { graph.messenger.show(resources.getString(R.string.security_session_closed)) }
             .onFailure { graph.messenger.show(resources.userMessage(it)) }
@@ -349,7 +362,7 @@ fun SessionsScreen() {
         },
     ) {
         when {
-            list == null && error != null -> item { EmptyState(R.drawable.ic_cloud_off, stringResource(R.string.error_title), message = error) }
+            list == null && error != null -> item { ErrorState(error!!, onRetry = { error = null; reload++ }, modifier = Modifier.height(320.dp)) }
             list == null -> item { Box(Modifier.fillMaxWidth().height(240.dp)) { LoadingBox() } }
             else -> items(list, key = { it.handle }) { s ->
                 ListItem(
@@ -363,20 +376,17 @@ fun SessionsScreen() {
                             },
                         )
                     },
-                    supportingContent = {
-                        Text(
-                            listOfNotNull(
-                                if (s.current) stringResource(R.string.security_this_device) else Format.dateTime(s.lastActive),
-                                s.ip.ifEmpty { null },
-                                s.country.ifEmpty { null },
-                            ).joinToString(" · "),
-                        )
-                    },
+                    supportingContent = { Text(s.summary()) },
                     trailingContent = if (!s.current) {
-                        { TextButton(onClick = { kill = s }) { Text(stringResource(R.string.logout)) } }
+                        {
+                            val logout = stringResource(R.string.logout)
+                            TextButton(onClick = { kill = s }, modifier = Modifier.semantics { contentDescription = "$logout, ${s.name}" }) {
+                                Text(logout)
+                            }
+                        }
                     } else null,
                     colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                ) { Text(s.agent.ifEmpty { "?" }, maxLines = 2) }
+                ) { Text(s.name, maxLines = 2, overflow = TextOverflow.Ellipsis) }
             }
         }
     }
@@ -395,7 +405,7 @@ fun SessionsScreen() {
     kill?.let { s ->
         ConfirmDialog(
             title = stringResource(R.string.security_close_session_title),
-            text = s.agent,
+            text = s.name + "\n" + s.summary(),
             confirmLabel = stringResource(R.string.logout),
             destructive = true,
             onConfirm = { close(s.handle) },
