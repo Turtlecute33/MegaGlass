@@ -104,11 +104,11 @@ fun AudioPlayerScreen(route: AudioPlayer) {
 
     LaunchedEffect(controller) {
         val c = controller ?: return@LaunchedEffect
-        if (route == AudioPlayer.PLAYING) {
+        if (started || route == AudioPlayer.PLAYING) {
+            // The queue can have ended, for example when another folder link opened.
             if (c.mediaItemCount == 0) error = emptyText
             return@LaunchedEffect
         }
-        if (started) return@LaunchedEffect
         val existing = (0 until c.mediaItemCount).firstOrNull { PlaybackQueue[c.getMediaItemAt(it).mediaId]?.key == requestedId }
         if (existing != null) {
             // The queue is already playing (the screen opened again): only move to the item.
