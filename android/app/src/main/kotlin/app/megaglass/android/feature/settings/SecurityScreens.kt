@@ -871,7 +871,6 @@ private enum class PasscodeStep { ENTER, CONFIRM }
 fun PasscodeSetupScreen() {
     val graph = MegaGlassApp.graph
     val nav = LocalNavigator.current
-    val context = LocalContext.current
     val resources = LocalResources.current
     val scope = rememberCoroutineScope()
     var length by remember { mutableIntStateOf(graph.settings.current.passcodeLength.takeIf { it == 4 || it == 6 } ?: 4) }
@@ -880,28 +879,33 @@ fun PasscodeSetupScreen() {
     var code by remember { mutableStateOf("") }
     var shake by remember { mutableIntStateOf(0) }
 
+    SecureWindow()
+
+    // The full code blocks the pad for a moment: a double tap on the last key must not go into the next step.
+    fun nextStep(next: PasscodeStep, entered: String) = scope.launch {
+        delay(250)
+        first = entered
+        code = ""
+        step = next
+    }
+
     fun entered(value: String) {
-        when (step) {
-            PasscodeStep.ENTER -> {
-                first = value
-                code = ""
-                step = PasscodeStep.CONFIRM
-            }
-            PasscodeStep.CONFIRM -> {
-                if (value == first) {
-                    // App scope: the passcode is saved also when the screen closes meanwhile.
-                    graph.scope.launch(Dispatchers.Main) {
-                        graph.lock.setPasscode(value)
-                        graph.messenger.show(resources.getString(R.string.security_passcode_set))
-                        nav.backFrom(PasscodeSetup)
-                    }
-                } else {
-                    shake++
+        when {
+            step == PasscodeStep.ENTER -> nextStep(PasscodeStep.CONFIRM, value)
+            // App scope: the passcode is saved also when the screen closes meanwhile.
+            value == first -> graph.scope.launch(Dispatchers.Main) {
+                catching { graph.lock.setPasscode(value) }.onSuccess {
+                    graph.messenger.show(resources.getString(R.string.security_passcode_set))
+                    nav.backFrom(PasscodeSetup)
+                }.onFailure {
                     code = ""
-                    first = ""
-                    step = PasscodeStep.ENTER
-                    graph.messenger.show(resources.getString(R.string.security_passcode_mismatch))
+                    graph.messenger.show(resources.userMessage(it))
                 }
+            }
+            else -> {
+                shake++
+                graph.messenger.show(resources.getString(R.string.security_passcode_mismatch))
+                nextStep(PasscodeStep.ENTER, "")
             }
         }
     }
@@ -935,7 +939,7 @@ fun PasscodeSetupScreen() {
                 TextButton(onClick = {
                     length = if (length == 4) 6 else 4
                     code = ""
-                }) { Text(stringResource(if (length == 4) R.string.security_use_6 else R.string.security_use_4)) }
+                }, enabled = code.length < length) { Text(stringResource(if (length == 4) R.string.security_use_6 else R.string.security_use_4)) }
             } else {
                 Gap(48)
             }
@@ -948,7 +952,7 @@ fun PasscodeSetupScreen() {
                     code += d
                     if (code.length == length) entered(code)
                 },
-                onDelete = { code = code.dropLast(1) },
+                onDelete = { if (code.length < length) code = code.dropLast(1) },
             )
             Gap(24)
         }
