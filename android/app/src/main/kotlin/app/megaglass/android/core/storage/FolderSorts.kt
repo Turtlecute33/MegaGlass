@@ -3,8 +3,10 @@ package app.megaglass.android.core.storage
 import app.megaglass.android.core.util.catching
 
 import android.content.Context
+import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
@@ -12,7 +14,10 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 
-private val Context.folderSortStore by preferencesDataStore(name = "folder_sort")
+/** Without a handler, a corrupt file throws in each folder screen. It holds only view choices: start again empty. */
+internal val folderSortCorruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() }
+
+private val Context.folderSortStore by preferencesDataStore(name = "folder_sort", corruptionHandler = folderSortCorruptionHandler)
 
 /**
  * The sort order and the view (list or grid) of each cloud folder. A folder that the user did
