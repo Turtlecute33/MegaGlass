@@ -62,6 +62,8 @@ class NodeChange(
     val handles: Set<Long>,
     val parents: Set<Long>,
     val all: Boolean,
+    /** Nodes with a new name or in a new folder: the path of the nodes below them changed too. */
+    val relocated: Set<Long> = emptySet(),
     /** Nodes whose thumbnail or preview changed. */
     val imagesChanged: Set<Long> = emptySet(),
 ) {
@@ -222,13 +224,15 @@ class Mega(context: Context) {
             }
             val handles = HashSet<Long>(nodeList.size)
             val parents = HashSet<Long>()
+            val relocated = HashSet<Long>()
             val images = HashSet<Long>()
             for (n in nodeList) {
                 handles += n.handle
                 parents += n.parentHandle
+                if (n.hasChanged((MegaNode.CHANGE_TYPE_NAME or MegaNode.CHANGE_TYPE_PARENT).toLong())) relocated += n.handle
                 if (n.hasChanged(MegaNode.CHANGE_TYPE_FILE_ATTRIBUTES.toLong())) images += n.handle
             }
-            emitNodes(NodeChange(handles, parents, all = false, imagesChanged = images))
+            emitNodes(NodeChange(handles, parents, all = false, relocated = relocated, imagesChanged = images))
         }
 
         override fun onAccountUpdate(api: MegaApiJava) {

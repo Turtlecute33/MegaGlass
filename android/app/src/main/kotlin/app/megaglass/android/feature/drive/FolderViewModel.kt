@@ -20,6 +20,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
@@ -79,7 +80,12 @@ class FolderViewModel(private val mode: DriveMode, requested: Long) : ViewModel(
             graph.folderSorts.gridFlow(handle).collect { grid -> _state.update { it.copy(grid = grid) } }
         }
         viewModelScope.launch {
-            nodes.changes.filter { it.touches(handle) }.whileObserved(_state.subscriptionCount).debounce(150).collect { load() }
+            nodes.changes
+                .filter { change -> change.touches(handle) || _state.value.path.any { it.handle in change.relocated } }
+                .whileObserved(_state.subscriptionCount).debounce(150).conflate()
+                // A change waits for the load before it. If it cancelled that load, a large folder would not
+                // show anything new before the end of many uploads.
+                .collect { loadJob?.join(); load() }
         }
     }
 
