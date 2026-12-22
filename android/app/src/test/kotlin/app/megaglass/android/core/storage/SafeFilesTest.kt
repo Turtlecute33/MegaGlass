@@ -37,6 +37,8 @@ class SafeFilesTest {
         // The same rules give the names on disk.
         assertEquals("photogpj.apk", localFileName("photo\u202Egpj.apk"))
         assertEquals("file", localFileName("\u202E\u200F"))
+        assertEquals("notes_", localFileName("notes."))
+        assertEquals("notes._", localFileName("notes.."))
     }
 
     @Test fun namesLongerThanTheFileSystemAllowsAreCutAndKeepTheirExtension() {

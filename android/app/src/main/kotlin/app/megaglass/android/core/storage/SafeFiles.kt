@@ -35,8 +35,12 @@ fun pathComponent(name: String): String =
  * Names supplied by cloud nodes and document providers, for files on this device. A name
  * longer than [SHORT_NAME_BYTES] is cut to that length; the extension stays. The rest of the
  * 255 bytes that Android file systems allow is for the " (1)" of a name collision.
+ * The SDK writes a dot at the end as "%2e": without it, a download is at the path that was asked for.
  */
-fun localFileName(name: String): String = shortName(pathComponent(displayName(name)))
+fun localFileName(name: String): String {
+    val local = shortName(pathComponent(displayName(name)))
+    return if (local.endsWith('.')) local.dropLast(1) + '_' else local
+}
 
 private const val SHORT_NAME_BYTES = 240
 
