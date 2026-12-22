@@ -261,13 +261,16 @@ class TransferManager(
             // Earlier versions uploaded camera media from the file path, with the location data.
             // The SDK resumes such uploads after the nodes are current; they stop here, and the
             // next camera uploads run queues the media again without it.
-            val stop = item.direction == Direction.UPLOAD && item.purpose == Purpose.CAMERA && !isContentUri(item.localPath)
+            var stop = item.direction == Direction.UPLOAD && item.purpose == Purpose.CAMERA && !isContentUri(item.localPath)
             val first = synchronized(lock) {
                 if (!accepting) return
                 if (isBatch(transfer)) {
                     batches += k
                     return@synchronized false
                 }
+                // A cache copy that an earlier process started: the screen or the app chooser that
+                // waited for it is gone, and it would block a new open of the same file.
+                if (item.direction == Direction.DOWNLOAD && item.purpose in CACHE_COPIES && item.localPath !in targets) stop = true
                 val parent = parentOf(api, transfer)
                 records[k] = Record(item, parent)
                 // A file of a folder transfer stops with its folder. The files of a batch share
