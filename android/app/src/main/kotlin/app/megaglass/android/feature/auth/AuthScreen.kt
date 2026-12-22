@@ -294,16 +294,17 @@ private fun TwoFactor(state: AuthState, vm: AuthViewModel) {
     FormButton(stringResource(R.string.auth_verify), state.busy, code.length == 6) { vm.submitCode(code) }
 }
 
-/** Six boxes for a one-time code; a hidden text field takes the input (and autofill). */
+/** Six boxes for a one-time code; a hidden text field takes the input (and autofill). [onDone] is the Done key. */
 @Composable
-fun OtpField(code: String, onChange: (String) -> Unit, length: Int = 6) {
+fun OtpField(code: String, onChange: (String) -> Unit, length: Int = 6, autoFocus: Boolean = true, onDone: () -> Unit = {}) {
     val focus = remember { FocusRequester() }
-    LaunchedEffect(Unit) { focus.requestFocus() }
+    LaunchedEffect(Unit) { if (autoFocus) focus.requestFocus() }
     NoLearning {
         BasicTextField(
             value = code,
             onValueChange = { v -> onChange(v.filter(Char::isDigit).take(length)) },
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword, imeAction = ImeAction.Done),
+            keyboardActions = KeyboardActions(onDone = { onDone() }),
             modifier = Modifier.focusRequester(focus).semantics { contentType = ContentType.SmsOtpCode },
             decorationBox = {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {

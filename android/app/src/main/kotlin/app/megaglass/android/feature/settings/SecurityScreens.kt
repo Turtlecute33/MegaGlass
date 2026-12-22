@@ -4,8 +4,6 @@ import app.megaglass.android.ui.components.rememberPasswordStrength
 
 import app.megaglass.android.core.util.catching
 
-import android.content.ActivityNotFoundException
-import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -26,6 +24,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -62,6 +61,9 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.megaglass.android.MegaGlassApp
 import app.megaglass.android.R
@@ -128,7 +130,9 @@ fun SecuritySettingsScreen() {
     var askTimeout by remember { mutableStateOf(false) }
     var lockChange by remember { mutableStateOf<LockChange?>(null) }
     var disable2fa by remember { mutableStateOf(false) }
-    val canBiometric = remember { biometricAvailable(context) }
+    var canBiometric by remember { mutableStateOf(biometricAvailable(context)) }
+    // The user can add a fingerprint in the system settings and come back.
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { canBiometric = biometricAvailable(context) }
     val passcodeOn = settings.passcodeHash != null
 
     LaunchedEffect(twoFactorCheck) {
@@ -269,6 +273,12 @@ fun SecuritySettingsScreen() {
 fun CodeDialog(title: String, text: String?, confirm: String, onCode: (String) -> Unit, onDismiss: () -> Unit) {
     if (!rememberDialogAllowed()) return
     var code by remember { mutableStateOf("") }
+    val submit = {
+        if (code.length == 6) {
+            onCode(code)
+            onDismiss()
+        }
+    }
     AlertDialog(
         onDismissRequest = onDismiss,
         icon = { Ic(R.drawable.ic_verified_user) },
@@ -276,11 +286,11 @@ fun CodeDialog(title: String, text: String?, confirm: String, onCode: (String) -
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 if (text != null) Text(text)
-                OtpField(code, { code = it })
+                OtpField(code, { code = it }, onDone = submit)
             }
         },
         confirmButton = {
-            Button(onClick = { onCode(code); onDismiss() }, enabled = code.length == 6) { Text(confirm) }
+            Button(onClick = submit, enabled = code.length == 6) { Text(confirm) }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } },
     )
@@ -409,9 +419,12 @@ fun ChangePasswordScreen() {
     var askCode by remember { mutableStateOf(false) }
     val strength = rememberPasswordStrength(new, api)
     val mismatch = confirm.isNotEmpty() && confirm != new
-    val valid = old.isNotEmpty() && strength >= MegaApiJava.PASSWORD_STRENGTH_WEAK && new == confirm && new != old
+    val same = new.isNotEmpty() && new == old
+    val valid = old.isNotEmpty() && strength >= MegaApiJava.PASSWORD_STRENGTH_WEAK && new == confirm && !same
     // The passwords that submit() checked: an edit during the checks does not change the request.
     var checked by remember { mutableStateOf("" to "") }
+
+    SecureWindow()
 
     fun change(pin: String?) {
         val (oldPassword, newPassword) = checked
@@ -463,7 +476,10 @@ fun ChangePasswordScreen() {
         Gap(24)
         PasswordInput(old, { old = it }, stringResource(R.string.security_current_password))
         Gap(12)
-        PasswordInput(new, { new = it }, stringResource(R.string.security_new_password), newPassword = true)
+        PasswordInput(
+            new, { new = it }, stringResource(R.string.security_new_password), newPassword = true,
+            isError = same, supporting = if (same) stringResource(R.string.security_password_same) else null,
+        )
         StrengthBars(strength)
         Gap(4)
         PasswordInput(
@@ -471,7 +487,7 @@ fun ChangePasswordScreen() {
             imeAction = ImeAction.Done, onDone = { if (valid) submit() },
             isError = mismatch, supporting = if (mismatch) stringResource(R.string.auth_password_mismatch) else null,
         )
-        if (error != null) Text(error!!, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 8.dp))
+        FormError(error)
         Gap(24)
         FormButton(stringResource(R.string.security_change_password), busy, valid) { submit() }
         Gap(24)
@@ -526,6 +542,23 @@ fun ChangeEmailScreen() {
         }
     }
 
+    fun submit() {
+        // The Done key works also while a request runs.
+        if (busy || !valid) return
+        busy = true
+        error = null
+        target = email.trim()
+        scope.launch {
+            val has2fa = twoFactorEnabled()
+            busy = false
+            when (has2fa) {
+                true -> askCode = true
+                false -> change(null)
+                null -> error = resources.getString(R.string.security_2fa_check_error)
+            }
+        }
+    }
+
     FormScaffold(stringResource(R.string.security_change_email)) {
         val sent = sentTo
         if (sent != null) {
@@ -554,25 +587,12 @@ fun ChangeEmailScreen() {
             leadingIcon = { Ic(R.drawable.ic_mail) },
             singleLine = true,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email, imeAction = ImeAction.Done),
+            keyboardActions = KeyboardActions(onDone = { submit() }),
             modifier = Modifier.fillMaxWidth().semantics { contentType = ContentType.EmailAddress },
         )
-        if (error != null) Text(error!!, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 8.dp))
+        FormError(error)
         Gap(24)
-        FormButton(stringResource(R.string.security_send_confirmation), busy, valid) {
-            // The button stays off during the 2FA check, so that a second tap sends no second request.
-            busy = true
-            error = null
-            target = email.trim()
-            scope.launch {
-                val has2fa = twoFactorEnabled()
-                busy = false
-                when (has2fa) {
-                    true -> askCode = true
-                    false -> change(null)
-                    null -> error = resources.getString(R.string.security_2fa_check_error)
-                }
-            }
-        }
+        FormButton(stringResource(R.string.security_send_confirmation), busy, valid) { submit() }
     }
 
     if (askCode) {
@@ -637,6 +657,12 @@ fun TwoFactorSetupScreen() {
         }
     }
 
+    fun openAuthenticator(intent: Intent) {
+        if (!graph.lock.startOutside { context.startActivity(intent) }) {
+            graph.messenger.show(resources.getString(R.string.security_no_authenticator))
+        }
+    }
+
     FormScaffold(stringResource(R.string.security_2fa)) {
         AnimatedContent(step, label = "2fa") { s ->
             Column(Modifier.fillMaxWidth()) {
@@ -646,7 +672,7 @@ fun TwoFactorSetupScreen() {
                         Text(stringResource(R.string.security_2fa_intro_title), style = MaterialTheme.typography.headlineSmall)
                         Gap(12)
                         Text(stringResource(R.string.security_2fa_intro_text), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        if (error != null) Text(error!!, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 8.dp))
+                        FormError(error)
                         Gap(32)
                         FormButton(stringResource(R.string.security_2fa_start), busy, true) { start() }
                     }
@@ -675,21 +701,19 @@ fun TwoFactorSetupScreen() {
                                     1 -> apps[0].activityInfo.let { app ->
                                         authenticator = app.loadLabel(pm).toString() to Intent(intent).setClassName(app.packageName, app.name)
                                     }
-                                    else -> {
-                                        graph.lock.expectReturn()
-                                        context.startActivity(Intent.createChooser(intent, resources.getString(R.string.security_open_authenticator)))
-                                    }
+                                    else -> openAuthenticator(Intent.createChooser(intent, resources.getString(R.string.security_open_authenticator)))
                                 }
                             }, modifier = Modifier.weight(1f)) { Text(stringResource(R.string.security_open_authenticator)) }
                         }
                         Gap(32)
                         Text(stringResource(R.string.security_2fa_step2), style = MaterialTheme.typography.titleMedium)
                         Gap(12)
+                        // No focus at once: the keyboard would cover the key.
                         OtpField(code, {
                             code = it
                             if (it.length == 6) verify(it)
-                        })
-                        if (error != null) Text(error!!, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 8.dp))
+                        }, autoFocus = false)
+                        FormError(error)
                         Gap(24)
                         FormButton(stringResource(R.string.auth_verify), busy, code.length == 6) { verify(code) }
                     }
@@ -713,14 +737,7 @@ fun TwoFactorSetupScreen() {
             title = stringResource(R.string.security_send_key_to, label),
             text = null,
             confirmLabel = stringResource(R.string.security_open_authenticator),
-            onConfirm = {
-                try {
-                    graph.lock.expectReturn()
-                    context.startActivity(intent)
-                } catch (_: ActivityNotFoundException) {
-                    graph.messenger.show(resources.getString(R.string.security_no_authenticator))
-                }
-            },
+            onConfirm = { openAuthenticator(intent) },
             onDismiss = { authenticator = null },
         )
     }

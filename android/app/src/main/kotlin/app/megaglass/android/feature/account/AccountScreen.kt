@@ -195,12 +195,13 @@ fun AccountScreen(vm: AccountViewModel = viewModel()) {
         )
         CancelStep.CODE -> if (rememberDialogAllowed()) {
             var code by remember { mutableStateOf("") }
+            val submit = { if (code.length == 6) vm.cancelAccount(code) { cancelStep = CancelStep.SENT } }
             AlertDialog(
                 onDismissRequest = { cancelStep = CancelStep.NONE },
                 title = { Text(stringResource(R.string.security_2fa_code_title)) },
-                text = { OtpField(code, { code = it }) },
+                text = { OtpField(code, { code = it }, onDone = submit) },
                 confirmButton = {
-                    Button(onClick = { vm.cancelAccount(code) { cancelStep = CancelStep.SENT } }, enabled = code.length == 6) {
+                    Button(onClick = submit, enabled = code.length == 6) {
                         Text(stringResource(R.string.account_cancel_send))
                     }
                 },

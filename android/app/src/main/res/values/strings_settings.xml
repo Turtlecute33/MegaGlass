@@ -125,6 +125,7 @@
     <string name="security_change_password_text">Your password encrypts your data. MEGA cannot see it or reset it for you.</string>
     <string name="security_current_password">Current password</string>
     <string name="security_new_password">New password</string>
+    <string name="security_password_same">This is your current password.</string>
     <string name="security_password_changed">Password changed</string>
     <string name="security_change_email">Change e-mail</string>
     <string name="security_change_email_text">Your e-mail is %1$s. We send a confirmation link to the new address. The change is complete when you open the link.</string>
