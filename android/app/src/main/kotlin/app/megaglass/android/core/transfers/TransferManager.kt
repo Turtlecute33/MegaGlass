@@ -40,9 +40,6 @@ import nz.mega.sdk.MegaTransferListenerInterface
 import nz.mega.sdk.MegaUploadOptions
 import java.io.File
 import java.io.IOException
-import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicInteger
-import java.util.concurrent.atomic.AtomicLong
 
 enum class Direction { DOWNLOAD, UPLOAD }
 
@@ -135,19 +132,23 @@ class TransferManager(
     /** [folderTag] is the key of the folder transfer this file belongs to; 0 for top-level transfers. */
     private class Record(var item: TransferItem, val folderTag: Int)
 
+    /**
+     * Guards all the state below. The SDK callbacks wait for it on the SDK thread, so do not call
+     * an SDK function that waits for the SDK while it is held.
+     */
     private val lock = Any()
     private val records = LinkedHashMap<Int, Record>()
     private val finished = ArrayDeque<TransferItem>()
     /** A change since the last snapshot. Without changes the snapshot loop waits and does not poll (MEGAGLASS-PERF-009). */
     private val changed = Channel<Unit>(Channel.CONFLATED)
     private fun markDirty() { changed.trySend(Unit) }
-    @Volatile private var overQuota = false
+    private var overQuota = false
 
     private val _state = MutableStateFlow(TransfersState())
     val state: StateFlow<TransfersState> = _state.asStateFlow()
 
     /** Same as `state.value.isIdle`, without the delay of the snapshot. */
-    val isIdleNow: Boolean get() = synchronized(lock) { records.isEmpty() } && pending.get() == 0
+    val isIdleNow: Boolean get() = synchronized(lock) { records.isEmpty() && batches.isEmpty() && pending == 0 }
 
     private val _resumed = MutableStateFlow(false)
     /**
@@ -160,13 +161,15 @@ class TransferManager(
      * Work that the queue does not show yet: an upload while its local copy is made, and a
      * transfer from its start request until the SDK reports it. The transfer job counts it.
      */
-    private val pending = AtomicInteger()
+    private var pending = 0
 
     private val _completed = MutableSharedFlow<TransferItem>(extraBufferCapacity = 256)
     // SDK callbacks cannot suspend. A single drain preserves completion order without dropping
     // events when an observer is writing metadata or updating a foreground notification.
-    private val completionQueue = Channel<Pair<Long, TransferItem>>(Channel.UNLIMITED)
-    private val sessionEpoch = AtomicLong()
+    private val completionQueue = Channel<Pair<Int, TransferItem>>(Channel.UNLIMITED)
+    /** Changes when a session ends, so that late work of that session does not count for the next one. */
+    private var epoch = 0
+    /** False between two sessions. Changes only with [lock] held. */
     @Volatile private var accepting = true
     /** Every top-level transfer that finished (any status). */
     val completed: SharedFlow<TransferItem> = _completed
@@ -178,15 +181,17 @@ class TransferManager(
 
     /** One unit of [pending] work. [done] counts once, and not after the session ended. */
     private inner class Pending {
-        init { pending.incrementAndGet(); markDirty() }
-        private val session = sessionEpoch.get()
-        private val open = AtomicBoolean(true)
+        private var open = true
+        private val session = synchronized(lock) { pending++; epoch }
+        init { markDirty() }
 
         fun done() {
-            if (open.getAndSet(false) && session == sessionEpoch.get()) {
-                pending.updateAndGet { maxOf(0, it - 1) }
-                markDirty()
+            synchronized(lock) {
+                if (!open || session != epoch) return
+                open = false
+                pending--
             }
+            markDirty()
         }
     }
 
@@ -204,7 +209,8 @@ class TransferManager(
         }
     }
 
-    private val targets = HashSet<String>()
+    /** The downloads into an exact path that this process started, from their request to their end. */
+    private val targets = HashMap<String, MegaCancelToken>()
     private val tokens = HashMap<Int, MegaCancelToken>()
     private val uploadGate = Mutex()
     private val reservedNames = HashSet<Pair<Long, String>>()
@@ -232,35 +238,37 @@ class TransferManager(
 
     private val sink = object : MegaTransferListenerInterface {
         override fun onTransferStart(api: MegaApiJava, transfer: MegaTransfer) {
-            if (!accepting || skip(transfer)) return
+            if (skip(transfer)) return
+            val k = key(api, transfer.tag)
+            val item = transfer.toItem(k)
             // Earlier versions uploaded camera media from the file path, with the location data.
             // The SDK resumes such uploads after the nodes are current; they stop here, and the
             // next camera uploads run queues the media again without it.
-            if (transfer.type == MegaTransfer.TYPE_UPLOAD && Purpose.of(transfer.appData) == Purpose.CAMERA &&
-                !isContentUri(transfer.path.orEmpty())) api.cancelTransferByTag(transfer.tag)
-            val k = key(api, transfer.tag)
+            val stop = item.direction == Direction.UPLOAD && item.purpose == Purpose.CAMERA && !isContentUri(item.localPath)
             val first = synchronized(lock) {
+                if (!accepting) return
                 if (isBatch(transfer)) {
                     batches += k
                     return@synchronized false
                 }
                 val parent = parentOf(api, transfer)
-                records[k] = Record(transfer.toItem(k), parent)
+                records[k] = Record(item, parent)
                 // A file of a folder transfer stops with its folder. The files of a batch share
                 // its token too, but each is its own item: Cancel stops only that file (by tag).
                 if (parent != 0) tokens[parent]?.let { tokens[k] = it }
                 records.size == 1
             }
+            if (stop) api.cancelTransferByTag(transfer.tag)
             markDirty()
             // Once per busy period: a folder transfer starts thousands of files.
             if (first) onActive?.invoke()
         }
 
         override fun onTransferUpdate(api: MegaApiJava, transfer: MegaTransfer) {
-            if (!accepting || skip(transfer)) return
+            if (skip(transfer)) return
             val k = key(api, transfer.tag)
             synchronized(lock) {
-                if (k in batches || isBatch(transfer)) return
+                if (!accepting || k in batches || isBatch(transfer)) return
                 val r = records[k]
                 if (r == null) records[k] = Record(transfer.toItem(k), parentOf(api, transfer))
                 else r.item = transfer.toItem(k, r.item.fileCount)
@@ -269,40 +277,38 @@ class TransferManager(
         }
 
         override fun onTransferTemporaryError(api: MegaApiJava, transfer: MegaTransfer, e: MegaError) {
-            if (e.errorCode == MegaError.API_EOVERQUOTA) overQuota = true
+            if (e.errorCode == MegaError.API_EOVERQUOTA) synchronized(lock) { overQuota = true }
             onTransferUpdate(api, transfer)
         }
 
         override fun onTransferFinish(api: MegaApiJava, transfer: MegaTransfer, e: MegaError) {
-            if (!accepting || skip(transfer)) return
-            val error = if (e.errorCode == MegaError.API_OK) null
-            else res.userMessage(MegaException(e.errorCode, e.errorString.orEmpty(), fromSdk = true))
+            if (skip(transfer)) return
+            val status = when {
+                transfer.state == MegaTransfer.STATE_CANCELLED -> TransferStatus.CANCELLED
+                e.errorCode != MegaError.API_OK -> TransferStatus.FAILED
+                else -> TransferStatus.COMPLETED
+            }
             val k = key(api, transfer.tag)
-            var done: TransferItem? = null
             synchronized(lock) {
+                if (!accepting) return
+                tokens.remove(k)
                 if (batches.remove(k) || isBatch(transfer)) return@synchronized
                 val r = records.remove(k)
-                tokens.remove(k)
-                targets.remove(transfer.path)
                 val item = transfer.toItem(k, r?.item?.fileCount ?: 0).copy(
-                    status = when {
-                        transfer.state == MegaTransfer.STATE_CANCELLED -> TransferStatus.CANCELLED
-                        error != null -> TransferStatus.FAILED
-                        else -> TransferStatus.COMPLETED
-                    },
-                    error = error,
+                    status = status,
+                    error = if (status != TransferStatus.FAILED) null
+                    else res.userMessage(MegaException(e.errorCode, e.errorString.orEmpty(), fromSdk = true)),
                     finishedAt = System.currentTimeMillis(),
-                    transferred = if (error == null) transfer.totalBytes else transfer.transferredBytes,
+                    transferred = if (status == TransferStatus.COMPLETED) transfer.totalBytes else transfer.transferredBytes,
                 )
                 if ((r?.folderTag ?: parentOf(api, transfer)) == 0) {
                     finished.addFirst(item)
                     while (finished.size > MAX_HISTORY) finished.removeLast()
-                    done = item
+                    completionQueue.trySend(epoch to item)
                 }
                 if (records.isEmpty()) overQuota = false
             }
             markDirty()
-            done?.let { completionQueue.trySend(sessionEpoch.get() to it) }
         }
 
         override fun onTransferData(api: MegaApiJava, transfer: MegaTransfer, buffer: ByteArray) = false
@@ -326,8 +332,8 @@ class TransferManager(
             mega.events.collect { if (it.type == MegaEvent.EVENT_NODES_CURRENT) _resumed.value = true }
         }
         scope.launch(Dispatchers.IO) {
-            for ((epoch, item) in completionQueue) {
-                if (!accepting || epoch != sessionEpoch.get()) continue
+            for ((session, item) in completionQueue) {
+                if (!isCurrent(session)) continue
                 if (item.direction == Direction.UPLOAD && item.status == TransferStatus.COMPLETED && !item.isFolder &&
                     item.appData.endsWith(Purpose.TEMP_SUFFIX)) {
                     catching { deleteUploadCopy(File(item.localPath), temporaryRoots) }
@@ -335,7 +341,7 @@ class TransferManager(
                 }
                 var result = item
                 if (item.status == TransferStatus.COMPLETED && item.direction == Direction.DOWNLOAD && !item.isFolder &&
-                    item.purpose in setOf(Purpose.PREVIEW, Purpose.OPEN, Purpose.SHARE)) {
+                    item.purpose in CACHE_COPIES) {
                     try {
                         val file = File(item.localPath)
                         if (!file.isFile || file.length() != item.total) throw IOException("Downloaded file is incomplete")
@@ -347,11 +353,10 @@ class TransferManager(
                         result = item.copy(status = TransferStatus.FAILED, error = res.userMessage(e))
                     }
                 }
-                if (!accepting || epoch != sessionEpoch.get()) continue
+                if (!isCurrent(session)) continue
                 if (result != item) synchronized(lock) {
-                    finished.removeAll { it.tag == item.tag && it.finishedAt == item.finishedAt }
-                    finished.addFirst(result)
-                    while (finished.size > MAX_HISTORY) finished.removeLast()
+                    // Not when the user removed it from the list in the meantime.
+                    if (finished.removeAll { it.tag == item.tag && it.finishedAt == item.finishedAt }) finished.addFirst(result)
                     markDirty()
                 }
                 _completed.emit(result)
@@ -361,15 +366,13 @@ class TransferManager(
         scope.launch(Dispatchers.Default) {
             // A change during a snapshot sends again, so the next snapshot comes after TICK_MS.
             for (signal in changed) {
-                val epoch = sessionEpoch.get()
-                val current = snapshot()
-                synchronized(lock) {
-                    if (accepting && epoch == sessionEpoch.get()) _state.value = current
-                }
+                publish()
                 delay(TICK_MS)
             }
         }
     }
+
+    private fun isCurrent(session: Int) = synchronized(lock) { accepting && session == epoch }
 
     /** Streaming and local HTTP server transfers are not user transfers. */
     private fun skip(t: MegaTransfer) = t.isStreamingTransfer ||
@@ -379,7 +382,8 @@ class TransferManager(
         tag = key,
         direction = if (type == MegaTransfer.TYPE_UPLOAD) Direction.UPLOAD else Direction.DOWNLOAD,
         name = fileName ?: "",
-        localPath = path ?: "",
+        // A download that ends before it starts has only the two parts that the request gave.
+        localPath = path ?: (parentPath.orEmpty() + fileName.orEmpty()),
         nodeHandle = nodeHandle,
         parentHandle = parentHandle,
         status = when (state) {
@@ -401,10 +405,13 @@ class TransferManager(
     )
 
     /** Top-level items only: the files of a folder transfer add their bytes to the folder item. */
-    private fun snapshot(): TransfersState {
-        val active: List<TransferItem>
-        val history: List<TransferItem>
+    private fun publish() {
+        val downloadSpeed = api.currentDownloadSpeed.toLong()
+        val uploadSpeed = api.currentUploadSpeed.toLong()
+        val downloadsPaused = api.areTransfersPaused(MegaTransfer.TYPE_DOWNLOAD)
+        val uploadsPaused = api.areTransfersPaused(MegaTransfer.TYPE_UPLOAD)
         synchronized(lock) {
+            if (!accepting) return
             val folders = HashMap<Int, LongArray>()
             for (r in records.values) {
                 if (r.folderTag != 0) {
@@ -415,26 +422,26 @@ class TransferManager(
                 }
             }
             // Viewer copies (Purpose.PREVIEW) are part of opening a file, not user transfers.
-            active = records.values.filter { it.folderTag == 0 && it.item.purpose != Purpose.PREVIEW }.map { r ->
+            val (viewerCopies, listed) = records.values.filter { it.folderTag == 0 }.partition { it.item.purpose == Purpose.PREVIEW }
+            val active = listed.map { r ->
                 val acc = folders[r.item.tag]
                 if (r.item.isFolder && acc != null && acc[1] > r.item.total) {
                     r.item.copy(transferred = acc[0], total = acc[1], speed = acc[2])
                 } else r.item
             }
-            history = finished.filter { it.purpose != Purpose.PREVIEW }
+            _state.value = TransfersState(
+                active = active,
+                finished = finished.filter { it.purpose != Purpose.PREVIEW },
+                downloadSpeed = downloadSpeed,
+                uploadSpeed = uploadSpeed,
+                downloadsPaused = downloadsPaused,
+                uploadsPaused = uploadsPaused,
+                overQuota = overQuota,
+                internalTransfers = viewerCopies.size,
+                viewerProgress = viewerCopies.associate { it.item.localPath to it.item.progress },
+                preparing = pending + batches.size,
+            )
         }
-        return TransfersState(
-            active = active,
-            finished = history,
-            downloadSpeed = api.currentDownloadSpeed.toLong(),
-            uploadSpeed = api.currentUploadSpeed.toLong(),
-            downloadsPaused = api.areTransfersPaused(MegaTransfer.TYPE_DOWNLOAD),
-            uploadsPaused = api.areTransfersPaused(MegaTransfer.TYPE_UPLOAD),
-            overQuota = overQuota,
-            internalTransfers = synchronized(lock) { records.values.count { it.folderTag == 0 && it.item.purpose == Purpose.PREVIEW } },
-            viewerProgress = synchronized(lock) { records.values.filter { it.item.purpose == Purpose.PREVIEW }.associate { it.item.localPath to it.item.progress } },
-            preparing = pending.get(),
-        )
     }
 
     /**
@@ -448,31 +455,43 @@ class TransferManager(
             val path = dir.absolutePath + File.separator
             val nodes = handles.distinct().map { h -> api.getNodeByHandle(h) ?: throw MegaException(MegaError.API_ENOENT, "Item not found") }
             if (nodes.isEmpty()) return@withContext
-            fun appData(node: MegaNode) = if (purpose == Purpose.OFFLINE) "${Purpose.OFFLINE}:${node.handle}" else purpose
+            if (nodes.size > 1) {
+                // The selected items get safe names; the SDK names the files inside folders.
+                val items = MegaDownloadItemList.createInstance()
+                for (node in nodes) items.add(node, path, localFileName(node.name ?: "file"), purpose, startFirst)
+                downloadBatch(items)
+                return@withContext
+            }
+            val node = nodes.single()
             val token = MegaCancelToken.createInstance()
             val work = Pending()
             try {
-                if (nodes.size == 1) {
-                    val node = nodes.single()
-                    // A batch folder's appData belongs to every file, and its unnamed container has
-                    // no appData. A single-node transfer reports completion for the whole folder.
-                    api.startDownload(node, path, localFileName(node.name ?: "file"), appData(node), startFirst, token,
-                        MegaTransfer.COLLISION_CHECK_FINGERPRINT, MegaTransfer.COLLISION_RESOLUTION_NEW_WITH_N,
-                        cancellationListener(token, work = work))
-                } else {
-                    // The selected items get safe names; the SDK names the files inside folders.
-                    val items = MegaDownloadItemList.createInstance()
-                    for (node in nodes) items.add(node, path, localFileName(node.name ?: "file"), appData(node), startFirst)
-                    api.startDownloadBatch(items, token,
-                        MegaTransfer.COLLISION_CHECK_FINGERPRINT, MegaTransfer.COLLISION_RESOLUTION_NEW_WITH_N,
-                        cancellationListener(token, work = work))
-                }
+                // A batch folder's appData belongs to every file, and its unnamed container has
+                // no appData. A single-node transfer reports completion for the whole folder.
+                api.startDownload(node, path, localFileName(node.name ?: "file"), purpose, startFirst, token,
+                    MegaTransfer.COLLISION_CHECK_FINGERPRINT, MegaTransfer.COLLISION_RESOLUTION_NEW_WITH_N,
+                    cancellationListener(token, work))
             } catch (e: Exception) {
                 work.done()
                 throw e
             }
             onActive?.invoke()
         }
+
+    private fun downloadBatch(items: MegaDownloadItemList) {
+        check(accepting) { "The session has ended" }
+        val token = MegaCancelToken.createInstance()
+        val work = Pending()
+        try {
+            api.startDownloadBatch(items, token,
+                MegaTransfer.COLLISION_CHECK_FINGERPRINT, MegaTransfer.COLLISION_RESOLUTION_NEW_WITH_N,
+                cancellationListener(token, work))
+        } catch (e: Exception) {
+            work.done()
+            throw e
+        }
+        onActive?.invoke()
+    }
 
     /** Downloads one node to an exact private cache path. */
     suspend fun downloadTo(handle: Long, target: File, purpose: String, folderLink: Boolean = false) =
@@ -492,17 +511,17 @@ class TransferManager(
         val parent = target.parentFile ?: throw IOException("Invalid download destination")
         parent.ensureDirectory()
         val path = target.absolutePath
-        if (!synchronized(lock) { targets.add(path) }) throw AlreadyPreparingException()
+        val token = MegaCancelToken.createInstance()
+        if (synchronized(lock) { targets.putIfAbsent(path, token) } != null) throw AlreadyPreparingException()
         val work = Pending()
         try {
             VerifiedFiles.forget(target)
-            val token = MegaCancelToken.createInstance()
             source.startDownload(node, parent.absolutePath + File.separator, target.name, purpose, true, token,
                 MegaTransfer.COLLISION_CHECK_ASSUMEDIFFERENT, MegaTransfer.COLLISION_RESOLUTION_OVERWRITE,
-                cancellationListener(token, work = work))
+                cancellationListener(token, work, target = path))
         } catch (e: Exception) {
             work.done()
-            synchronized(lock) { targets.remove(path) }
+            synchronized(lock) { targets.remove(path, token) }
             throw e
         }
         onActive?.invoke()
@@ -539,7 +558,7 @@ class TransferManager(
                 val token = MegaCancelToken.createInstance()
                 val work = Pending()
                 try {
-                    api.startUpload(s.path, node, token, options, cancellationListener(token, reservation, work))
+                    api.startUpload(s.path, node, token, options, cancellationListener(token, work, reservation))
                 } catch (e: Exception) {
                     work.done()
                     synchronized(lock) { reservedNames.remove(reservation) }
@@ -575,9 +594,9 @@ class TransferManager(
         a.cancelTransferByTag(t)
     }
 
-    /** Cancels the downloads into [localPath]: viewer downloads, which the Transfers screen does not list. */
+    /** Cancels the download into [localPath] (see [downloadTo]), also when the SDK has not started it yet. */
     fun cancelDownloadTo(localPath: String) {
-        synchronized(lock) { records.filterValues { it.item.localPath == localPath }.keys.toList() }.forEach(::cancel)
+        synchronized(lock) { targets[localPath] }?.cancel()
     }
 
     /** Cancels the uploads started for [purpose]: camera uploads stop when their work stops (Wi-Fi lost, not charging). */
@@ -608,21 +627,23 @@ class TransferManager(
 
     /**
      * Cancel tokens avoid the SDK's documented deadlock during folder enumeration. [work] ends
-     * when the transfer is in the queue that the transfer job watches, or when it ends.
+     * when the transfer is in the queue that the transfer job watches, or when it ends. The end of
+     * the transfer also frees its [reservation] or its [target] path.
      */
-    private fun cancellationListener(token: MegaCancelToken? = null, reservation: Pair<Long, String>? = null, work: Pending? = null) = object : MegaTransferListenerInterface {
+    private fun cancellationListener(
+        token: MegaCancelToken, work: Pending, reservation: Pair<Long, String>? = null, target: String? = null,
+    ) = object : MegaTransferListenerInterface {
+        // The sink gets each callback before this listener, and it removes the token.
         override fun onTransferStart(api: MegaApiJava, transfer: MegaTransfer) {
-            val owned = token ?: transfer.cancelToken
-            if (owned != null) synchronized(lock) { tokens[key(api, transfer.tag)] = owned }
-            // The listed items of a batch start after its unlisted container: it stays pending to its end.
-            if (!isBatch(transfer)) work?.done()
+            synchronized(lock) { if (accepting) tokens[key(api, transfer.tag)] = token }
+            work.done()
         }
         override fun onTransferFinish(api: MegaApiJava, transfer: MegaTransfer, e: MegaError) {
             synchronized(lock) {
-                tokens.remove(key(api, transfer.tag)); targets.remove(transfer.path)
                 if (reservation != null) reservedNames.remove(reservation)
+                if (target != null) targets.remove(target, token)
             }
-            work?.done()
+            work.done()
         }
         override fun onTransferUpdate(api: MegaApiJava, transfer: MegaTransfer) {}
         override fun onTransferTemporaryError(api: MegaApiJava, transfer: MegaTransfer, e: MegaError) {}
@@ -689,23 +710,28 @@ class TransferManager(
         markDirty()
     }
 
-    fun beginSession() { accepting = true }
+    fun beginSession() {
+        synchronized(lock) { accepting = true }
+    }
 
     fun endSession() {
-        accepting = false
+        synchronized(lock) {
+            accepting = false
+            epoch++
+            pending = 0
+        }
         _resumed.value = false
-        sessionEpoch.incrementAndGet()
-        pending.set(0)
         cancelAll()
         synchronized(lock) {
             records.clear(); finished.clear(); batches.clear(); targets.clear(); reservedNames.clear(); retrying.clear(); tokens.clear()
+            overQuota = false
+            _state.value = TransfersState()
         }
-        overQuota = false
-        _state.value = TransfersState()
-        markDirty()
     }
 
     private companion object {
+        /** Copies in the cache that a viewer or another app waits for. */
+        val CACHE_COPIES = setOf(Purpose.PREVIEW, Purpose.OPEN, Purpose.SHARE)
         const val TICK_MS = 250L
         const val MAX_HISTORY = 300
     }
