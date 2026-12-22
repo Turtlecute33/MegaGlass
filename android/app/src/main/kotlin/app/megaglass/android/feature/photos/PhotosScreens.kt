@@ -45,6 +45,7 @@ import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MediumFlexibleTopAppBar
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
@@ -67,6 +68,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
@@ -455,6 +457,7 @@ private fun AddToAlbumSheet(
                     onClick = { onPick(album) },
                     leadingContent = { Ic(R.drawable.ic_photo_album) },
                     supportingContent = { Text(pluralStringResource(R.plurals.n_items, album.count, album.count)) },
+                    trailingContent = if (album.isExported) { { Ic(R.drawable.ic_link, stringResource(R.string.link)) } } else null,
                     colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                 ) { Text(album.name, maxLines = 1, overflow = TextOverflow.Ellipsis) }
             }
@@ -476,6 +479,8 @@ fun AlbumScreen(route: Album) {
     val graph = MegaGlassApp.graph
     val settings by graph.settings.state.collectAsStateWithLifecycle()
     val nav = LocalNavigator.current
+    val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+    val columns = settings.photosGridColumns.coerceIn(MIN_COLUMNS, MAX_COLUMNS)
     val actions = rememberNodeActions(NodeContext.CLOUD, onDone = vm::clearSelection)
     val selecting = state.selection.isNotEmpty()
     var menu by remember { mutableStateOf(false) }
@@ -492,6 +497,7 @@ fun AlbumScreen(route: Album) {
     val user = !state.isSystem
 
     Scaffold(
+        modifier = Modifier.nestedScroll(scroll.nestedScrollConnection),
         topBar = {
             if (selecting) {
                 TopAppBar(
@@ -507,19 +513,10 @@ fun AlbumScreen(route: Album) {
                     colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
                 )
             } else {
-                TopAppBar(
-                    title = {
-                        Column {
-                            Text(state.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            state.entries?.let {
-                                Text(
-                                    pluralStringResource(R.plurals.n_items, it.size, it.size),
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
-                    },
+                MediumFlexibleTopAppBar(
+                    title = { Text(state.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    subtitle = state.entries?.let { { Text(pluralStringResource(R.plurals.n_items, it.size, it.size)) } },
+                    scrollBehavior = scroll,
                     navigationIcon = { BackButton { nav.back() } },
                     actions = {
                         if (user) {
@@ -578,7 +575,7 @@ fun AlbumScreen(route: Album) {
                 )
                 else -> MediaGrid(
                     sections = sections,
-                    columns = settings.photosGridColumns.coerceIn(MIN_COLUMNS, MAX_COLUMNS),
+                    columns = columns,
                     selection = state.selection,
                     onClick = { item -> if (selecting) vm.toggle(item.handle) else nav.openMedia(item, MediaSource.Album(route.id, route.system)) },
                     onLongClick = { vm.toggle(it.handle) },
@@ -636,7 +633,8 @@ fun AlbumScreen(route: Album) {
     }
     if (picking) {
         MediaPickerSheet(
-            exclude = state.media.map { it.handle }.toSet(),
+            exclude = remember(state.entries) { state.media.mapTo(HashSet()) { it.handle } },
+            columns = columns,
             onPick = { handles -> vm.add(handles) },
             onDismiss = { picking = false },
         )
@@ -656,13 +654,15 @@ fun AlbumScreen(route: Album) {
 
 /** Full-height sheet to select photos and videos from the timeline. */
 @Composable
-private fun MediaPickerSheet(exclude: Set<Long>, onPick: (Set<Long>) -> Unit, onDismiss: () -> Unit) {
+private fun MediaPickerSheet(exclude: Set<Long>, columns: Int, onPick: (Set<Long>) -> Unit, onDismiss: () -> Unit) {
     if (!rememberDialogAllowed()) return
     val graph = MegaGlassApp.graph
     var sections by remember { mutableStateOf<List<DaySection>?>(null) }
+    var allInAlbum by remember { mutableStateOf(false) }
     var selection by remember { mutableStateOf(emptySet<Long>()) }
-    LaunchedEffect(Unit) {
+    LaunchedEffect(exclude) {
         val all = catching { PhotosRepository.timeline(graph.settings.current.showHidden) }.getOrDefault(emptyList())
+        allInAlbum = all.isNotEmpty()
         sections = withContext(Dispatchers.Default) { PhotosViewModel.group(all.filter { it.handle !in exclude }) }
     }
     val toggle = { m: MediaItem -> selection = if (m.handle in selection) selection - m.handle else selection + m.handle }
@@ -687,10 +687,13 @@ private fun MediaPickerSheet(exclude: Set<Long>, onPick: (Set<Long>) -> Unit, on
             val s = sections
             when {
                 s == null -> LoadingBox()
-                s.isEmpty() -> EmptyState(R.drawable.ic_photo_library, stringResource(R.string.photos_empty_title))
+                s.isEmpty() -> EmptyState(
+                    R.drawable.ic_photo_library,
+                    stringResource(if (allInAlbum) R.string.album_has_all else R.string.photos_empty_title),
+                )
                 else -> MediaGrid(
                     sections = s,
-                    columns = 4,
+                    columns = columns,
                     selection = selection,
                     onClick = toggle,
                     onLongClick = toggle,
