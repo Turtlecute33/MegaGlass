@@ -1,0 +1,36 @@
+diff --git a/src/megaclient.cpp b/src/megaclient.cpp
+--- a/src/megaclient.cpp
++++ b/src/megaclient.cpp
+@@ -18432,14 +18432,6 @@
+ {
+     if (!localPath.isAbsolute() && !localPath.isURI())
+         return {API_EARGS, NO_SYNC_ERROR, NO_SYNC_WARNING};
+-
+-#ifdef __ANDROID__
+-    if (!localPath.isURI())
+-    {
+-        LOG_warn << "Sync path is not from URIPath type: " << localPath;
+-        return {API_EFAILED, UNABLE_TO_ADD_WATCH, NO_SYNC_WARNING};
+-    }
+-#endif
+ 
+     const auto rootPathWithoutEndingSeparator = std::invoke(
+         [&localPath]() -> LocalPath
+diff --git a/src/sync.cpp b/src/sync.cpp
+--- a/src/sync.cpp
++++ b/src/sync.cpp
+@@ -4747,14 +4747,6 @@
+         LOG_debug << "Final error for sync start: " << e;
+         if (completion) completion(e, us.mConfig.mError, us.mConfig.mBackupId);
+     };
+-
+-#ifdef __ANDROID__
+-    if (!us.mConfig.mLocalPath.isURI())
+-    {
+-        LOG_warn << "startSync_inThread: sync path is not from URIPath type";
+-        return fail(API_EFAILED, UNABLE_TO_ADD_WATCH);
+-    }
+-#endif
+ 
+     us.mConfig.mRunState = SyncRunState::Loading;
+     us.changedConfigState(false, true);

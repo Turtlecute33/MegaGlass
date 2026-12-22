@@ -133,6 +133,8 @@ records the commit that it was built from. Commit (and tag) the version change f
 - `patches/mega-sdk-android-copy-errors.patch`: a copy through the Android file wrapper fails
   when a read, write or truncate fails. A rename that falls back to copy and delete then keeps the
   source.
+- `patches/mega-sdk-android-path-sync.patch`: the SDK accepts a real path as the folder of a sync.
+  Without it, the SDK on Android accepts only `content://` folders, which this app does not use.
 - `patches/mega-sdk-android-scan-size.patch`: the sync scan gives each file its own size, not
   the size of its folder. Before, the scan could not reuse a fingerprint and read each file again
   at each scan.
