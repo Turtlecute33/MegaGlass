@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -46,6 +47,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.megaglass.android.MegaGlassApp
 import app.megaglass.android.R
@@ -66,8 +69,18 @@ fun biometricAvailable(context: Context): Boolean =
     context.getSystemService(BiometricManager::class.java)
         ?.canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG) == BiometricManager.BIOMETRIC_SUCCESS
 
-/** Shows the system biometric prompt for [cipher]; calls [onSuccess] with it on the main thread. */
-fun showBiometricPrompt(context: Context, title: String, cancel: String, cipher: Cipher, onSuccess: (Cipher) -> Unit): CancellationSignal {
+/**
+ * Shows the system biometric prompt for [cipher]; calls [onSuccess] with it on the main thread.
+ * [onError] gets the text of the system, for example after too many attempts.
+ */
+fun showBiometricPrompt(
+    context: Context,
+    title: String,
+    cancel: String,
+    cipher: Cipher,
+    onError: (String) -> Unit,
+    onSuccess: (Cipher) -> Unit,
+): CancellationSignal {
     val executor = ContextCompat.getMainExecutor(context)
     val signal = CancellationSignal()
     BiometricPrompt.Builder(context)
@@ -83,6 +96,11 @@ fun showBiometricPrompt(context: Context, title: String, cancel: String, cipher:
                 override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
                     val authorized = result.cryptoObject?.cipher ?: return
                     if (!signal.isCanceled) onSuccess(authorized)
+                }
+
+                override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                    if (errorCode != BiometricPrompt.BIOMETRIC_ERROR_USER_CANCELED &&
+                        errorCode != BiometricPrompt.BIOMETRIC_ERROR_CANCELED) onError(errString.toString())
                 }
             },
         )
@@ -114,6 +132,7 @@ fun LockScreen() {
     val promptTitle = stringResource(R.string.lock_biometric_title)
     val promptCancel = stringResource(R.string.lock_use_passcode)
     val biometric: () -> Unit = {
+        checkError = null
         scope.launch {
             // Keystore not available: the passcode still works.
             val cipher = catching { withContext(Dispatchers.IO) { graph.lock.biometricCipher() } }.getOrElse { return@launch }
@@ -125,7 +144,7 @@ fun LockScreen() {
                 return@launch
             }
             biometricSignal?.cancel()
-            biometricSignal = showBiometricPrompt(activity ?: context, promptTitle, promptCancel, cipher) { authorized ->
+            biometricSignal = showBiometricPrompt(activity ?: context, promptTitle, promptCancel, cipher, onError = { checkError = it }) { authorized ->
                 if (graph.lock.unlockWithBiometric(authorized)) graph.scope.launch { graph.lock.resetFailures() }
             }
         }
@@ -136,28 +155,34 @@ fun LockScreen() {
     fun wipe() {
         if (wiping) return
         wiping = true
+        checkError = null
         biometricSignal?.cancel()
         graph.scope.launch(Dispatchers.Main) {
-            try {
+            catching {
                 // Photos that did not upload go first: a logout moves them to the gallery.
                 val removed = withContext(Dispatchers.IO) { graph.files.capturesDir.deleteRecursively() }
                 if (removed) graph.session.logout()
-                if (removed && graph.session.state.value == SessionState.LoggedOut) graph.lock.setPasscode(null)
-                else checkError = graph.context.getString(R.string.lock_cleanup_failed)
-            } finally { wiping = false }
+                check(removed && graph.session.state.value == SessionState.LoggedOut)
+                graph.lock.setPasscode(null)
+            }.onFailure { checkError = graph.context.getString(R.string.lock_cleanup_failed) }
+            wiping = false
         }
     }
 
     BackHandler { activity?.moveTaskToBack(true) }
-    LaunchedEffect(Unit) {
-        if (graph.lock.failures >= MAX_ATTEMPTS) wipe() else if (useBiometric) biometric()
+    LaunchedEffect(Unit) { if (graph.lock.failures >= MAX_ATTEMPTS) wipe() }
+    // Also at each return: the system closes the prompt when the user leaves the app.
+    LifecycleEventEffect(Lifecycle.Event.ON_START) {
+        if (useBiometric && graph.lock.failures < MAX_ATTEMPTS) biometric()
     }
 
     fun check(entered: String) {
         checking = true
+        checkError = null
         scope.launch {
             val ok = try {
                 catching { graph.lock.verify(entered) }.getOrElse {
+                    code = ""
                     checkError = graph.context.getString(R.string.lock_check_failed)
                     return@launch
                 }
@@ -200,36 +225,44 @@ fun LockScreen() {
                 modifier = Modifier.semantics { if (warn) liveRegion = LiveRegionMode.Polite },
             )
             Spacer(Modifier.height(32.dp))
-            PinDots(length = length, filled = code.length, shakeKey = shake)
-            Spacer(Modifier.height(40.dp))
-            NumberPad(
-                onDigit = { d ->
-                    if (checking || wiping || attempts >= MAX_ATTEMPTS || code.length >= length) return@NumberPad
-                    wrong = false
-                    code += d
-                    if (code.length == length) check(code)
-                },
-                onDelete = { code = code.dropLast(1) },
-                extra = if (useBiometric && attempts < MAX_ATTEMPTS) {
-                    {
-                        IconButton(onClick = biometric, modifier = Modifier.size(64.dp)) {
-                            Ic(R.drawable.ic_fingerprint, stringResource(R.string.lock_use_biometric), Modifier.size(32.dp))
+            if (!wiping && attempts < MAX_ATTEMPTS) {
+                PinDots(length = length, filled = code.length, shakeKey = shake)
+                Spacer(Modifier.height(40.dp))
+                NumberPad(
+                    onDigit = { d ->
+                        if (checking || code.length >= length) return@NumberPad
+                        wrong = false
+                        code += d
+                        if (code.length == length) check(code)
+                    },
+                    onDelete = { if (!checking) code = code.dropLast(1) },
+                    extra = if (useBiometric) {
+                        {
+                            IconButton(onClick = biometric, modifier = Modifier.size(64.dp)) {
+                                Ic(R.drawable.ic_fingerprint, stringResource(R.string.lock_use_biometric), Modifier.size(32.dp))
+                            }
                         }
-                    }
-                } else null,
-            )
-            if (biometricNotice) {
-                Text(
-                    stringResource(R.string.lock_biometric_reset),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.padding(top = 16.dp),
+                    } else null,
                 )
             }
-            checkError?.let { message ->
-                Text(message, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 16.dp))
-                if (attempts >= MAX_ATTEMPTS) TextButton(onClick = { wipe() }, enabled = !wiping) {
-                    Text(stringResource(R.string.retry))
+            // TalkBack reads a text that appears in a live region that is already there.
+            Column(Modifier.semantics { liveRegion = LiveRegionMode.Polite }, horizontalAlignment = Alignment.CenterHorizontally) {
+                if (wiping) {
+                    LoadingIndicator(Modifier.size(64.dp))
+                    Text(stringResource(R.string.logging_out), Modifier.padding(top = 16.dp))
+                } else {
+                    if (biometricNotice) {
+                        Text(
+                            stringResource(R.string.lock_biometric_reset),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(top = 16.dp),
+                        )
+                    }
+                    checkError?.let {
+                        Text(it, color = MaterialTheme.colorScheme.error, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 16.dp))
+                    }
+                    if (attempts >= MAX_ATTEMPTS) TextButton(onClick = { wipe() }) { Text(stringResource(R.string.retry)) }
                 }
             }
         }
