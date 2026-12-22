@@ -4,6 +4,7 @@ import app.megaglass.android.core.util.catching
 
 import androidx.compose.runtime.Immutable
 import app.megaglass.android.MegaGlassApp
+import app.megaglass.android.core.mega.MegaException
 import app.megaglass.android.core.mega.NodeItem
 import app.megaglass.android.core.mega.await
 import app.megaglass.android.core.mega.cancellable
@@ -18,6 +19,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import nz.mega.sdk.MegaApiJava
+import nz.mega.sdk.MegaError
 import nz.mega.sdk.MegaHandleList
 import nz.mega.sdk.MegaNode
 import nz.mega.sdk.MegaSearchFilter
@@ -187,6 +189,10 @@ object PhotosRepository {
         }
     }
 
+    /** The number of items that [albumEntries] leaves out because they are hidden. A link to the album has them. */
+    suspend fun hiddenInAlbum(id: Long): Int =
+        albumEntries(id, showHidden = true).size - albumEntries(id, showHidden = false).size
+
     fun albumName(id: Long): String? = api.getSet(id)?.name()?.let(::displayName)
 
     suspend fun createAlbum(name: String): Long = withContext(Dispatchers.IO) {
@@ -236,7 +242,7 @@ object PhotosRepository {
     /** Creates (or returns) the public link of an album. */
     suspend fun albumLink(id: Long): String = withContext(Dispatchers.IO) {
         if (!api.isExportedSet(id)) api.await { exportSet(id, it) }
-        api.getPublicLinkForExportedSet(id) ?: ""
+        api.getPublicLinkForExportedSet(id) ?: throw MegaException(MegaError.API_ENOENT, "This album has no link")
     }
 
     suspend fun removeAlbumLink(id: Long) = withContext(Dispatchers.IO) {

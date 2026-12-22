@@ -391,7 +391,9 @@ fun NodeActionsHost(state: NodeActionsState) {
             onDismiss = { state.confirming = null },
         )
     }
-    state.linkFor?.let { item -> LinkDialog(item, state) { state.linkFor = null } }
+    state.linkFor?.let { item ->
+        LinkDialog(item.name, state, { state.linkFor = null }) { MegaGlassApp.graph.nodes.exportLink(item.handle) }
+    }
     state.shareFolder?.let { item -> ShareFolderSheet(item.handle) { state.shareFolder = null } }
 }
 
@@ -485,16 +487,16 @@ private fun LabelRow(current: Int, onPick: (Int) -> Unit) {
     }
 }
 
-/** Creates the public link and shows it, with copy and share, and the key as a separate option. */
+/** Gets a public link from [createLink] and shows it, with copy and share, and the key as a separate option. */
 @Composable
-private fun LinkDialog(item: NodeItem, state: NodeActionsState, onDismiss: () -> Unit) {
+internal fun LinkDialog(title: String, state: NodeActionsState, onDismiss: () -> Unit, createLink: suspend () -> String) {
     if (!rememberDialogAllowed()) return
     val graph = MegaGlassApp.graph
     var link by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var separateKey by remember { mutableStateOf(false) }
-    LaunchedEffect(item.handle) {
-        catching { graph.nodes.exportLink(item.handle) }
+    LaunchedEffect(Unit) {
+        catching { createLink() }
             .onSuccess { link = it }
             .onFailure { error = graph.context.resources.userMessage(it) }
     }
@@ -504,7 +506,7 @@ private fun LinkDialog(item: NodeItem, state: NodeActionsState, onDismiss: () ->
     AlertDialog(
         onDismissRequest = onDismiss,
         icon = { Ic(R.drawable.ic_link) },
-        title = { Text(item.name, maxLines = 1, overflow = TextOverflow.MiddleEllipsis) },
+        title = { Text(title, maxLines = 1, overflow = TextOverflow.MiddleEllipsis) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 when {

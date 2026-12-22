@@ -9,7 +9,6 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -35,8 +34,6 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -49,7 +46,6 @@ import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
@@ -75,7 +71,6 @@ import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -85,6 +80,7 @@ import app.megaglass.android.MegaGlassApp
 import app.megaglass.android.R
 import app.megaglass.android.core.camera.CameraUploads
 import app.megaglass.android.core.camera.CuStatus
+import app.megaglass.android.feature.drive.LinkDialog
 import app.megaglass.android.feature.drive.NodeActionsHost
 import app.megaglass.android.feature.drive.NodeContext
 import app.megaglass.android.feature.drive.SelectionToolbar
@@ -97,7 +93,6 @@ import app.megaglass.android.ui.components.Ic
 import app.megaglass.android.ui.components.IconAction
 import app.megaglass.android.ui.components.LoadingBox
 import app.megaglass.android.ui.components.TextInputDialog
-import app.megaglass.android.ui.components.copySensitive
 import app.megaglass.android.ui.components.rememberDialogAllowed
 import app.megaglass.android.ui.nav.Album
 import app.megaglass.android.ui.nav.AppNavigator
@@ -488,7 +483,8 @@ fun AlbumScreen(route: Album) {
     var deleting by remember { mutableStateOf(false) }
     var removingLink by remember { mutableStateOf(false) }
     var picking by remember { mutableStateOf(false) }
-    var link by remember { mutableStateOf<String?>(null) }
+    var sharing by remember { mutableStateOf(false) }
+    var hiddenItems by remember { mutableIntStateOf(0) }
     BackHandler(enabled = selecting) { vm.clearSelection() }
     LaunchedEffect(state.deleted) { if (state.deleted) nav.backFrom(route) }
 
@@ -528,7 +524,9 @@ fun AlbumScreen(route: Album) {
                     actions = {
                         if (user) {
                             IconAction(R.drawable.ic_add_photo_alternate, stringResource(R.string.album_add_items), { picking = true })
-                            IconAction(R.drawable.ic_link, stringResource(R.string.album_share_link), { vm.link { link = it } })
+                            IconAction(R.drawable.ic_link, stringResource(R.string.album_share_link), {
+                                vm.countNotShown { n -> if (n > 0) hiddenItems = n else sharing = true }
+                            })
                             Box {
                                 IconAction(R.drawable.ic_more_vert, stringResource(R.string.more), { menu = true })
                                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
@@ -643,7 +641,17 @@ fun AlbumScreen(route: Album) {
             onDismiss = { picking = false },
         )
     }
-    link?.let { AlbumLinkDialog(it) { link = null } }
+    if (hiddenItems > 0) {
+        ConfirmDialog(
+            title = pluralStringResource(R.plurals.album_share_hidden, hiddenItems, hiddenItems),
+            text = null,
+            confirmLabel = stringResource(R.string.action_get_link),
+            icon = R.drawable.ic_visibility_off,
+            onConfirm = { sharing = true },
+            onDismiss = { hiddenItems = 0 },
+        )
+    }
+    if (sharing) LinkDialog(state.name, actions, { sharing = false }) { PhotosRepository.albumLink(route.id) }
 }
 
 /** Full-height sheet to select photos and videos from the timeline. */
@@ -696,34 +704,4 @@ private fun MediaPickerSheet(exclude: Set<Long>, onPick: (Set<Long>) -> Unit, on
             }
         }
     }
-}
-
-@Composable
-private fun AlbumLinkDialog(link: String, onDismiss: () -> Unit) {
-    if (!rememberDialogAllowed()) return
-    val context = LocalContext.current
-    val resources = LocalResources.current
-    val graph = MegaGlassApp.graph
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        icon = { Ic(R.drawable.ic_link) },
-        title = { Text(stringResource(R.string.album_share_link)) },
-        text = {
-            Text(
-                link,
-                style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
-                modifier = Modifier.background(MaterialTheme.colorScheme.surfaceContainerHighest, RoundedCornerShape(12.dp)).padding(12.dp),
-            )
-        },
-        confirmButton = {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = { graph.opener.shareText(link) }) { Text(stringResource(R.string.action_send)) }
-                Button(onClick = {
-                    copySensitive(context, link, expire = true)
-                    graph.messenger.show(resources.getString(R.string.copied))
-                }) { Text(stringResource(R.string.copy_link)) }
-            }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.done)) } },
-    )
 }

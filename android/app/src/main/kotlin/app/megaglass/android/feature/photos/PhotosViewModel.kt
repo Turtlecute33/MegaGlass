@@ -266,7 +266,10 @@ class AlbumViewModel(private val id: Long, private val isSystem: Boolean, system
         clearSelection()
     }
 
-    fun link(onLink: (String) -> Unit) = run { onLink(PhotosRepository.albumLink(id)) }
+    /** Counts the items that a link to the album has, but the album page does not show. */
+    fun countNotShown(onResult: (Int) -> Unit) = run {
+        onResult(if (graph.settings.current.showHidden) 0 else PhotosRepository.hiddenInAlbum(id))
+    }
 
     fun removeLink() = run {
         PhotosRepository.removeAlbumLink(id)
