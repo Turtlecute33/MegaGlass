@@ -319,7 +319,7 @@ class NodeActionsState internal constructor(
     internal fun setLabel(item: NodeItem, label: Int) = launch { nodes.setLabel(listOf(item.handle), label) }
 
     internal fun copyText(text: String) {
-        copySensitive(graph.context, text, expire = true)
+        copySensitive(graph.context, text)
         messenger.show(str(R.string.security_copied_secret))
     }
 

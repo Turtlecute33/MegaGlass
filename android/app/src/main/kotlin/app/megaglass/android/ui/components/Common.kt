@@ -327,21 +327,20 @@ fun UsageBar(fraction: Float, modifier: Modifier = Modifier, height: Dp = 12.dp)
 
 /**
  * Copies a secret (a link with its key, a recovery key); Android 13+ hides it in the clipboard preview.
- * With [expire] the clip is removed after [SECRET_CLIP_MS]. If the app is not in the foreground then,
+ * The clip is removed after [SECRET_CLIP_MS]. If the app is not in the foreground then,
  * the clipboard is cleared whatever it holds. A [ClearClipWorker] job also clears it when the process
  * stops before the delay ends (MEGAGLASS-SEC-005).
  */
-fun copySensitive(context: Context, text: String, expire: Boolean = false) {
+fun copySensitive(context: Context, text: String) {
     val app = context.applicationContext
     val clipboard = app.getSystemService(ClipboardManager::class.java)
     val id = UUID.randomUUID().toString()
     val clip = ClipData.newPlainText("MEGA", text)
     clip.description.extras = PersistableBundle().apply {
         putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
-        if (expire) putString(CLIP_ID, id)
+        putString(CLIP_ID, id)
     }
     clipboard.setPrimaryClip(clip)
-    if (!expire) return
     // One name for each clip: the Handler of one clip must not cancel the job of a later clip.
     val work = "clear-clip-$id"
     WorkManager.getInstance(app).enqueueUniqueWork(

@@ -696,7 +696,7 @@ fun TwoFactorSetupScreen() {
                         Gap(12)
                         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             OutlinedButton(onClick = {
-                                copySensitive(context, key, expire = true)
+                                copySensitive(context, key)
                                 graph.messenger.show(resources.getString(R.string.security_copied_secret))
                             }, modifier = Modifier.weight(1f)) {
                                 Text(stringResource(R.string.security_copy))
@@ -836,7 +836,7 @@ fun RecoveryKeyScreen() {
             Gap(24)
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 OutlinedButton(onClick = {
-                    copySensitive(context, k, expire = true)
+                    copySensitive(context, k)
                     scope.launch { markExported() }
                     graph.messenger.show(resources.getString(R.string.security_copied_secret))
                 }, modifier = Modifier.weight(1f).heightIn(min = 52.dp)) {
