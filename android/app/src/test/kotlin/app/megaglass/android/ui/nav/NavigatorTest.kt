@@ -11,7 +11,7 @@ class NavigatorTest {
 
     private fun navigator(start: Tab = Tab.HOME, onExit: (() -> Unit)? = null, saved: List<StackEntry> = emptyList()) = AppNavigator(
         start,
-        openOther = { item, _ -> openedOther += item.handle },
+        openOther = { item -> openedOther += item.handle },
         viewOther = { fail("No local file in these tests") },
         onExit = onExit,
         saved = saved,

@@ -170,11 +170,11 @@ class FileOpener(
      * Opens a cloud file in another app. An offline copy opens without a download
      * (MEGAGLASS-UX-003). With [node], a node of a public link, the main SDK instance downloads it.
      */
-    suspend fun open(handle: Long, name: String, size: Long, folderLink: Boolean = false, node: MegaNode? = null) {
+    suspend fun open(handle: Long, name: String, size: Long, node: MegaNode? = null) {
         val claimed = setOf(handle)
         claim(claimed)
         try {
-            localCopy(handle, name, size, account = !folderLink && node == null)?.let { copy ->
+            localCopy(handle, name, size, account = node == null)?.let { copy ->
                 release(claimed)
                 viewWhenUnlocked(copy)
                 return
@@ -182,7 +182,7 @@ class FileOpener(
             trimCopies()
             val target = cacheFile(handle, name)
             if (node != null) transfers.downloadPublicNodeTo(node, target, Purpose.OPEN)
-            else transfers.downloadTo(handle, target, Purpose.OPEN, folderLink)
+            else transfers.downloadTo(handle, target, Purpose.OPEN)
         } catch (e: Exception) {
             release(claimed)
             throw e

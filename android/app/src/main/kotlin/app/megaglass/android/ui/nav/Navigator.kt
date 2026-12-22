@@ -50,7 +50,7 @@ class AppNavigator(
      * Opens a cloud file that no viewer of the app shows, and [viewOther] a local file. They are
      * parameters, so that unit tests need no [AppGraph] (MEGAGLASS-UX-011).
      */
-    private val openOther: (item: NodeItem, folderLink: Boolean) -> Unit,
+    private val openOther: (item: NodeItem) -> Unit,
     private val viewOther: (File) -> Unit,
     /** Set for the offline-only stack (MEGAGLASS-UX-002): Back at its root calls it. */
     private val onExit: (() -> Unit)? = null,
@@ -60,9 +60,9 @@ class AppNavigator(
     /** The app navigator: [AppGraph.opener] opens the files in other apps and shows its errors. */
     constructor(graph: AppGraph, startTab: Tab, onExit: (() -> Unit)? = null, saved: List<StackEntry> = emptyList()) : this(
         startTab,
-        openOther = { item, folderLink ->
+        openOther = { item ->
             graph.scope.launch {
-                catching { graph.opener.open(item.handle, item.name, item.size, folderLink) }
+                catching { graph.opener.open(item.handle, item.name, item.size) }
                     .onFailure { graph.messenger.show(graph.context.resources.userMessage(it)) }
             }
         },
@@ -186,12 +186,12 @@ class AppNavigator(
     fun openNode(item: NodeItem, source: MediaSource, folderLink: Boolean = false) {
         when {
             item.isFolder -> navigate(Folder(item.handle))
+            !opensInApp(item.type, item.size) -> openOther(item)
             item.type == FileType.IMAGE -> navigate(ImageViewer(item.handle, source))
             item.type == FileType.VIDEO -> navigate(VideoPlayer(item.handle, folderLink))
             item.type == FileType.AUDIO -> navigate(AudioPlayer(item.handle, source))
             item.type == FileType.PDF -> navigate(PdfViewer(item.handle, folderLink = folderLink))
-            item.type.isEditableText() && item.size <= TEXT_EDITOR_LIMIT -> navigate(TextEditor(item.handle, folderLink = folderLink))
-            else -> openOther(item, folderLink)
+            else -> navigate(TextEditor(item.handle, folderLink = folderLink))
         }
     }
 
@@ -199,17 +199,23 @@ class AppNavigator(
     fun openLocal(file: File) {
         val type = FileType.of(file.name)
         when {
+            !opensInApp(type, file.length()) -> viewOther(file)
             type == FileType.IMAGE -> navigate(ImageViewer(-1, MediaSource.Local(file.absolutePath)))
             type == FileType.VIDEO -> navigate(VideoPlayer(-1, localPath = file.absolutePath))
             type == FileType.AUDIO -> navigate(AudioPlayer(-1, MediaSource.Local(file.absolutePath), localPath = file.absolutePath))
             type == FileType.PDF -> navigate(PdfViewer(-1, localPath = file.absolutePath))
-            type.isEditableText() && file.length() <= TEXT_EDITOR_LIMIT -> navigate(TextEditor(-1, localPath = file.absolutePath))
-            else -> viewOther(file)
+            else -> navigate(TextEditor(-1, localPath = file.absolutePath))
         }
     }
 
     companion object {
         const val TEXT_EDITOR_LIMIT = 5L * 1024 * 1024
+
+        /** True when the app has a viewer for the file. [openNode] and [openLocal] give the other files to another app. */
+        fun opensInApp(type: FileType, size: Long): Boolean = when (type) {
+            FileType.IMAGE, FileType.VIDEO, FileType.AUDIO, FileType.PDF -> true
+            else -> type.isEditableText() && size <= TEXT_EDITOR_LIMIT
+        }
     }
 }
 
