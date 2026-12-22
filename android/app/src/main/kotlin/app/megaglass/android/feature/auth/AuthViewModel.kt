@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import app.megaglass.android.MegaGlassApp
 import app.megaglass.android.R
 import app.megaglass.android.core.mega.MegaException
+import app.megaglass.android.core.mega.SessionState
 import app.megaglass.android.core.mega.TwoFactorRequired
 import app.megaglass.android.core.util.userMessage
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -37,6 +38,11 @@ class AuthViewModel : ViewModel() {
     private var pendingPassword: String? = null
     private var pendingName: String = ""
 
+    init {
+        // The passcode wipe also logs out while a login waits for its code.
+        viewModelScope.launch { session.state.collect { if (it == SessionState.Closing) reset() } }
+    }
+
     fun go(step: AuthStep) = _state.update { it.copy(step = step, error = null) }
 
     fun back(): Boolean {
@@ -55,7 +61,7 @@ class AuthViewModel : ViewModel() {
     fun login(email: String, password: String) = run {
         try {
             session.login(email, password)
-            loggedIn()
+            reset()
         } catch (_: TwoFactorRequired) {
             pendingPassword = password
             _state.update { it.copy(step = AuthStep.TWO_FACTOR, email = email) }
@@ -65,11 +71,11 @@ class AuthViewModel : ViewModel() {
     fun submitCode(code: String) = run {
         val password = pendingPassword ?: return@run go(AuthStep.LOGIN)
         session.login(_state.value.email, password, code)
-        loggedIn()
+        reset()
     }
 
     /** This model outlives the session: after a logout the screen starts again, without the old e-mail. */
-    private fun loggedIn() {
+    private fun reset() {
         pendingPassword = null
         pendingName = ""
         _state.value = AuthState()
