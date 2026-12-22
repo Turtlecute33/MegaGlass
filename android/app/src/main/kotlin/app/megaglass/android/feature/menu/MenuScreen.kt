@@ -60,6 +60,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
+import kotlinx.coroutines.flow.onSubscription
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -86,8 +87,8 @@ fun MenuScreen(vm: AccountViewModel = viewModel()) {
             unreadAlerts = alerts
             contactRequests = requests
         }
-        refresh()
-        merge(graph.mega.alerts, graph.mega.contactRequests).collect { refresh() }
+        // The first count comes after the subscription, so that no change is missed between the two.
+        merge(graph.mega.alerts, graph.mega.contactRequests.onSubscription { emit(Unit) }).collect { refresh() }
     }
 
     val filesRows = listOf(
