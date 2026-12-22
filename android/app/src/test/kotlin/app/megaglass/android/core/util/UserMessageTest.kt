@@ -33,6 +33,7 @@ class UserMessageTest {
             MegaError.API_ESSL to R.string.error_ssl,
             MegaError.API_EREAD to R.string.error_io,
             MegaError.API_EWRITE to R.string.error_io,
+            MegaError.LOCAL_ENOSPC to R.string.error_no_space,
         )
         for ((code, text) in expected) {
             assertEquals("code $code", text, errorText(sdk(code)))

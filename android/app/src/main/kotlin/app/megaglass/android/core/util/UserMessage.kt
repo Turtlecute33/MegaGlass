@@ -48,7 +48,7 @@ internal fun errorText(e: Throwable): Int? = when (e) {
     else -> null
 }
 
-/** The string for a MegaError.API_* code, or null for a code with no own text. */
+/** The string for a MegaError code, or null for a code with no own text. */
 @StringRes
 internal fun megaErrorText(code: Int): Int? = when (code) {
     MegaError.API_EOVERQUOTA, MegaError.API_EGOINGOVERQUOTA -> R.string.error_quota
@@ -59,6 +59,7 @@ internal fun megaErrorText(code: Int): Int? = when (code) {
     MegaError.API_EAGAIN, MegaError.API_ETEMPUNAVAIL -> R.string.error_network
     MegaError.API_ESSL -> R.string.error_ssl
     MegaError.API_EREAD, MegaError.API_EWRITE -> R.string.error_io
+    MegaError.LOCAL_ENOSPC -> R.string.error_no_space
     else -> null
 }
 
