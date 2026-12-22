@@ -36,6 +36,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularWavyProgressIndicator
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FloatingToolbarDefaults
@@ -66,7 +67,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -78,12 +78,12 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import app.megaglass.android.MegaGlassApp
 import app.megaglass.android.R
 import app.megaglass.android.core.mega.Crumb
-import app.megaglass.android.core.transfers.Purpose
 import app.megaglass.android.core.util.FileType
 import app.megaglass.android.core.util.Format
 import app.megaglass.android.feature.drive.Breadcrumbs
@@ -96,7 +96,9 @@ import app.megaglass.android.ui.components.IconAction
 import app.megaglass.android.ui.components.LoadingBox
 import app.megaglass.android.ui.components.NodeCollection
 import app.megaglass.android.ui.components.NoLearning
+import app.megaglass.android.ui.components.VideoBadge
 import app.megaglass.android.ui.components.rememberStorageAccess
+import app.megaglass.android.ui.nav.AppNavigator
 import app.megaglass.android.ui.nav.HideTransferPill
 import app.megaglass.android.ui.nav.LocalNavigator
 import app.megaglass.android.ui.nav.MediaSource
@@ -110,14 +112,27 @@ fun PublicLinkScreen(route: PublicLink) {
     val ui by vm.ui.collectAsStateWithLifecycle()
     val folder by vm.folder.collectAsStateWithLifecycle()
     val preparing by vm.preparing.collectAsStateWithLifecycle()
+    val ready by vm.ready.collectAsStateWithLifecycle()
+    val busy by vm.busy.collectAsStateWithLifecycle()
     val nav = LocalNavigator.current
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
     val storage = rememberStorageAccess()
     var picking by rememberSaveable { mutableStateOf(false) }
 
-    LaunchedEffect(vm) { vm.openLocal.collect { nav.openLocal(it) } }
+    // A viewer opens only in front of the user: not below the app lock or the folder picker.
+    LaunchedEffect(ready, picking) {
+        val file = ready
+        if (file == null || picking) return@LaunchedEffect
+        MegaGlassApp.graph.lock.awaitOpen(lifecycle)
+        vm.opened()
+        nav.openLocal(file)
+    }
 
     val inFolder = ui is LinkUi.FolderLink
     val selecting = inFolder && folder.selection.isNotEmpty()
+    // An empty album has nothing to download or import.
+    val hasItems = inFolder || (ui as? LinkUi.AlbumLink)?.items?.isNotEmpty() == true
+    val download = { storage.ensure { vm.download() } }
     BackHandler(enabled = inFolder && (selecting || folder.stack.isNotEmpty())) {
         if (selecting) vm.clearSelection() else vm.up()
     }
@@ -154,16 +169,14 @@ fun PublicLinkScreen(route: PublicLink) {
                     },
                     navigationIcon = { BackButton { if (inFolder && folder.stack.isNotEmpty()) vm.up() else nav.back() } },
                     actions = {
-                        if (ui is LinkUi.FolderLink || ui is LinkUi.AlbumLink) {
-                            IconAction(R.drawable.ic_download, stringResource(R.string.link_download_all), { storage.ensure { vm.download() } })
-                        }
+                        if (hasItems) IconAction(R.drawable.ic_download, stringResource(R.string.link_download_all), download, enabled = !busy)
                     },
                 )
             }
         },
         floatingActionButton = {
             AnimatedVisibility(
-                visible = (ui is LinkUi.FolderLink && !selecting) || ui is LinkUi.AlbumLink,
+                visible = hasItems && !selecting && !busy,
                 enter = scaleIn() + fadeIn(),
                 exit = scaleOut() + fadeOut(),
             ) {
@@ -201,15 +214,16 @@ fun PublicLinkScreen(route: PublicLink) {
                     icon = u.icon,
                     title = stringResource(R.string.link_unavailable),
                     message = u.message,
-                    actionLabel = stringResource(R.string.close),
-                    onAction = { nav.back() },
+                    actionLabel = stringResource(if (u.retry) R.string.retry else R.string.close),
+                    onAction = { if (u.retry) vm.open() else nav.back() },
                 )
                 is LinkUi.FileLink -> FileCard(
                     item = u.item,
                     vm = vm,
-                    preparing = u.item.id in preparing,
+                    progress = preparing[u.item.id],
+                    busy = busy,
                     onImport = { picking = true },
-                    onDownload = { storage.ensure { vm.download() } },
+                    onDownload = download,
                 )
                 is LinkUi.AlbumLink -> AlbumGrid(u, vm, preparing)
                 is LinkUi.FolderLink -> {
@@ -229,9 +243,9 @@ fun PublicLinkScreen(route: PublicLink) {
                                     when {
                                         selecting -> vm.toggle(item)
                                         item.isFolder -> vm.enter(item)
-                                        PublicLinkViewModel.opensInViewer(item) ->
-                                            nav.openNode(item, MediaSource.FolderLink(vm.currentParent() ?: item.parentHandle), folderLink = true)
-                                        else -> vm.openCached(item.handle, Purpose.OPEN)
+                                        AppNavigator.opensInApp(item.type, item.size) ->
+                                            nav.openNode(item, MediaSource.FolderLink(item.parentHandle), folderLink = true)
+                                        else -> vm.openOutside(item.handle)
                                     }
                                 },
                                 onLongClick = vm::toggle,
@@ -253,10 +267,10 @@ fun PublicLinkScreen(route: PublicLink) {
                             modifier = Modifier.navigationBarsPadding().padding(bottom = 16.dp),
                             colors = FloatingToolbarDefaults.vibrantFloatingToolbarColors(),
                         ) {
-                            IconButton(onClick = { storage.ensure { vm.download() } }) {
+                            IconButton(onClick = download, enabled = !busy) {
                                 Ic(R.drawable.ic_download, stringResource(R.string.action_download))
                             }
-                            IconButton(onClick = { picking = true }) {
+                            IconButton(onClick = { picking = true }, enabled = !busy) {
                                 Ic(R.drawable.ic_cloud_upload, stringResource(R.string.link_import))
                             }
                         }
@@ -266,7 +280,7 @@ fun PublicLinkScreen(route: PublicLink) {
         }
     }
 
-    if (picking) {
+    if (picking && (hasItems || ui is LinkUi.FileLink)) {
         FolderPickerDialog(
             title = stringResource(R.string.link_import_title),
             confirmLabel = stringResource(R.string.link_import_here),
@@ -360,8 +374,17 @@ private fun PublicImage(item: PublicItem, vm: PublicLinkViewModel, large: Boolea
 }
 
 @Composable
-private fun FileCard(item: PublicItem, vm: PublicLinkViewModel, preparing: Boolean, onImport: () -> Unit, onDownload: () -> Unit) {
-    val viewable = item.type in setOf(FileType.IMAGE, FileType.VIDEO, FileType.AUDIO, FileType.PDF, FileType.TEXT, FileType.CODE)
+private fun FileCard(
+    item: PublicItem,
+    vm: PublicLinkViewModel,
+    /** Of the download for a viewer, or null when there is none. */
+    progress: Float?,
+    busy: Boolean,
+    onImport: () -> Unit,
+    onDownload: () -> Unit,
+) {
+    val viewable = AppNavigator.opensInApp(item.type, item.size)
+    val open = { vm.openItem(item) }
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -372,12 +395,11 @@ private fun FileCard(item: PublicItem, vm: PublicLinkViewModel, preparing: Boole
                 item, vm, large = true,
                 modifier = Modifier.widthIn(max = 480.dp).fillMaxWidth().heightIn(max = 360.dp).aspectRatio(4f / 3f)
                     .clip(MaterialTheme.shapes.extraLarge)
-                    .clickable(enabled = !preparing) { vm.openCached(item.id, if (viewable) Purpose.PREVIEW else Purpose.OPEN) },
+                    .clickable(enabled = progress == null, onClick = open),
                 iconSize = 120.dp,
             )
-            if (item.type == FileType.VIDEO && item.hasImage) {
-                Ic(R.drawable.ic_play_circle_fill, null, Modifier.size(64.dp), Color.White)
-            }
+            if (progress != null) LoadingIndicator(Modifier.size(64.dp))
+            else if (item.type == FileType.VIDEO && item.hasImage) VideoBadge(64.dp)
         }
         Spacer(Modifier.height(24.dp))
         Text(item.name, style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center, maxLines = 3, overflow = TextOverflow.MiddleEllipsis)
@@ -389,30 +411,33 @@ private fun FileCard(item: PublicItem, vm: PublicLinkViewModel, preparing: Boole
         )
         Spacer(Modifier.height(28.dp))
         Column(Modifier.widthIn(max = 440.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Button(onClick = onImport, shapes = ButtonDefaults.shapes(), modifier = Modifier.fillMaxWidth().height(52.dp)) {
+            Button(onClick = onImport, enabled = !busy, shapes = ButtonDefaults.shapes(), modifier = Modifier.fillMaxWidth().height(52.dp)) {
                 Ic(R.drawable.ic_cloud_upload)
                 Spacer(Modifier.width(8.dp))
                 Text(stringResource(R.string.link_import))
             }
-            FilledTonalButton(onClick = onDownload, modifier = Modifier.fillMaxWidth().height(52.dp)) {
+            FilledTonalButton(onClick = onDownload, enabled = !busy, modifier = Modifier.fillMaxWidth().height(52.dp)) {
                 Ic(R.drawable.ic_download)
                 Spacer(Modifier.width(8.dp))
                 Text(stringResource(R.string.action_download))
             }
             OutlinedButton(
-                onClick = { vm.openCached(item.id, if (viewable) Purpose.PREVIEW else Purpose.OPEN) },
-                enabled = !preparing,
+                onClick = open,
+                enabled = progress == null,
                 modifier = Modifier.fillMaxWidth().height(52.dp),
             ) {
                 Ic(if (viewable) R.drawable.ic_visibility else R.drawable.ic_open_in_new)
                 Spacer(Modifier.width(8.dp))
                 Text(stringResource(if (viewable) R.string.link_view else R.string.action_open_with))
             }
-            AnimatedVisibility(preparing) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
-                    LinearWavyProgressIndicator(Modifier.fillMaxWidth())
-                    Spacer(Modifier.height(6.dp))
-                    Text(stringResource(R.string.link_preparing), style = MaterialTheme.typography.bodySmall)
+            AnimatedVisibility(progress != null) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        LinearWavyProgressIndicator(progress = { progress ?: 1f }, modifier = Modifier.fillMaxWidth())
+                        Spacer(Modifier.height(6.dp))
+                        Text(stringResource(R.string.link_preparing), style = MaterialTheme.typography.bodySmall)
+                    }
+                    IconAction(R.drawable.ic_close, stringResource(R.string.cancel), { vm.cancelView(item.id) })
                 }
             }
         }
@@ -430,7 +455,7 @@ private fun FileCard(item: PublicItem, vm: PublicLinkViewModel, preparing: Boole
 }
 
 @Composable
-private fun AlbumGrid(album: LinkUi.AlbumLink, vm: PublicLinkViewModel, preparing: Set<Long>) {
+private fun AlbumGrid(album: LinkUi.AlbumLink, vm: PublicLinkViewModel, preparing: Map<Long, Float>) {
     if (album.items.isEmpty()) {
         EmptyState(R.drawable.ic_photo_album, stringResource(R.string.link_album_empty))
         return
@@ -443,15 +468,16 @@ private fun AlbumGrid(album: LinkUi.AlbumLink, vm: PublicLinkViewModel, preparin
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         items(album.items, key = { it.id }) { item ->
+            val progress = preparing[item.id]
             Surface(shape = MaterialTheme.shapes.small, modifier = Modifier.aspectRatio(1f)) {
                 Box(contentAlignment = Alignment.Center) {
                     PublicImage(
                         item, vm, large = false,
-                        modifier = Modifier.fillMaxSize().semantics { contentDescription = item.name }.clickable { vm.openCached(item.id) },
+                        modifier = Modifier.fillMaxSize().semantics { contentDescription = item.name }.clickable { vm.openItem(item) },
                         iconSize = 48.dp,
                     )
-                    if (item.type == FileType.VIDEO) Ic(R.drawable.ic_play_circle_fill, null, Modifier.size(32.dp), Color.White)
-                    if (item.id in preparing) LoadingIndicator(Modifier.size(40.dp))
+                    if (progress != null) CircularWavyProgressIndicator(progress = { progress }, modifier = Modifier.size(40.dp))
+                    else if (item.type == FileType.VIDEO && item.hasImage) VideoBadge(32.dp)
                 }
             }
         }

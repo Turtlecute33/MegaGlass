@@ -1,12 +1,10 @@
 package app.megaglass.android.feature.links
 
-import app.megaglass.android.core.util.catching
-import app.megaglass.android.core.util.userMessage
-
 import androidx.annotation.DrawableRes
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import app.megaglass.android.AppGraph
 import app.megaglass.android.MegaGlassApp
 import app.megaglass.android.R
 import app.megaglass.android.core.mega.MegaException
@@ -15,45 +13,47 @@ import app.megaglass.android.core.mega.await
 import app.megaglass.android.core.mega.awaitResult
 import app.megaglass.android.core.mega.keepAlive
 import app.megaglass.android.core.mega.listOrder
-import app.megaglass.android.core.mega.sortedFor
 import app.megaglass.android.core.mega.showsUploaderImage
+import app.megaglass.android.core.mega.sortedFor
 import app.megaglass.android.core.mega.toItem
-import app.megaglass.android.core.storage.displayName
-import app.megaglass.android.core.storage.localFileName
 import app.megaglass.android.core.storage.VerifiedFiles
-import app.megaglass.android.core.storage.ensureDirectory
 import app.megaglass.android.core.storage.availableName
-import app.megaglass.android.core.storage.trimImageCache
+import app.megaglass.android.core.storage.displayName
+import app.megaglass.android.core.storage.ensureDirectory
+import app.megaglass.android.core.storage.localFileName
 import app.megaglass.android.core.transfers.Purpose
-import app.megaglass.android.core.transfers.TransferStatus
 import app.megaglass.android.core.util.FileType
+import app.megaglass.android.core.util.catching
+import app.megaglass.android.core.util.userMessage
+import app.megaglass.android.feature.viewer.PlaybackQueue
+import app.megaglass.android.feature.viewer.PlaybackService
 import app.megaglass.android.feature.viewer.PreviewCache
+import app.megaglass.android.ui.nav.AppNavigator
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 import nz.mega.sdk.MegaApiJava
 import nz.mega.sdk.MegaDownloadItemList
 import nz.mega.sdk.MegaError
 import nz.mega.sdk.MegaNode
-import nz.mega.sdk.MegaTransfer
 import java.io.File
+import java.io.IOException
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 
 /** A file of a public link (a file link or an album element), as the UI shows it. */
 @Immutable
@@ -72,7 +72,8 @@ sealed interface LinkUi {
     data class Fetching(val progress: Float?) : LinkUi
     data class NeedPassword(val wrong: Boolean) : LinkUi
     data class NeedKey(val wrong: Boolean) : LinkUi
-    data class Failed(val message: String, @DrawableRes val icon: Int) : LinkUi
+    /** [retry]: the same link can open later, for example when the network is back. */
+    data class Failed(val message: String, @DrawableRes val icon: Int, val retry: Boolean) : LinkUi
     data class FileLink(val item: PublicItem) : LinkUi
     data class FolderLink(val rootName: String) : LinkUi
     data class AlbumLink(val name: String, val items: List<PublicItem>) : LinkUi
@@ -86,13 +87,20 @@ data class FolderBrowse(
     val selection: Set<Long> = emptySet(),
 )
 
+/**
+ * One open link. The link stays open in the SDK, and its copies stay on the disk, until its screen
+ * has closed and no download, import or track of the audio queue needs them (see [onCleared]). A
+ * newer folder link or album takes the place of the older one at once: the SDK has one of each.
+ */
 class PublicLinkViewModel(rawUrl: String) : ViewModel() {
 
     private val graph = MegaGlassApp.graph
     private val api: MegaApiJava get() = graph.mega.api
     private val folderApi: MegaApiJava get() = graph.mega.folderApi
     private val res get() = graph.context.resources
-    private val cacheDir = File(graph.context.cacheDir, "links").apply { mkdirs() }
+    private val linksDir = File(graph.context.cacheDir, "links")
+    /** The copies of this screen only: the same link can be open two times. */
+    private val dir = File(linksDir, UUID.randomUUID().toString())
 
     private val _ui = MutableStateFlow<LinkUi>(LinkUi.Loading)
     val ui: StateFlow<LinkUi> = _ui.asStateFlow()
@@ -100,39 +108,55 @@ class PublicLinkViewModel(rawUrl: String) : ViewModel() {
     private val _folder = MutableStateFlow(FolderBrowse())
     val folder: StateFlow<FolderBrowse> = _folder.asStateFlow()
 
-    private val _preparing = MutableStateFlow<Set<Long>>(emptySet())
-    /** Items that are downloading into the cache before they open. */
-    val preparing: StateFlow<Set<Long>> = _preparing.asStateFlow()
+    private val _busy = MutableStateFlow(false)
+    /** A download starts, or an import runs. */
+    val busy: StateFlow<Boolean> = _busy.asStateFlow()
 
-    private val _openLocal = MutableSharedFlow<File>(extraBufferCapacity = 4)
-    /** A cached file that is ready to open in a viewer. */
-    val openLocal: SharedFlow<File> = _openLocal
+    private val _preparing = MutableStateFlow<Map<Long, Float>>(emptyMap())
+    /** Items that download into the cache before they open in a viewer, with their progress (0..1). */
+    val preparing: StateFlow<Map<Long, Float>> = _preparing.asStateFlow()
+
+    private val _ready = MutableStateFlow<File?>(null)
+    /** The copy that a viewer can open now, until the screen calls [opened]. */
+    val ready: StateFlow<File?> = _ready.asStateFlow()
 
     private var link: MegaLink = parseMegaLink(rawUrl)
     private var fileNode: MegaNode? = null
-    private val albumNodes = HashMap<Long, MegaNode>()
-    private var usedFolderApi = false
-    private var inAlbumPreview = false
-    private val imageLocks = HashMap<Long, Mutex>()
+    private var album: AlbumSession? = null
+    private var albumNodes: Map<Long, MegaNode> = emptyMap()
+    /** The value of Mega.folderOwner while this link has the folder session. */
+    private var folderOwner: Long? = null
+    private var rootHandle = MegaApiJava.INVALID_HANDLE
     private var openJob: Job? = null
     private var childrenJob: Job? = null
-    private var folderOwner: Long? = null
-    private var albumOwner: Long? = null
+    private val imageLocks = ConcurrentHashMap<String, Mutex>()
+    private val viewJobs = HashMap<Long, Job>()
+    /** The item of the last tap: of several downloads for a viewer, only this one opens. */
+    private var wanted: Long? = null
+    /** Destination and node of each copy of an import that failed in the middle. The next try skips them. */
+    private val imported: MutableSet<Pair<Long, Long>> = ConcurrentHashMap.newKeySet()
 
     init {
         open()
         viewModelScope.launch {
             graph.mega.folderOwner.collect { owner ->
-                if (folderOwner != null && folderOwner != owner) {
+                // A link that waits for its key, or that failed, does not use the session.
+                val usesFolder = when (_ui.value) {
+                    LinkUi.Loading, is LinkUi.Fetching, is LinkUi.FolderLink -> folderOwner != null
+                    else -> false
+                }
+                if (usesFolder && folderOwner != owner) {
                     openJob?.cancel()
                     childrenJob?.cancel()
-                    fail("Another folder link is open. Reopen this link to continue.", R.drawable.ic_link_off)
+                    _folder.value = FolderBrowse()
+                    fail("Another folder link is open. Reopen this link to continue.", R.drawable.ic_link_off, retry = true)
                 }
             }
         }
     }
 
-    private fun open() {
+    /** Opens the link, also again after an error. */
+    fun open() {
         openJob?.cancel()
         openJob = viewModelScope.launch {
             _ui.value = LinkUi.Loading
@@ -146,15 +170,17 @@ class PublicLinkViewModel(rawUrl: String) : ViewModel() {
 
     fun submitPassword(password: String) = viewModelScope.launch {
         _ui.value = LinkUi.Loading
-        val result = catching { api.awaitResult { decryptPasswordProtectedLink(link.url, password, it) } }
+        val (code, request) = catching { api.awaitResult { decryptPasswordProtectedLink(link.url, password, it) } }
             .getOrElse { handle(it); return@launch }
-        val (code, request) = result
-        if (code != MegaError.API_OK || request.text.isNullOrBlank()) {
-            _ui.value = LinkUi.NeedPassword(wrong = true)
-            return@launch
+        when {
+            code == MegaError.API_OK && !request.text.isNullOrBlank() -> {
+                link = parseMegaLink(request.text)
+                open()
+            }
+            code == MegaError.API_EKEY -> _ui.value = LinkUi.NeedPassword(wrong = true)
+            // The link is cut or damaged: no password opens it.
+            else -> fail(res.getString(R.string.link_error_invalid), R.drawable.ic_link_off)
         }
-        link = parseMegaLink(request.text)
-        open()
     }
 
     fun submitKey(key: String) {
@@ -162,8 +188,8 @@ class PublicLinkViewModel(rawUrl: String) : ViewModel() {
         open()
     }
 
-    private fun fail(message: String, @DrawableRes icon: Int) {
-        _ui.value = LinkUi.Failed(message, icon)
+    private fun fail(message: String, @DrawableRes icon: Int, retry: Boolean = false) {
+        _ui.value = LinkUi.Failed(message, icon, retry)
     }
 
     /** Maps link errors to text; wrong keys ask for the key again. */
@@ -175,7 +201,7 @@ class PublicLinkViewModel(rawUrl: String) : ViewModel() {
             MegaError.API_EBLOCKED -> fail(res.getString(R.string.link_error_taken_down), R.drawable.ic_block)
             MegaError.API_ENOENT, MegaError.API_EEXPIRED -> fail(res.getString(R.string.link_error_not_found), R.drawable.ic_link_off)
             MegaError.API_EARGS -> fail(res.getString(R.string.link_error_invalid), R.drawable.ic_link_off)
-            else -> fail(res.userMessage(e), R.drawable.ic_cloud_off)
+            else -> fail(res.userMessage(e), R.drawable.ic_cloud_off, retry = true)
         }
     }
 
@@ -191,7 +217,7 @@ class PublicLinkViewModel(rawUrl: String) : ViewModel() {
     }
 
     private suspend fun loadFile(l: MegaLink.File) {
-        val request = api.await { getPublicNode(l.url, it) }
+        val request = answered(ANSWER_MS) { api.await { getPublicNode(l.url, it) } }
         val node = request.publicMegaNode
         if (request.flag || node == null) {
             _ui.value = LinkUi.NeedKey(wrong = true)
@@ -205,74 +231,87 @@ class PublicLinkViewModel(rawUrl: String) : ViewModel() {
         _ui.value = LinkUi.FileLink(node.toPublicItem(node.handle))
     }
 
-    private suspend fun loadFolder(l: MegaLink.Folder) = graph.mega.folderSessionLock.withLock {
-        usedFolderApi = true
-        folderOwner = graph.mega.folderOwner.value + 1
-        graph.mega.folderOwner.value = folderOwner!!
-        if (folderApi.isLoggedIn != 0) {
-            val closed = withTimeoutOrNull(15_000L) { folderApi.await { localLogout(it) }; true }
-            if (closed != true) throw java.io.IOException("Could not close the previous folder link")
-        }
-        // Files of an earlier link, also from before a process stop.
-        withContext(Dispatchers.IO) { graph.mega.clearFolderCache() }
-        _ui.value = LinkUi.Fetching(null)
-        folderApi.await { loginToFolder(l.url, it) }
-        folderApi.await(onUpdate = { r ->
-            if (r.totalBytes > 0) _ui.value = LinkUi.Fetching(r.transferredBytes.toFloat() / r.totalBytes)
-        }) { fetchNodes(it) }
-        val root = withContext(Dispatchers.IO) { folderApi.rootNode }
-        if (root == null || !root.isNodeKeyDecrypted) {
-            _ui.value = LinkUi.NeedKey(wrong = true)
-            return@withLock
-        }
-        // Start in the sub-folder of the link, or in the folder that holds the linked file.
-        val start = withContext(Dispatchers.IO) {
-            val sub = (l.subFolder ?: l.subFile)?.let { folderApi.getNodeByHandle(MegaApiJava.base64ToHandle(it)) }
-            val target = when {
-                sub == null -> null
-                sub.isFolder -> sub
-                else -> folderApi.getParentNode(sub)
+    private suspend fun loadFolder(l: MegaLink.Folder) {
+        // Before the lock: the link that has it sees the new owner and stops its load.
+        val owner = graph.mega.folderOwner.updateAndGet { it + 1 }
+        folderOwner = owner
+        graph.mega.folderSessionLock.withLock {
+            // Another link or a logout came while this one waited.
+            if (graph.mega.folderOwner.value != owner) return
+            // Music from the folder link that ends now.
+            if (PlaybackQueue.any { it.folderLink }) PlaybackService.stop(graph.context)
+            if (!graph.mega.endFolderSession()) throw IOException("Could not close the previous folder link")
+            // The first use starts the SDK instance.
+            withContext(Dispatchers.IO) { graph.mega.folderApi }
+            _ui.value = LinkUi.Fetching(null)
+            folderApi.await { loginToFolder(l.url, it) }
+            answered(FETCH_STALL_MS) { progress ->
+                folderApi.await(onUpdate = { r ->
+                    progress()
+                    if (r.totalBytes > 0) _ui.value = LinkUi.Fetching(r.transferredBytes.toFloat() / r.totalBytes)
+                }) { fetchNodes(it) }
             }
-            generateSequence(target) { folderApi.getParentNode(it) }
-                .takeWhile { it.handle != root.handle }
-                .map { it.toItem(folderApi, withCounts = false) }
-                .toList()
-                .reversed()
+            val root = withContext(Dispatchers.IO) { folderApi.rootNode }
+            if (root == null || !root.isNodeKeyDecrypted) {
+                _ui.value = LinkUi.NeedKey(wrong = true)
+                return
+            }
+            // Start in the sub-folder of the link, or in the folder that holds the linked file.
+            val start = withContext(Dispatchers.IO) {
+                val sub = l.sub?.let { folderApi.getNodeByHandle(MegaApiJava.base64ToHandle(it)) }
+                val target = when {
+                    sub == null -> null
+                    sub.isFolder -> sub
+                    else -> folderApi.getParentNode(sub)
+                }
+                generateSequence(target) { folderApi.getParentNode(it) }
+                    .takeWhile { it.handle != root.handle }
+                    .map { it.toItem(folderApi, withCounts = false) }
+                    .toList()
+                    .reversed()
+            }
+            rootHandle = root.handle
+            _folder.value = FolderBrowse(stack = start)
+            _ui.value = LinkUi.FolderLink(displayName(root.name.orEmpty()))
+            loadChildren()
         }
-        _folder.value = FolderBrowse(stack = start)
-        _ui.value = LinkUi.FolderLink(displayName(root.name.orEmpty()))
-        loadChildren()
     }
 
-    private suspend fun loadAlbum(l: MegaLink.Album) = graph.mega.publicSetLock.withLock {
-        albumOwner = ++graph.mega.publicSetOwner
-        val request = api.await { fetchPublicSet(l.url, it) }
-        inAlbumPreview = true
-        // The set and its elements belong to the request: read them before it can be collected.
-        val (setName, ids) = request.keepAlive { r ->
-            val elements = r.megaSetElementList
-            r.megaSet?.name().orEmpty() to (0 until (elements?.size() ?: 0L)).map { elements!!.get(it).id() }
-        }
-        val gate = Semaphore(6)
-        val nodes = coroutineScope {
-            ids.map { eid ->
-                async {
-                    gate.withPermit {
-                        catching { api.await { getPreviewElementNode(eid, it) }.publicMegaNode }.getOrNull()?.let { eid to it }
-                    }
+    private suspend fun loadAlbum(l: MegaLink.Album) {
+        val session = AlbumSession(graph.mega, l.url).also { album = it }
+        val (name, nodes) = session.open { request ->
+            withContext(Dispatchers.IO) {
+                // The set and its elements belong to the request: read them before it can be collected.
+                val (setName, ids) = request.keepAlive { r ->
+                    val elements = r.megaSetElementList
+                    r.megaSet?.name().orEmpty() to (0 until (elements?.size() ?: 0L)).map { elements!!.get(it).id() }
                 }
-            }.awaitAll().filterNotNull()
+                val gate = Semaphore(6)
+                val found = coroutineScope {
+                    ids.map { eid ->
+                        async {
+                            gate.withPermit {
+                                catching { api.await { getPreviewElementNode(eid, it) }.publicMegaNode }.getOrNull()?.let { eid to it }
+                            }
+                        }
+                    }.awaitAll().filterNotNull()
+                }
+                // A file that is in the album more than one time shows one time, as in an own album.
+                setName to found.distinctBy { it.second.handle }
+            }
         }
-        nodes.forEach { (eid, node) -> albumNodes[eid] = node }
-        _ui.value = LinkUi.AlbumLink(displayName(setName), nodes.map { (eid, node) -> node.toPublicItem(eid) })
+        val items = withContext(Dispatchers.IO) { nodes.map { (eid, node) -> node.toPublicItem(eid) } }
+        albumNodes = nodes.toMap()
+        _ui.value = LinkUi.AlbumLink(displayName(name), items)
     }
 
     /** A stranger chooses the name and the images of a link. */
     private fun MegaNode.toPublicItem(id: Long): PublicItem {
-        val type = FileType.of(name.orEmpty(), isFolder)
+        val nodeName = displayName(name.orEmpty())
+        val type = FileType.of(nodeName, isFolder)
         return PublicItem(
             id = id,
-            name = displayName(name.orEmpty()),
+            name = nodeName,
             size = size,
             type = type,
             modified = modificationTime,
@@ -280,20 +319,36 @@ class PublicLinkViewModel(rawUrl: String) : ViewModel() {
         )
     }
 
+    /** The node of a file link or of an album element. */
+    private fun publicNode(id: Long): MegaNode? = when (_ui.value) {
+        is LinkUi.FileLink -> fileNode
+        is LinkUi.AlbumLink -> albumNodes[id]
+        else -> null
+    }
+
     // Folder link browsing
 
-    fun currentParent(): Long? = _folder.value.stack.lastOrNull()?.handle ?: folderApi.rootNode?.handle
+    private fun currentParent(): Long = _folder.value.stack.lastOrNull()?.handle ?: rootHandle
 
     private fun loadChildren() {
         childrenJob?.cancel()
         childrenJob = viewModelScope.launch {
-        val parentHandle = currentParent() ?: return@launch
-        val order = graph.settings.current.sortOrder
-        val items = withContext(Dispatchers.IO) {
-            val parent = folderApi.getNodeByHandle(parentHandle) ?: return@withContext emptyList()
-            folderApi.getChildren(parent, order.listOrder).map { it.toItem(folderApi) }.sortedFor(order)
-        }
-        if (currentParent() == parentHandle) _folder.update { it.copy(items = items, selection = emptySet()) }
+            val parentHandle = currentParent()
+            val order = graph.settings.current.sortOrder
+            val items = withContext(Dispatchers.IO) {
+                folderApi.getNodeByHandle(parentHandle)?.let { parent ->
+                    folderApi.getChildren(parent, order.listOrder).map { ensureActive(); it.toItem(folderApi) }.sortedFor(order)
+                }
+            }
+            when {
+                items != null -> _folder.update { it.copy(items = items, selection = emptySet()) }
+                // The owner removed the open folder, or the whole folder of the link.
+                _folder.value.stack.isEmpty() -> fail(res.getString(R.string.link_error_not_found), R.drawable.ic_link_off)
+                else -> {
+                    graph.messenger.show(res.getString(R.string.error_not_found))
+                    up()
+                }
+            }
         }
     }
 
@@ -302,13 +357,8 @@ class PublicLinkViewModel(rawUrl: String) : ViewModel() {
         loadChildren()
     }
 
-    /** Returns false at the root of the link. */
-    fun up(): Boolean {
-        if (_folder.value.stack.isEmpty()) return false
-        _folder.update { it.copy(stack = it.stack.dropLast(1), items = null, selection = emptySet()) }
-        loadChildren()
-        return true
-    }
+    /** Only below the root of the link. */
+    fun up() = goTo(_folder.value.stack.size - 1)
 
     fun goTo(depth: Int) {
         _folder.update { it.copy(stack = it.stack.take(depth), items = null, selection = emptySet()) }
@@ -323,103 +373,151 @@ class PublicLinkViewModel(rawUrl: String) : ViewModel() {
 
     fun clearSelection() = _folder.update { it.copy(selection = emptySet()) }
 
-    /** Selected items, or the open folder when nothing is selected. */
-    private fun folderTargets(): List<MegaNode> {
-        check(folderOwner == graph.mega.folderOwner.value) { "Reopen this folder link before continuing" }
-        val selection = _folder.value.selection
-        return if (selection.isEmpty()) {
-            listOfNotNull(currentParent()?.let { folderApi.getNodeByHandle(it) })
-        } else {
-            selection.mapNotNull { folderApi.getNodeByHandle(it) }
+    /** The selected items, or the open folder when nothing is selected. */
+    private fun folderTargets(): Set<Long> = _folder.value.selection.ifEmpty { setOf(currentParent()) }
+
+    /** After an action on [targets]. A selection that the user made since then stays. */
+    private fun deselect(targets: Set<Long>) = _folder.update { it.copy(selection = it.selection - targets) }
+
+    /** Runs [block] with the nodes of [targets]. The folder link does not close before it ends. */
+    private suspend fun withFolderNodes(targets: Set<Long>, block: (List<MegaNode>) -> Unit) = graph.mega.folderSessionLock.withLock {
+        withContext(Dispatchers.IO) {
+            checkFolder()
+            block(targets.map { folderApi.getNodeByHandle(it) ?: throw MegaException(MegaError.API_ENOENT, "Item not found") })
         }
     }
 
+    private fun checkFolder() =
+        check(folderOwner == graph.mega.folderOwner.value) { "Reopen this folder link before continuing" }
+
     // Actions
 
-    /** In the app scope: the copies continue, and the result shows, when the user leaves the screen. */
-    fun importTo(target: Long) = graph.scope.launch(Dispatchers.Main) {
-        catching {
-            val parent = withContext(Dispatchers.IO) { api.getNodeByHandle(target) }
-                ?: throw MegaException(MegaError.API_ENOENT, "The destination folder is no longer available")
-            when (val ui = _ui.value) {
-                is LinkUi.FileLink -> {
-                    // The import keeps the name of the node, not the name on screen.
-                    val name = fileNode?.name ?: ui.item.name
-                    if (withContext(Dispatchers.IO) { api.getChildNode(parent, name) } != null) {
-                        throw MegaException(MegaError.API_EEXIST, "The destination already contains an item named ${ui.item.name}")
-                    }
-                    api.await { importFileLink(link.url, parent, it) }
-                }
-                is LinkUi.FolderLink -> {
-                    val nodes = withContext(Dispatchers.IO) { folderTargets().map { folderApi.authorizeNode(it)
-                        ?: throw MegaException(MegaError.API_EACCESS, "Cannot import this linked item") } }
-                    graph.nodes.copyNodes(nodes, parent)
-                    clearSelection()
-                }
-                is LinkUi.AlbumLink -> {
-                    val nodes = ui.items.mapNotNull { albumNodes[it.id] }
-                    graph.nodes.copyNodes(nodes, parent)
-                }
-                else -> return@catching
+    /**
+     * Runs a download or an import in the app scope: it goes on, and its result shows, when the user
+     * leaves the screen. One at a time: a second tap must not download or copy the same items again.
+     */
+    private fun act(block: suspend () -> Unit) {
+        if (!_busy.compareAndSet(false, true)) return
+        val release = album?.hold()
+        graph.scope.launch(Dispatchers.Main) {
+            try {
+                catching { block() }.onFailure { graph.messenger.show(actionError(it)) }
+            } finally {
+                release?.invoke()
+                _busy.value = false
             }
-            graph.messenger.show(res.getString(R.string.link_imported))
-        }.onFailure { graph.messenger.show(importError(it)) }
+        }
     }
 
-    private fun importError(e: Throwable): String = when ((e as? MegaException)?.code) {
+    private fun actionError(e: Throwable): String = when ((e as? MegaException)?.code) {
         MegaError.API_EOVERQUOTA -> res.getString(R.string.link_error_quota)
         else -> res.userMessage(e)
     }
 
-    /** Downloads into the download folder. The main SDK instance runs it, so it shows in Transfers. */
-    fun download() = viewModelScope.launch { catching {
-        val dir = graph.files.downloadDir(graph.settings.current)
-        val count = withContext(Dispatchers.IO) {
-            val items = MegaDownloadItemList.createInstance()
-            // The files get safe names on disk: the person who shared them chose the names.
-            when (val ui = _ui.value) {
-                is LinkUi.FileLink -> fileNode?.let { items.add(it, dir.absolutePath + File.separator, localFileName(it.name ?: "file"), Purpose.DOWNLOAD) }
-                is LinkUi.AlbumLink -> {
-                    // A file with the album name gets a numbered folder; an existing album folder is used again.
-                    val name = availableName(safeName(ui.name.ifBlank { "Album" }), folder = true) { File(dir, it).isFile }
-                    val albumDir = File(dir, name).ensureDirectory()
-                    ui.items.mapNotNull { albumNodes[it.id] }
-                        .forEach { items.add(it, albumDir.absolutePath + File.separator, localFileName(it.name ?: "file"), Purpose.DOWNLOAD) }
+    fun importTo(target: Long) {
+        val ui = _ui.value
+        val targets = folderTargets()
+        act {
+            val linked = ArrayList<MegaNode>()
+            // First: authorized nodes stay valid when the folder link closes.
+            if (ui is LinkUi.FolderLink) withFolderNodes(targets) { nodes ->
+                nodes.mapTo(linked) {
+                    folderApi.authorizeNode(it) ?: throw MegaException(MegaError.API_EACCESS, "Cannot import this linked item")
                 }
-                is LinkUi.FolderLink -> folderTargets().forEach { addTree(it, dir, items) }
-                else -> Unit
             }
-            if (items.size() > 0) {
-                api.startDownloadBatch(
-                    items, null,
-                    MegaTransfer.COLLISION_CHECK_FINGERPRINT,
-                    MegaTransfer.COLLISION_RESOLUTION_NEW_WITH_N,
-                    null,
-                )
+            val parent = withContext(Dispatchers.IO) { api.getNodeByHandle(target) }
+                ?: throw MegaException(MegaError.API_ENOENT, "The destination folder is no longer available")
+            when (ui) {
+                is LinkUi.FileLink -> importFile(ui.item, parent)
+                is LinkUi.FolderLink -> {
+                    copy(linked, parent)
+                    deselect(targets)
+                }
+                is LinkUi.AlbumLink -> {
+                    album?.claim()
+                    copy(ui.items.mapNotNull { albumNodes[it.id] }, parent)
+                }
+                else -> return@act
             }
-            items.size()
+            graph.messenger.show(res.getString(R.string.link_imported))
         }
-        if (count > 0) {
-            graph.transfers.onActive?.invoke()
-            clearSelection()
-            graph.messenger.show(res.getQuantityString(R.plurals.download_started, count, count))
+    }
+
+    private suspend fun importFile(item: PublicItem, parent: MegaNode) {
+        // The import keeps the name of the node, not the name on screen.
+        val name = fileNode?.name ?: item.name
+        if (withContext(Dispatchers.IO) { api.getChildNode(parent, name) } != null) {
+            throw MegaException(MegaError.API_EEXIST, "The destination already contains an item named ${item.name}")
         }
-    }.onFailure { graph.messenger.show(res.userMessage(it)) } }
+        api.await { importFileLink(link.url, parent, it) }
+    }
+
+    private suspend fun copy(nodes: List<MegaNode>, parent: MegaNode) {
+        val left = nodes.filter { parent.handle to it.handle !in imported }
+        graph.nodes.copyNodes(left, parent) { imported += parent.handle to it.handle }
+        imported.clear()
+    }
+
+    /** Downloads into the download folder. The main SDK instance runs it, so it shows in Transfers. */
+    fun download() {
+        val ui = _ui.value
+        val targets = folderTargets()
+        act {
+            val items = MegaDownloadItemList.createInstance()
+            withContext(Dispatchers.IO) {
+                val out = graph.files.downloadDir(graph.settings.current)
+                when (ui) {
+                    is LinkUi.FileLink -> fileNode?.let { items.addFile(it, out) }
+                    is LinkUi.AlbumLink -> {
+                        // A file with the album name gets a numbered folder; an existing album folder is used again.
+                        val name = availableName(safeName(ui.name.ifBlank { "Album" }), folder = true) { File(out, it).isFile }
+                        val albumDir = File(out, name).ensureDirectory()
+                        ui.items.mapNotNull { albumNodes[it.id] }.forEach { items.addFile(it, albumDir) }
+                    }
+                    is LinkUi.FolderLink -> withFolderNodes(targets) { nodes -> nodes.forEach { items.addTree(it, out) } }
+                    else -> Unit
+                }
+                if (items.size() > 0) start(items)
+            }
+            deselect(targets)
+            val count = items.size()
+            graph.messenger.show(
+                if (count > 0) res.getQuantityString(R.plurals.download_started, count, count) else res.getString(R.string.empty_folder_title),
+            )
+        }
+    }
+
+    /** An album stays open until its last file has ended: the SDK asks for the address of a file only when its turn comes. */
+    private suspend fun start(items: MegaDownloadItemList) {
+        val release = album?.hold()
+        try {
+            album?.claim()
+            graph.transfers.downloadPublic(items, release)
+        } catch (e: Exception) {
+            release?.invoke()
+            throw e
+        }
+    }
+
+    /** The file gets a safe name on disk: the person who shared it chose the name. */
+    private fun MegaDownloadItemList.addFile(node: MegaNode, dir: File) =
+        add(node, dir.absolutePath + File.separator, localFileName(node.name ?: "file"), Purpose.DOWNLOAD)
 
     /** Adds the files under [node] with their folder structure; each file is authorized for the main instance. */
-    private fun addTree(node: MegaNode, dir: File, out: MegaDownloadItemList) {
+    private fun MegaDownloadItemList.addTree(node: MegaNode, dir: File) {
         val queue = java.util.ArrayDeque<Pair<MegaNode, File>>()
         queue.add(node to dir)
         while (queue.isNotEmpty()) {
+            // A new link or a logout waits for this walk.
+            checkFolder()
             val (current, parent) = queue.removeFirst()
             if (current.isFile) {
-                val authorized = folderApi.authorizeNode(current) ?: throw java.io.IOException("Cannot access linked file")
-                out.add(authorized, parent.absolutePath + File.separator, localFileName(current.name ?: "file"), Purpose.DOWNLOAD)
+                addFile(folderApi.authorizeNode(current) ?: throw IOException("Cannot access linked file"), parent)
                 continue
             }
             val name = safeName(current.name.orEmpty().ifBlank { "Folder" })
             val sub = File(parent, availableName(name, folder = true) { File(parent, it).exists() })
-            if (!sub.canonicalPath.startsWith(parent.canonicalPath + File.separator)) throw java.io.IOException("Invalid linked folder path")
+            if (!sub.canonicalPath.startsWith(parent.canonicalPath + File.separator)) throw IOException("Invalid linked folder path")
             sub.ensureDirectory()
             folderApi.getChildren(current).forEach { queue.add(it to sub) }
         }
@@ -427,63 +525,71 @@ class PublicLinkViewModel(rawUrl: String) : ViewModel() {
 
     private fun safeName(name: String) = localFileName(name).replace(Regex("[:*?\"<>|]"), "_")
 
-    /**
-     * Downloads a file into the cache and emits it on [openLocal], for viewers that read local files.
-     * [id] is the node handle (file and folder links) or the element id (albums).
-     */
-    fun openCached(id: Long, purpose: String = Purpose.PREVIEW) = viewModelScope.launch {
-        if (id in _preparing.value) return@launch
-        val node = when (_ui.value) {
-            is LinkUi.FileLink -> fileNode
-            is LinkUi.AlbumLink -> albumNodes[id]
-            is LinkUi.FolderLink -> withContext(Dispatchers.IO) { folderApi.getNodeByHandle(id)?.let { folderApi.authorizeNode(it) } }
-            else -> null
-        } ?: return@launch
-        // Before a new copy, the oldest copies over the size limit go (MEGAGLASS-PERF-012).
-        if (purpose == Purpose.OPEN) graph.opener.trimCopies()
-        else if (_preparing.value.isEmpty()) withContext(Dispatchers.IO) { trimImageCache(cacheDir, PreviewCache.BUDGET) }
-        val dir = File(if (purpose == Purpose.OPEN) graph.files.openDir else cacheDir, MegaApiJava.handleToBase64(node.handle))
-        val target = File(dir, localFileName(node.name.orEmpty()))
-        if (withContext(Dispatchers.IO) { VerifiedFiles.contains(target, node.size) }) {
-            if (purpose == Purpose.OPEN) graph.opener.view(target) else _openLocal.tryEmit(target)
-            return@launch
-        }
-        dir.mkdirs()
-        _preparing.update { it + id }
-        val done = launch(start = CoroutineStart.UNDISPATCHED) {
-            val item = graph.transfers.completed.first { t -> t.localPath == target.absolutePath && t.purpose == purpose }
-            _preparing.update { it - id }
-            if (item.status == TransferStatus.COMPLETED) {
-                if (purpose == Purpose.OPEN) graph.opener.viewWhenUnlocked(target) else _openLocal.tryEmit(target)
-            } else {
-                graph.messenger.show(item.error ?: res.getString(R.string.error_title))
+    /** Opens the file of a file link or an album element: in a viewer of the app, or in another app. */
+    fun openItem(item: PublicItem) = if (AppNavigator.opensInApp(item.type, item.size)) view(item.id) else openOutside(item.id)
+
+    /** Downloads the item into the cache and gives it to [ready]. */
+    private fun view(id: Long) {
+        wanted = id
+        val node = publicNode(id) ?: return
+        if (id in _preparing.value) return
+        _preparing.update { it + (id to 0f) }
+        viewJobs[id] = viewModelScope.launch {
+            try {
+                catching {
+                    val target = File(File(dir, MegaApiJava.handleToBase64(node.handle)), localFileName(node.name.orEmpty()))
+                    if (!withContext(Dispatchers.IO) { VerifiedFiles.contains(target, node.size) }) album?.claim()
+                    val file = PreviewCache.fetchPublic(node, target, linksDir) { p ->
+                        _preparing.update { if (id in it) it + (id to p) else it }
+                    }
+                    if (wanted == id) _ready.value = file
+                }.onFailure { graph.messenger.show(res.userMessage(it)) }
+            } finally {
+                _preparing.update { it - id }
             }
         }
-        try {
-            graph.transfers.downloadPublicNodeTo(node, target, purpose)
-        } catch (e: Exception) {
-            done.cancel()
-            _preparing.update { it - id }
-            if (e is kotlinx.coroutines.CancellationException) throw e
-            graph.messenger.show(res.userMessage(e))
+    }
+
+    fun cancelView(id: Long) {
+        viewJobs[id]?.cancel()
+    }
+
+    fun opened() {
+        _ready.value = null
+    }
+
+    /**
+     * Opens an item in another app. In the app scope: it also opens when the user left the link before
+     * the download ended. [id] is the node handle (file and folder links) or the element id (albums).
+     */
+    fun openOutside(id: Long) {
+        val inFolder = _ui.value is LinkUi.FolderLink
+        graph.scope.launch(Dispatchers.Main) {
+            catching {
+                val node = if (inFolder) withContext(Dispatchers.IO) { folderApi.getNodeByHandle(id)?.let(folderApi::authorizeNode) } else publicNode(id)
+                if (node == null) {
+                    graph.messenger.show(res.getString(R.string.error_not_found))
+                    if (inFolder) loadChildren()
+                    return@launch
+                }
+                album?.claim()
+                graph.opener.open(node.handle, node.name.orEmpty(), node.size, node)
+            }.onFailure { graph.messenger.show(res.userMessage(it)) }
         }
     }
 
     /** Thumbnail (or preview when [large]) of a file or album element, cached on disk. */
-    suspend fun image(id: Long, large: Boolean): File? {
-        val node = when (_ui.value) {
-            is LinkUi.FileLink -> fileNode
-            is LinkUi.AlbumLink -> albumNodes[id]
-            else -> null
-        } ?: return null
+    suspend fun image(id: Long, large: Boolean): File? = withContext(Dispatchers.IO) {
+        val node = publicNode(id) ?: return@withContext null
         val usePreview = large && node.hasPreview() || !node.hasThumbnail()
-        if (usePreview && !node.hasPreview()) return null
-        val file = File(cacheDir, MegaApiJava.handleToBase64(node.handle) + if (usePreview) ".p.jpg" else ".t.jpg")
-        val lock = synchronized(imageLocks) { imageLocks.getOrPut(id * 2 + if (usePreview) 1 else 0) { Mutex() } }
-        return lock.withLock {
-            if (file.length() > 0) return@withLock file
-            val tmp = File(cacheDir, file.name + ".part")
+        if (usePreview && !node.hasPreview()) return@withContext null
+        val file = File(dir, MegaApiJava.handleToBase64(node.handle) + if (usePreview) ".p.jpg" else ".t.jpg")
+        imageLocks.computeIfAbsent(file.name) { Mutex() }.withLock {
+            if (file.length() > 0) return@withContext file
+            val tmp = File(dir, file.name + ".part")
             val ok = catching {
+                // Clear cache can have deleted the folder.
+                dir.ensureDirectory()
                 if (usePreview) api.await { getPreview(node, tmp.absolutePath, it) }
                 else api.await { getThumbnail(node, tmp.absolutePath, it) }
             }.isSuccess
@@ -491,39 +597,24 @@ class PublicLinkViewModel(rawUrl: String) : ViewModel() {
         }
     }
 
-    override fun onCleared() {
-        // The decrypted previews and thumbnails of a file or album link must not stay after it
-        // closes (folder links: clearFolderCache below).
-        val copies = (listOfNotNull(fileNode) + albumNodes.values).map { MegaApiJava.handleToBase64(it.handle) }
-        if (copies.isNotEmpty()) graph.scope.launch(Dispatchers.IO) {
-            copies.forEach { name ->
-                File(cacheDir, name).deleteRecursively()
-                File(cacheDir, "$name.t.jpg").delete()
-                File(cacheDir, "$name.p.jpg").delete()
-            }
-        }
-        if (usedFolderApi) graph.scope.launch {
-            graph.mega.folderSessionLock.withLock {
-                if (folderOwner == graph.mega.folderOwner.value) {
-                    withTimeoutOrNull(15_000L) { catching { folderApi.await { localLogout(it) } } }
-                    // The local logout keeps the node cache of the link.
-                    if (folderApi.isLoggedIn == 0) withContext(Dispatchers.IO) { graph.mega.clearFolderCache() }
-                }
-            }
-        }
-        if (inAlbumPreview) graph.scope.launch {
-            graph.mega.publicSetLock.withLock {
-                if (albumOwner == graph.mega.publicSetOwner) catching { api.stopPublicSetPreview() }
-            }
-        }
-    }
+    override fun onCleared() = close(graph, dir, folderOwner, album)
 
-    companion object {
-        /** Viewers that read nodes of a folder link directly (see Navigator.openNode). */
-        fun opensInViewer(item: NodeItem): Boolean = item.isFolder || when (item.type) {
-            FileType.IMAGE, FileType.VIDEO, FileType.AUDIO, FileType.PDF -> true
-            FileType.TEXT, FileType.CODE -> item.size <= app.megaglass.android.ui.nav.AppNavigator.TEXT_EDITOR_LIMIT
-            else -> false
+    private companion object {
+        /** A large folder can load for minutes: only a load without progress for this time fails. */
+        const val FETCH_STALL_MS = 180_000L
+
+        /** Has only the values that it needs: it can wait for hours, and the nodes of the link must not stay in memory. */
+        fun close(graph: AppGraph, dir: File, folderOwner: Long?, album: AlbumSession?) {
+            // The decrypted copies must not stay after the link closes.
+            graph.scope.launch(Dispatchers.IO) {
+                PlaybackQueue.awaitGone { it.file?.startsWith(dir) == true }
+                dir.deleteRecursively()
+            }
+            if (folderOwner != null) graph.scope.launch {
+                PlaybackQueue.awaitGone { it.folderLink }
+                graph.mega.closeFolder(folderOwner)
+            }
+            if (album != null) graph.scope.launch { album.close() }
         }
     }
 }

@@ -216,6 +216,9 @@ object PlaybackQueue {
 
     val isEmpty: Boolean get() = entries.value.isEmpty()
 
+    /** True when a track of the queue matches [uses]. */
+    fun any(uses: (MediaEntry) -> Boolean): Boolean = entries.value.values.any(uses)
+
     /** Waits until no track of the queue matches [uses], so that the files or the link of these tracks can go. */
     suspend fun awaitGone(uses: (MediaEntry) -> Boolean) {
         entries.first { it.values.none(uses) }

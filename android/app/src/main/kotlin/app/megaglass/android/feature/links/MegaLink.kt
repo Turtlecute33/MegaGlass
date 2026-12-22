@@ -7,8 +7,8 @@ sealed interface MegaLink {
 
     data class File(override val url: String) : MegaLink
 
-    /** [subFolder] and [subFile] are Base64 node handles inside the folder, from /folder/… and /file/… suffixes. */
-    data class Folder(override val url: String, val subFolder: String?, val subFile: String?) : MegaLink
+    /** [sub] is the Base64 handle of a folder or file inside the folder, from a /folder/… or /file/… suffix. */
+    data class Folder(override val url: String, val sub: String?) : MegaLink
 
     data class Album(override val url: String) : MegaLink
 
@@ -103,19 +103,15 @@ fun parseMegaLink(raw: String): MegaLink {
             val handle = parts.getOrNull(0).orEmpty()
             if (!handle.matches(Regex("[A-Za-z0-9_-]+"))) return MegaLink.Invalid(u)
             val key = parts.getOrNull(1).orEmpty()
-            MegaLink.Folder("https://mega.nz/#F!$handle!$key", parts.getOrNull(2)?.substringBefore('?')?.takeIf { it.isNotEmpty() }, null)
+            MegaLink.Folder("https://mega.nz/#F!$handle!$key", parts.getOrNull(2)?.substringBefore('?')?.takeIf { it.isNotEmpty() })
         }
         legacy && frag.startsWith("!") && frag.removePrefix("!").substringBefore('!').matches(Regex("[A-Za-z0-9_-]+")) -> MegaLink.File(u)
         "/file/" in path -> MegaLink.File(u)
         "/folder/" in path -> {
             val key = frag.substringBefore('/')
             val rest = frag.substringAfter('/', "")
-            val base = "$path#$key"
-            when {
-                rest.startsWith("folder/") -> MegaLink.Folder(base, rest.removePrefix("folder/").substringBefore('/'), null)
-                rest.startsWith("file/") -> MegaLink.Folder(base, null, rest.removePrefix("file/").substringBefore('/'))
-                else -> MegaLink.Folder(base, null, null)
-            }
+            val sub = if (rest.startsWith("folder/") || rest.startsWith("file/")) rest.substringAfter('/').substringBefore('/') else null
+            MegaLink.Folder("$path#$key", sub)
         }
         "/collection/" in path -> MegaLink.Album(u)
         else -> MegaLink.Invalid(u)

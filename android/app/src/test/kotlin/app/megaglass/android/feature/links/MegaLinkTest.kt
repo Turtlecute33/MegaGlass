@@ -67,15 +67,15 @@ class MegaLinkTest {
     }
 
     @Test fun folderSubpathsRemainSeparateFromTheSdkUrl() {
-        assertEquals(MegaLink.Folder("https://mega.nz/folder/root#key", "child", null),
+        assertEquals(MegaLink.Folder("https://mega.nz/folder/root#key", "child"),
             parseMegaLink("https://mega.nz/folder/root#key/folder/child"))
-        assertEquals(MegaLink.Folder("https://mega.nz/folder/root#key", null, "child"),
+        assertEquals(MegaLink.Folder("https://mega.nz/folder/root#key", "child"),
             parseMegaLink("https://mega.nz/folder/root#key/file/child"))
     }
 
     @Test fun legacyAndCustomSchemeLinksStillWork() {
         assertEquals(MegaLink.File("https://mega.nz/#!handle!key"), parseMegaLink("mega://#!handle!key"))
-        assertEquals(MegaLink.Folder("https://mega.nz/#F!root!key", "child", null), parseMegaLink("https://mega.nz/#F!root!key!child"))
+        assertEquals(MegaLink.Folder("https://mega.nz/#F!root!key", "child"), parseMegaLink("https://mega.nz/#F!root!key!child"))
         assertTrue(parseMegaLink("https://mega.nz/#P!encrypted") is MegaLink.Protected)
         assertTrue(parseMegaLink("mega://collection/album#key") is MegaLink.Album)
     }
@@ -83,7 +83,7 @@ class MegaLinkTest {
     @Test fun missingKeysCanBeSuppliedWithoutLosingTheFolderPosition() {
         val link = parseMegaLink("https://mega.nz/folder/root#")
         assertTrue(link.needsKey())
-        assertEquals(MegaLink.Folder("https://mega.nz/folder/root#key", null, null), link.withKey(" #key "))
+        assertEquals(MegaLink.Folder("https://mega.nz/folder/root#key", null), link.withKey(" #key "))
         assertTrue(parseMegaLink("https://mega.nz/#!handle").needsKey())
     }
 }
