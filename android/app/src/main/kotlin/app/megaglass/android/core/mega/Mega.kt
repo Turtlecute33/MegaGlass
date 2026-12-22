@@ -49,7 +49,6 @@ import kotlin.coroutines.resumeWithException
 class MegaException(
     val code: Int,
     message: String,
-    val requestType: Int = -1,
     val syncError: Int = 0,
     val fromSdk: Boolean = false,
 ) : Exception(message)
@@ -94,7 +93,7 @@ class Mega(context: Context) {
         folderDir.mkdirs()
         MegaGlassApi(APP_KEY, userAgent, folderDir.absolutePath + File.separator).also {
             reclaimPlayedMedia(it)
-            it.addTransferListener(folderTransfers)
+            it.addTransferListener(transferForwarder)
         }
     }
 
@@ -107,7 +106,7 @@ class Mega(context: Context) {
     /** [folderApi] when a folder link was open in this process. Does not start it. */
     val folderApiIfStarted: MegaGlassApi? get() = if (folderApiInstance.isInitialized()) folderApi else null
 
-    private val folderTransfers = object : MegaTransferListenerInterface {
+    private val transferForwarder = object : MegaTransferListenerInterface {
         override fun onTransferStart(api: MegaApiJava, transfer: MegaTransfer) {
             transferSink?.onTransferStart(api, transfer)
         }
@@ -183,7 +182,7 @@ class Mega(context: Context) {
     var transferSink: MegaTransferListenerInterface? = null
 
     /** One listener for everything: every registration copies each object it receives. */
-    private val listener = object : MegaListenerInterface {
+    private val listener = object : MegaListenerInterface, MegaTransferListenerInterface by transferForwarder {
         override fun onRequestStart(api: MegaApiJava, request: MegaRequest) {}
         override fun onRequestUpdate(api: MegaApiJava, request: MegaRequest) {}
         override fun onRequestFinish(api: MegaApiJava, request: MegaRequest, e: MegaError) {
@@ -196,28 +195,6 @@ class Mega(context: Context) {
             }
         }
         override fun onRequestTemporaryError(api: MegaApiJava, request: MegaRequest, e: MegaError) {}
-
-        override fun onTransferStart(api: MegaApiJava, transfer: MegaTransfer) {
-            transferSink?.onTransferStart(api, transfer)
-        }
-        override fun onTransferFinish(api: MegaApiJava, transfer: MegaTransfer, e: MegaError) {
-            transferSink?.onTransferFinish(api, transfer, e)
-        }
-        override fun onTransferUpdate(api: MegaApiJava, transfer: MegaTransfer) {
-            transferSink?.onTransferUpdate(api, transfer)
-        }
-        override fun onTransferTemporaryError(api: MegaApiJava, transfer: MegaTransfer, e: MegaError) {
-            transferSink?.onTransferTemporaryError(api, transfer, e)
-        }
-        override fun onTransferData(api: MegaApiJava, transfer: MegaTransfer, buffer: ByteArray) = false
-        override fun onFolderTransferUpdate(
-            api: MegaApiJava, transfer: MegaTransfer, stage: Int, folderCount: Long,
-            createdFolderCount: Long, fileCount: Long, currentFolder: String?, currentFileLeafName: String?,
-        ) {
-            transferSink?.onFolderTransferUpdate(
-                api, transfer, stage, folderCount, createdFolderCount, fileCount, currentFolder, currentFileLeafName,
-            )
-        }
 
         override fun onUsersUpdate(api: MegaApiJava, users: ArrayList<MegaUser>?) {
             emitUsers(users?.map { it.handle }.orEmpty())
@@ -391,14 +368,13 @@ class Mega(context: Context) {
 private val listenerRemoval = Executors.newSingleThreadExecutor { Thread(it, "mega-listener-removal").apply { isDaemon = true } }
 
 /**
- * Runs one SDK request and suspends until it finishes.
- * Usage: `api.await { listener -> createFolder(name, parent, listener) }`.
- * [onUpdate] receives progress updates (for example during fetchNodes).
+ * Runs one SDK request and suspends until it finishes. The error can be API_OK; both objects are
+ * copies, so they stay valid. [onUpdate] receives progress updates.
  */
-suspend fun MegaApiJava.await(
-    onUpdate: ((MegaRequest) -> Unit)? = null,
+private suspend fun MegaApiJava.request(
+    onUpdate: ((MegaRequest) -> Unit)?,
     call: MegaApiJava.(MegaRequestListenerInterface) -> Unit,
-): MegaRequest = suspendCancellableCoroutine { cont ->
+): Pair<MegaError, MegaRequest> = suspendCancellableCoroutine { cont ->
     val listener = object : MegaRequestListenerInterface {
         override fun onRequestStart(api: MegaApiJava, request: MegaRequest) {}
         override fun onRequestUpdate(api: MegaApiJava, request: MegaRequest) {
@@ -407,18 +383,13 @@ suspend fun MegaApiJava.await(
                     onUpdate?.invoke(request)
                 } catch (e: Exception) {
                     if (cont.isActive) cont.resumeWithException(e)
-                    this@await.removeRequestListener(this)
+                    this@request.removeRequestListener(this)
                 }
             }
         }
         override fun onRequestTemporaryError(api: MegaApiJava, request: MegaRequest, e: MegaError) {}
         override fun onRequestFinish(api: MegaApiJava, request: MegaRequest, e: MegaError) {
-            if (!cont.isActive) return
-            if (e.errorCode == MegaError.API_OK) {
-                cont.resume(request)
-            } else {
-                cont.resumeWithException(MegaException(e.errorCode, e.errorString ?: "Error ${e.errorCode}", request.type, e.syncError, fromSdk = true))
-            }
+            if (cont.isActive) cont.resume(e to request)
         }
     }
     try {
@@ -432,6 +403,26 @@ suspend fun MegaApiJava.await(
 }
 
 /**
+ * Runs one SDK request and suspends until it finishes. An SDK error throws a [MegaException].
+ * Usage: `api.await { listener -> createFolder(name, parent, listener) }`.
+ * [onUpdate] receives progress updates (for example during fetchNodes).
+ */
+suspend fun MegaApiJava.await(
+    onUpdate: ((MegaRequest) -> Unit)? = null,
+    call: MegaApiJava.(MegaRequestListenerInterface) -> Unit,
+): MegaRequest {
+    val (e, request) = request(onUpdate, call)
+    if (e.errorCode != MegaError.API_OK) throw MegaException(e.errorCode, e.errorString ?: "Error ${e.errorCode}", e.syncError, fromSdk = true)
+    return request
+}
+
+/** Same as [await], but returns the SDK error code instead of throwing. */
+suspend fun MegaApiJava.awaitResult(call: MegaApiJava.(MegaRequestListenerInterface) -> Unit): Pair<Int, MegaRequest> {
+    val (e, request) = request(null, call)
+    return e.errorCode to request
+}
+
+/**
  * Runs [block] while this request stays alive. The objects that a request returns (recentActions,
  * megaFolderInfo, megaSet, ...) and their items belong to the request: the SDK frees them when
  * the request object is collected, even while they are still in use.
@@ -442,24 +433,3 @@ inline fun <T, R> T.keepAlive(block: (T) -> R): R =
     } finally {
         Reference.reachabilityFence(this)
     }
-
-/** Same as [await], but returns the SDK error code instead of throwing. */
-suspend fun MegaApiJava.awaitResult(
-    call: MegaApiJava.(MegaRequestListenerInterface) -> Unit,
-): Pair<Int, MegaRequest> = suspendCancellableCoroutine { cont ->
-    val listener = object : MegaRequestListenerInterface {
-        override fun onRequestStart(api: MegaApiJava, request: MegaRequest) {}
-        override fun onRequestUpdate(api: MegaApiJava, request: MegaRequest) {}
-        override fun onRequestTemporaryError(api: MegaApiJava, request: MegaRequest, e: MegaError) {}
-        override fun onRequestFinish(api: MegaApiJava, request: MegaRequest, e: MegaError) {
-            if (cont.isActive) cont.resume(e.errorCode to request)
-        }
-    }
-    try {
-        call(listener)
-    } catch (e: Exception) {
-        removeRequestListener(listener)
-        if (cont.isActive) cont.resumeWithException(e)
-    }
-    cont.invokeOnCancellation { listenerRemoval.execute { removeRequestListener(listener) } }
-}
