@@ -62,7 +62,6 @@ import app.megaglass.android.R
 import app.megaglass.android.core.media.NodeImage
 import app.megaglass.android.core.mega.MegaException
 import app.megaglass.android.core.storage.localFileName
-import app.megaglass.android.core.transfers.AlreadyPreparingException
 import app.megaglass.android.core.transfers.Purpose
 import app.megaglass.android.core.util.FileType
 import app.megaglass.android.feature.drive.NodeActionsHost
@@ -81,7 +80,6 @@ import app.megaglass.android.ui.nav.VideoPlayer
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.filter
@@ -271,22 +269,15 @@ private fun ImagePage(entry: MediaEntry, onTap: () -> Unit) {
     // The original downloads when the preview is not enough: the user zooms in, or there is no
     // preview. Only after the check above, so that a local copy does not download.
     val wantOriginal = checked && original == null && !failed && entry.size in 1..MAX_ORIGINAL && (zoomed || !entry.hasPreview)
-    // Once started, the download continues when the user zooms out. A restart could collide with
-    // the cancelled download, which the SDK releases only later.
+    // Once started, the download continues when the user zooms out.
     var fetch by remember(entry.key) { mutableStateOf(false) }
     LaunchedEffect(wantOriginal) { if (wantOriginal) fetch = true }
     LaunchedEffect(fetch) {
         if (!fetch) return@LaunchedEffect
         loading = true
         try {
-            var result = catching { PreviewCache.fetch(entry.handle, entry.name, entry.size, entry.folderLink) }
-            // The download of an earlier visit to this page was cancelled, but has not ended yet.
-            var tries = 0
-            while (result.exceptionOrNull() is AlreadyPreparingException && tries++ < 20) {
-                delay(500)
-                result = catching { PreviewCache.fetch(entry.handle, entry.name, entry.size, entry.folderLink) }
-            }
-            result.onSuccess { original = it }.onFailure { failed = true }
+            catching { PreviewCache.fetch(entry.handle, entry.name, entry.size, entry.folderLink) }
+                .onSuccess { original = it }.onFailure { failed = true }
         } finally {
             loading = false
         }

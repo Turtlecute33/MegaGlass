@@ -2,14 +2,15 @@ package app.megaglass.android.feature.viewer
 
 import androidx.compose.runtime.Immutable
 import app.megaglass.android.MegaGlassApp
+import app.megaglass.android.R
 import app.megaglass.android.core.mega.NodeItem
 import app.megaglass.android.core.mega.toItem
 import app.megaglass.android.core.storage.SortOrder
 import app.megaglass.android.core.storage.displayName
 import app.megaglass.android.core.storage.localFileName
 import app.megaglass.android.core.storage.VerifiedFiles
-import app.megaglass.android.core.storage.ensureDirectory
 import app.megaglass.android.core.storage.trimImageCache
+import app.megaglass.android.core.transfers.AlreadyPreparingException
 import app.megaglass.android.core.transfers.Purpose
 import app.megaglass.android.core.transfers.TransferStatus
 import app.megaglass.android.core.util.FileType
@@ -18,16 +19,20 @@ import app.megaglass.android.ui.nav.MediaSource
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import nz.mega.sdk.MegaApiJava
+import nz.mega.sdk.MegaNode
+import nz.mega.sdk.MegaTransfer
 import java.io.File
 import java.io.IOException
+import java.util.UUID
 import java.util.concurrent.Executors
 
 /** One item a viewer can show: a cloud node (account or folder link) or a local file. */
@@ -150,51 +155,88 @@ object PreviewCache {
         File(File(File(root, if (folderLink) "links" else "account"), MegaApiJava.handleToBase64(handle)), localFileName(name))
 
     /** Returns the cached file when it is complete. */
-    fun cached(entry: MediaEntry): File? = file(entry.handle, entry.name, entry.folderLink).takeIf { VerifiedFiles.contains(it, entry.size) }
+    fun cached(entry: MediaEntry): File? = file(entry.handle, entry.name, entry.folderLink).takeIf { VerifiedFiles.reuse(it, entry.size) }
 
     /** Downloads the node unless it is cached. [onProgress] gets 0..1. */
     suspend fun fetch(handle: Long, name: String, size: Long, folderLink: Boolean, onProgress: (Float) -> Unit = {}): File {
-        val target = file(handle, name, folderLink)
-        return locks[(target.absolutePath.hashCode() and Int.MAX_VALUE) % locks.size].withLock {
-            withContext(Dispatchers.IO) {
-                if (VerifiedFiles.contains(target, size)) return@withContext target
-                target.parentFile!!.ensureDirectory()
-                VerifiedFiles.forget(target)
-                val downloaded = transfer(handle, target, folderLink, onProgress)
-                if (downloaded.length() != size) throw IOException("Downloaded file is incomplete")
-                // The SDK sets the date of the cloud file. The size limit needs the download time:
-                // it removes the oldest copies first and keeps the copies of the last minutes.
-                downloaded.setLastModified(System.currentTimeMillis())
-                VerifiedFiles.mark(downloaded)
-                trimImageCache(root, BUDGET)
-                downloaded
-            }
+        val graph = MegaGlassApp.graph
+        val api = if (folderLink) graph.mega.folderApi else graph.mega.api
+        return fetch(file(handle, name, folderLink), size, root, api, onProgress) { target, request ->
+            graph.transfers.downloadTo(handle, target, request, folderLink)
         }
     }
 
-    private suspend fun transfer(handle: Long, target: File, folderLink: Boolean, onProgress: (Float) -> Unit): File = coroutineScope {
+    /**
+     * As [fetch], for a node of a public link that the main SDK instance downloads. The copy is
+     * [target], in the cache folder [root].
+     */
+    suspend fun fetchPublic(node: MegaNode, target: File, root: File, onProgress: (Float) -> Unit = {}): File {
+        val graph = MegaGlassApp.graph
+        return fetch(target, node.size, root, graph.mega.api, onProgress) { file, request ->
+            graph.transfers.downloadPublicNodeTo(node, file, request)
+        }
+    }
+
+    private suspend fun fetch(
+        target: File, size: Long, root: File, api: MegaApiJava, onProgress: (Float) -> Unit,
+        download: suspend (target: File, request: String) -> Unit,
+    ): File = locks[(target.absolutePath.hashCode() and Int.MAX_VALUE) % locks.size].withLock {
+        withContext(Dispatchers.IO) {
+            if (VerifiedFiles.reuse(target, size)) return@withContext target
+            var tries = 0
+            while (true) {
+                try {
+                    transfer(target, api, onProgress, download)
+                    break
+                } catch (e: AlreadyPreparingException) {
+                    // The download of a viewer that closed was cancelled, but the SDK has not ended it yet.
+                    if (++tries > 20) throw e
+                    delay(500)
+                }
+            }
+            if (target.length() != size) throw IOException("Downloaded file is incomplete")
+            trimImageCache(root, BUDGET)
+            target
+        }
+    }
+
+    private suspend fun transfer(
+        target: File, api: MegaApiJava, onProgress: (Float) -> Unit, download: suspend (target: File, request: String) -> Unit,
+    ) = coroutineScope {
         val transfers = MegaGlassApp.graph.transfers
         val path = target.absolutePath
+        // An id for this download: the end of an earlier one into the same file can still be reported.
+        val request = "${Purpose.PREVIEW}:${UUID.randomUUID()}"
         // Undispatched: the collectors subscribe before the download starts.
-        val done = async(start = CoroutineStart.UNDISPATCHED) {
-            transfers.completed.first { it.localPath == path && it.purpose == Purpose.PREVIEW }
-        }
-        val progress = async(start = CoroutineStart.UNDISPATCHED) {
-            transfers.state.collect { s -> s.viewerProgress[path]?.let(onProgress) }
+        val done = async(start = CoroutineStart.UNDISPATCHED) { transfers.completed.first { it.appData == request } }
+        val progress = launch(start = CoroutineStart.UNDISPATCHED) {
+            transfers.state.collect { s ->
+                waitReason(api)?.let { throw IOException(it) }
+                s.viewerProgress[path]?.let(onProgress)
+            }
         }
         try {
-            transfers.downloadTo(handle, target, Purpose.PREVIEW, folderLink)
+            download(target, request)
             val item = done.await()
             if (item.status != TransferStatus.COMPLETED) throw IOException(item.error ?: "Download failed")
-            target
         } catch (e: CancellationException) {
-            // The viewer closed: stop the download, so that it does not continue unseen and an
-            // open of the same file again does not collide with it.
-            withContext(NonCancellable + Dispatchers.IO) { transfers.cancelDownloadTo(path) }
+            // The viewer closed, or the download cannot go on: it must not continue unseen.
+            transfers.cancelDownloadTo(path)
             throw e
         } finally {
             progress.cancel()
             done.cancel()
+        }
+    }
+
+    /** Why a download of [api] does not go on without the user, or only much later: a viewer must not wait for it. */
+    private fun waitReason(api: MegaApiJava): String? {
+        val resources = MegaGlassApp.graph.context.resources
+        val limit = api.bandwidthOverquotaDelay
+        return when {
+            api.areTransfersPaused(MegaTransfer.TYPE_DOWNLOAD) -> resources.getString(R.string.viewer_downloads_paused)
+            limit > 0 -> resources.getString(R.string.viewer_transfer_limit, waitMinutes(limit))
+            else -> null
         }
     }
 }
