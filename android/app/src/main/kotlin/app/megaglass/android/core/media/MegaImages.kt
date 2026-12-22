@@ -8,6 +8,7 @@ import app.megaglass.android.core.storage.privateCacheKey
 import app.megaglass.android.core.storage.removeStaleParts
 import app.megaglass.android.core.storage.trimImageCache
 import coil3.ImageLoader
+import coil3.SingletonImageLoader
 import coil3.decode.DataSource
 import coil3.decode.ImageSource
 import coil3.fetch.FetchResult
@@ -20,6 +21,7 @@ import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import nz.mega.sdk.MegaApiJava
 import okio.FileSystem
@@ -39,7 +41,7 @@ data class UserAvatar(val user: String, val version: Int = 0)
  * Disk cache for decrypted thumbnails, previews, and avatars, in the app cache folder.
  * The SDK downloads and decrypts the file attribute; Coil decodes it and keeps the bitmap in memory.
  */
-class MegaImages(context: Context, private val mega: Mega) {
+class MegaImages(private val context: Context, private val mega: Mega) {
     private val generation = AtomicLong()
     private val writes = AtomicLong()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -99,7 +101,8 @@ class MegaImages(context: Context, private val mega: Mega) {
         } finally {
             tmp.delete()
         }
-        trim()
+        // The image does not wait for it: a trim reads the whole cache folder.
+        if (writes.incrementAndGet() % 64 == 0L) scope.launch { trim() }
         return target
     }
 
@@ -113,6 +116,10 @@ class MegaImages(context: Context, private val mega: Mega) {
     fun invalidate(avatar: UserAvatar) {
         inFlight.remove(file(avatar))
         file(avatar).delete()
+        // Screens that use another version of the avatar have the old bitmap in memory.
+        SingletonImageLoader.get(context).memoryCache?.let { cache ->
+            cache.keys.filter { it.key.startsWith("avatar:${avatar.user}:") }.forEach(cache::remove)
+        }
     }
 
     fun clear() {
@@ -124,8 +131,8 @@ class MegaImages(context: Context, private val mega: Mega) {
 
     fun sizeOnDisk(): Long = root.walkTopDown().filter { it.isFile }.sumOf { it.length() }
 
-    private fun trim() {
-        if (writes.incrementAndGet() % 64 != 0L) return
+    /** Removes leftover files and the oldest images over the size limit. Reads the disk. */
+    fun trim() {
         // Image requests take seconds, so an older file is from a request that did not finish
         // (for example, the process stopped). A request that still waits creates its file again
         // when it finishes.

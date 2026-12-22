@@ -109,6 +109,7 @@ class AppGraph(val context: Context) {
             File(context.cacheDir, "links").deleteRecursively()
             mega.folderSessionLock.withLock { mega.clearFolderCache() }
             listOf("preview", "open").forEach { trimImageCache(File(context.cacheDir, it), PreviewCache.BUDGET) }
+            images.trim()
         }
         // The SDK stops all syncs when it cannot use its database.
         scope.launch {
