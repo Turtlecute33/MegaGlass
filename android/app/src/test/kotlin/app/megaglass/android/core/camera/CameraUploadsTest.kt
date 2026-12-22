@@ -38,7 +38,7 @@ class CameraUploadsTest {
         assertEquals(50, nextMarker(marker = 50, done = emptyList(), unfinished = listOf(20)))
     }
 
-    @Test fun aBatchWithoutItemsOfTheTypeDoesNotMoveItsMarker() {
+    @Test fun aBatchWithNothingDoneDoesNotMoveTheMarker() {
         assertEquals(5, nextMarker(marker = 5, done = emptyList(), unfinished = emptyList()))
     }
 

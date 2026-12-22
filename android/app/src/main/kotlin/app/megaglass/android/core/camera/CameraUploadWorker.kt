@@ -105,8 +105,6 @@ class CameraUploadWorker(context: Context, params: WorkerParameters) : Coroutine
     /** The markers when the run started, by [Media.video]. */
     private val startMarkers = HashMap<Boolean, Long>()
     private var failed = 0
-    /** The last batch ended with a cancel: the user stopped the uploads, or Wi-Fi or the charger is gone. */
-    private var cancelled = false
     private var stall: Stall? = null
 
     override suspend fun doWork(): Result = CameraUploads.running.withLock {
@@ -139,6 +137,7 @@ class CameraUploadWorker(context: Context, params: WorkerParameters) : Coroutine
         var folder: Long? = null
         var processed = 0
         val tried = HashSet<String>()
+        val cancels = graph.transfers.cancelAllCount
         while (stall == null) {
             val settings = graph.settings.current
             if (!settings.cameraUploads || !CameraUploads.hasPermission(applicationContext, settings.cuIncludeVideos)) return Result.success()
@@ -168,8 +167,9 @@ class CameraUploadWorker(context: Context, params: WorkerParameters) : Coroutine
             batch.forEach { tried += it.key }
             if (!upload(batch, folder, settings, processed, processed + todo.size)) return Result.retry()
             processed += batch.size
-            // A cancel by the user also ends the run, or "Cancel all" would only start the next batch.
-            if (cancelled) return if (CameraUploads.mustStop(applicationContext, graph.settings.current)) Result.retry() else Result.success()
+            if (CameraUploads.mustStop(applicationContext, graph.settings.current)) return Result.retry()
+            // Without this, "Cancel all" would only start the next batch.
+            if (graph.transfers.cancelAllCount != cancels) return Result.success()
         }
         if (unfinished.isEmpty()) {
             prefs.lastRun = System.currentTimeMillis()
@@ -239,8 +239,6 @@ class CameraUploadWorker(context: Context, params: WorkerParameters) : Coroutine
             val ended = results.value
             sources.filterKeys { ended[it] == TransferStatus.COMPLETED }.values.toCollection(done)
             failed += sources.keys.count { ended[it] == TransferStatus.FAILED }
-            // The map keeps the order in which the uploads ended.
-            cancelled = ended.values.lastOrNull() == TransferStatus.CANCELLED
             if (!ended.keys.containsAll(sources.keys)) CameraUploads.unwatched = true
             done.forEach { unfinished -= it.key }
             save(done, types(settings))
@@ -249,9 +247,11 @@ class CameraUploadWorker(context: Context, params: WorkerParameters) : Coroutine
 
     /** Moves the markers up to just before the oldest unfinished media, and remembers the media that the next scan finds again. */
     private fun save(done: List<Media>, types: List<Boolean>) {
+        // Batches are in the order of the dates of photos and videos together. So a type without
+        // unfinished media is complete up to the newest item that is done, of any type.
         for (video in types) {
-            fun added(media: Collection<Media>) = media.filter { it.video == video }.map { it.added }
-            prefs.setMarker(video, nextMarker(prefs.marker(video), added(done), added(unfinished.values)))
+            val open = unfinished.values.filter { it.video == video }.map { it.added }
+            prefs.setMarker(video, nextMarker(prefs.marker(video), done.map { it.added }, open))
         }
         // Remembered, media in the rescan window is not uploaded again after the user deletes it from the cloud.
         val windowStart = types.minOf { prefs.marker(it) } - RESCAN_WINDOW_S
@@ -387,7 +387,8 @@ class CameraUploadWorker(context: Context, params: WorkerParameters) : Coroutine
 
 /**
  * The marker of one media type after a batch, from the date-added values of the media that is [done]
- * and that is [unfinished]: just before the oldest unfinished item, otherwise the newest one that is done.
+ * (of both types) and that is [unfinished]: just before the oldest unfinished item, otherwise the
+ * newest one that is done.
  */
 internal fun nextMarker(marker: Long, done: List<Long>, unfinished: List<Long>): Long =
     maxOf(marker, unfinished.minOrNull()?.minus(1) ?: done.maxOrNull() ?: marker)

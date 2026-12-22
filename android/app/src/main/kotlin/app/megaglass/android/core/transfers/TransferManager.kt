@@ -283,8 +283,9 @@ class TransferManager(
             }
             if (stop) api.cancelTransferByTag(transfer.tag)
             markDirty()
-            // Once per busy period: a folder transfer starts thousands of files.
-            if (first) onActive?.invoke()
+            // Once per busy period: a folder transfer starts thousands of files. The job also ends when
+            // all transfers are paused.
+            if (first || _state.value.allPaused) onActive?.invoke()
         }
 
         override fun onTransferUpdate(api: MegaApiJava, transfer: MegaTransfer) {
@@ -682,7 +683,12 @@ class TransferManager(
     fun queuedDownloads(): List<TransferItem> =
         api.getTransfers(MegaTransfer.TYPE_DOWNLOAD)?.map { it.toItem(key(api, it.tag)) }.orEmpty()
 
+    /** Counts the calls of [cancelAll]: work that queues uploads in steps ends then. */
+    @Volatile var cancelAllCount = 0
+        private set
+
     fun cancelAll() {
+        synchronized(lock) { cancelAllCount++ }
         cancelWhere { true }
         synchronized(lock) { batches.toList() }.forEach(::cancel)
     }
