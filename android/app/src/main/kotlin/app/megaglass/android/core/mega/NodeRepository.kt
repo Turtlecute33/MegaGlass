@@ -6,6 +6,7 @@ import app.megaglass.android.core.storage.availableName
 import app.megaglass.android.core.storage.displayName
 import app.megaglass.android.core.storage.isOutdatedCopy
 import app.megaglass.android.core.util.FileType
+import app.megaglass.android.core.util.catching
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -460,9 +461,12 @@ class NodeRepository(private val mega: Mega) {
         batched(handles.distinct().map(::require), action)
     }
 
-    /** Bounded concurrency: a large selection must not start thousands of requests at once. */
+    /**
+     * Bounded concurrency: a large selection must not start thousands of requests at once. After an
+     * error the requests of the same batch still finish: the SDK cannot take them back, so their
+     * results count.
+     */
     suspend fun <T> batched(items: List<T>, action: suspend (T) -> Unit) = coroutineScope {
-        for (batch in items.chunked(8)) batch.map { item -> async { action(item) } }.awaitAll()
-        Unit
+        for (batch in items.chunked(8)) batch.map { item -> async { catching { action(item) } } }.awaitAll().forEach { it.getOrThrow() }
     }
 }
