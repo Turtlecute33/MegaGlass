@@ -149,7 +149,7 @@ class SafeFilesTest {
         val now = System.currentTimeMillis()
         val old = temp.newFile("old.jpg").apply { writeBytes(ByteArray(10)); setLastModified(now - 600_000) }
         val recent = temp.newFile("recent.jpg").apply { writeBytes(ByteArray(10)) }
-        val active = temp.newFile("active.part").apply { writeBytes(ByteArray(10)); setLastModified(now - 600_000) }
+        val active = temp.newFile(".getxfer.123.1.mega").apply { writeBytes(ByteArray(10)); setLastModified(now - 600_000) }
         trimImageCache(temp.root, 20, now)
         assertFalse(old.exists())
         assertTrue(recent.exists())
@@ -163,7 +163,7 @@ class SafeFilesTest {
             File(root, "old$i.jpg").apply { writeBytes(ByteArray(20)); setLastModified(now - 600_000 - i * 10_000L) }
         }
         val recent = File(root, "recent.jpg").apply { writeBytes(ByteArray(20)) }
-        val active = File(root, "active.part").apply { writeBytes(ByteArray(20)); setLastModified(now - 900_000) }
+        val active = File(root, ".getxfer.123.1.mega").apply { writeBytes(ByteArray(20)); setLastModified(now - 900_000) }
         trimImageCache(root, 100, now)
         val left = root.walkTopDown().filter { it.isFile }.sumOf { it.length() }
         assertTrue("left $left bytes", left <= 80)
@@ -171,6 +171,26 @@ class SafeFilesTest {
         assertTrue(active.exists())
         // The oldest copies go first.
         assertEquals(listOf(true, true, false, false, false), old.map { it.exists() })
+    }
+
+    @Test fun aFinishedFileWithAPartNameCanGo() {
+        val now = System.currentTimeMillis()
+        val part = temp.newFile("backup.part").apply { writeBytes(ByteArray(10)); setLastModified(now - 600_000) }
+        trimImageCache(temp.root, 5, now)
+        assertFalse(part.exists())
+    }
+
+    @Test fun aReusedCopyStaysVerifiedAndGoesLast() {
+        val now = System.currentTimeMillis()
+        val used = temp.newFile("used.pdf").apply { writeBytes(ByteArray(100)); setLastModified(now - 900_000) }
+        val other = temp.newFile("other.pdf").apply { writeBytes(ByteArray(100)); setLastModified(now - 600_000) }
+        VerifiedFiles.mark(used)
+        assertFalse(VerifiedFiles.reuse(other, 100))
+        assertTrue(VerifiedFiles.reuse(used, 100))
+        assertTrue(VerifiedFiles.contains(used, 100))
+        trimImageCache(temp.root, 150, now)
+        assertTrue(used.exists())
+        assertFalse(other.exists())
     }
 
     @Test fun uploadCleanupCannotDeleteUserFilesOutsideItsPrivateRoots() {

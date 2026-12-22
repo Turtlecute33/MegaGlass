@@ -71,7 +71,8 @@ private fun shortName(name: String): String {
 fun isContentUri(path: String): Boolean = path.startsWith("content://")
 
 fun File.ensureDirectory(): File = apply {
-    if (!isDirectory && !mkdirs()) throw IOException("Cannot create folder: $name")
+    // mkdirs() is also false when another thread made the folder first.
+    if (!isDirectory && !mkdirs() && !isDirectory) throw IOException("Cannot create folder: $name")
 }
 
 /** Includes parent directories: recursively uploading an ancestor also exposes private data. */
@@ -132,8 +133,12 @@ fun replaceFile(source: File, target: File) {
 fun privateCacheKey(value: String): String = java.security.MessageDigest.getInstance("SHA-256")
     .digest(value.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
 
+/** The SDK writes a download into ".getxfer.<pid>.<number>.mega" next to its target. */
+private const val SDK_STAGING = ".getxfer."
+
 /**
- * Trim copies that can be fetched again, protecting recent readers and active SDK writes.
+ * Trim copies that can be fetched again, protecting recent readers and the staging files of the
+ * SDK: a paused download continues in its file at any age, and the SDK deletes that file itself.
  * It reads the size and time of each file once, and over [budget] it trims to 80 % of it, so
  * that the next trim does not start after only a few writes (MEGAGLASS-PERF-008).
  */
@@ -142,8 +147,9 @@ fun trimImageCache(root: File, budget: Long, now: Long = System.currentTimeMilli
     var bytes = files.sumOf { it.second }
     if (bytes <= budget) return
     val target = budget * 8 / 10
-    for ((file, size, _) in files.filter { !it.first.name.endsWith(".part") && it.third < now - 120_000 }.sortedBy { it.third }) {
-        if (file.delete()) bytes -= size
+    for ((file, size, time) in files.filter { !it.first.name.startsWith(SDK_STAGING) && it.third < now - 120_000 }.sortedBy { it.third }) {
+        // A reader can have renewed the time meanwhile.
+        if (file.lastModified() == time && file.delete()) bytes -= size
         if (bytes <= target) break
     }
 }
@@ -178,6 +184,14 @@ object VerifiedFiles {
         if (!file.isFile || file.length() != size) return false
         val marker = marker(file)
         return marker.isFile && runCatching { marker.readText() == "$size:${file.lastModified()}" }.getOrDefault(false)
+    }
+
+    /** As [contains], and renews the time of the copy, so that a trim removes it last. */
+    fun reuse(file: File, size: Long): Boolean = contains(file, size).also { valid ->
+        if (valid) {
+            file.setLastModified(System.currentTimeMillis())
+            mark(file)
+        }
     }
 
     fun forget(file: File) { marker(file).delete() }
