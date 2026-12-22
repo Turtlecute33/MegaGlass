@@ -1,5 +1,6 @@
 package app.megaglass.android.core.storage
 
+import app.megaglass.android.core.util.FileType
 import app.megaglass.android.core.util.catching
 
 import android.content.ContentResolver
@@ -16,7 +17,6 @@ import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.system.ErrnoException
 import android.system.OsConstants
-import android.webkit.MimeTypeMap
 import androidx.core.content.FileProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -231,7 +231,7 @@ class LocalFiles(private val context: Context) {
         val resolver = context.contentResolver
         val values = ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, photo.name)
-            put(MediaStore.MediaColumns.MIME_TYPE, mimeType(photo))
+            put(MediaStore.MediaColumns.MIME_TYPE, FileType.mimeType(photo.name))
             put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/MegaGlass")
             put(MediaStore.MediaColumns.IS_PENDING, 1)
         }
@@ -254,11 +254,16 @@ class LocalFiles(private val context: Context) {
         photo.parentFile?.delete()
     }
 
-    /** content:// URI for a local file, for sharing and "open with". */
-    fun shareUri(file: File): Uri = FileProvider.getUriForFile(context, context.packageName + ".files", file)
-
-    fun mimeType(file: File): String =
-        MimeTypeMap.getSingleton().getMimeTypeFromExtension(file.extension.lowercase()) ?: "application/octet-stream"
+    /**
+     * content:// URI for a local file, for sharing and "open with". The SDK names the files inside
+     * a downloaded folder: other apps get the name without direction marks, as this app shows it.
+     */
+    fun shareUri(file: File): Uri {
+        val authority = context.packageName + ".files"
+        val name = localFileName(file.name)
+        return if (name == file.name) FileProvider.getUriForFile(context, authority, file)
+        else FileProvider.getUriForFile(context, authority, file, name)
+    }
 
     private companion object {
         /** A photo saved this recently can still be on its way to the upload. */
