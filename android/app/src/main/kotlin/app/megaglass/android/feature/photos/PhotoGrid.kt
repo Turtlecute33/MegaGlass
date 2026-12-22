@@ -40,8 +40,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -50,9 +50,12 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import app.megaglass.android.R
 import app.megaglass.android.core.media.NodeImage
 import app.megaglass.android.core.util.Format
@@ -60,12 +63,10 @@ import app.megaglass.android.ui.components.FileTypeIcon
 import app.megaglass.android.ui.components.Ic
 import app.megaglass.android.ui.theme.AppTheme
 import coil3.compose.AsyncImage
-import coil3.compose.SubcomposeAsyncImage
 import coil3.request.ImageRequest
 import java.time.LocalDate
 import java.time.ZoneId
 import java.util.Date
-import java.util.Locale
 
 const val MIN_COLUMNS = 3
 const val MAX_COLUMNS = 7
@@ -85,13 +86,12 @@ fun Modifier.pinchToChangeColumns(columns: () -> Int, onChange: (Int) -> Unit): 
                 if (event.changes.count { it.pressed } >= 2) {
                     zoom *= event.calculateZoom()
                     event.changes.forEach { it.consume() }
-                    if (zoom > 1.25f && current > MIN_COLUMNS) {
-                        current--
-                        onChange(current)
+                    // The zoom starts again also at the limits, so that the way back reacts at once.
+                    if (zoom > 1.25f) {
+                        if (current > MIN_COLUMNS) onChange(--current)
                         zoom = 1f
-                    } else if (zoom < 0.8f && current < MAX_COLUMNS) {
-                        current++
-                        onChange(current)
+                    } else if (zoom < 0.8f) {
+                        if (current < MAX_COLUMNS) onChange(++current)
                         zoom = 1f
                     }
                 }
@@ -101,9 +101,8 @@ fun Modifier.pinchToChangeColumns(columns: () -> Int, onChange: (Int) -> Unit): 
 )
 
 @Composable
-fun dayLabel(day: LocalDate): String {
+fun dayLabel(day: LocalDate, today: LocalDate): String {
     val locale = LocalConfiguration.current.locales[0]
-    val today = LocalDate.now()
     return when (day) {
         today -> stringResource(R.string.photos_today)
         today.minusDays(1) -> stringResource(R.string.photos_yesterday)
@@ -126,7 +125,7 @@ fun MediaCell(
     onLongClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val scale by animateFloatAsState(if (selected) 0.86f else 1f, label = "cellScale")
+    val scale = animateFloatAsState(if (selected) 0.86f else 1f, label = "cellScale")
     val context = LocalContext.current
     val shape = RoundedCornerShape(if (selected) 16.dp else 4.dp)
     Box(
@@ -135,7 +134,11 @@ fun MediaCell(
             .semantics { if (selecting) this.selected = selected }
             .combinedClickable(onClick = onClick, onLongClick = onLongClick),
     ) {
-        Box(Modifier.fillMaxSize().scale(scale).clip(shape).background(MaterialTheme.colorScheme.surfaceContainerHigh)) {
+        Box(
+            // The scale is read only while drawing: the cell does not compose again for each frame.
+            Modifier.fillMaxSize().graphicsLayer { scaleX = scale.value; scaleY = scale.value }
+                .clip(shape).background(MaterialTheme.colorScheme.surfaceContainerHigh),
+        ) {
             // AsyncImage without subcomposition; after an error the cell shows the type icon (MEGAGLASS-PERF-005).
             var failed by remember(item.handle) { mutableStateOf(false) }
             if (item.node.hasThumbnail && !failed) {
@@ -163,12 +166,21 @@ fun MediaCell(
                     Ic(R.drawable.ic_play_arrow_fill, null, Modifier.size(12.dp), Color.White)
                     if (item.node.duration > 0) {
                         Spacer(Modifier.width(2.dp))
-                        Text(Format.duration(item.node.duration.toLong()), style = MaterialTheme.typography.labelSmall, color = Color.White)
+                        Text(
+                            Format.duration(item.node.duration.toLong()),
+                            style = MaterialTheme.typography.labelSmall, color = Color.White, maxLines = 1, softWrap = false,
+                        )
                     }
                 }
             }
             if (item.node.isFavourite) {
-                Ic(R.drawable.ic_favorite_fill, null, Modifier.align(Alignment.BottomStart).padding(4.dp).size(14.dp), Color.White)
+                // At the top: with many columns there is no space next to the video badge.
+                Ic(
+                    R.drawable.ic_favorite_fill, stringResource(R.string.favourite),
+                    Modifier.align(Alignment.TopEnd).padding(4.dp).clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.55f)).padding(3.dp).size(14.dp),
+                    Color.White,
+                )
             }
         }
         if (selecting) {
@@ -185,14 +197,14 @@ fun MediaCell(
 }
 
 @Composable
-fun DayHeader(section: DaySection, selecting: Boolean, allSelected: Boolean, onToggle: () -> Unit) {
+fun DayHeader(section: DaySection, today: LocalDate, selecting: Boolean, allSelected: Boolean, onToggle: () -> Unit) {
     Surface(color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxWidth()) {
         Row(
             Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            val label = dayLabel(section.day)
-            Text(label, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+            val label = dayLabel(section.day, today)
+            Text(label, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f).semantics { heading() })
             if (selecting) {
                 val description = stringResource(R.string.photos_select_day, label)
                 Box(
@@ -229,6 +241,12 @@ fun MediaGrid(
     header: (LazyGridScope.() -> Unit)? = null,
 ) {
     val selecting = selection.isNotEmpty()
+    // The app can come back on another day with the same photos.
+    var today by remember { mutableStateOf(LocalDate.now()) }
+    LifecycleResumeEffect(Unit) {
+        today = LocalDate.now()
+        onPauseOrDispose {}
+    }
     val latestColumns by rememberUpdatedState(columns)
     val latestOnChange by rememberUpdatedState(onColumnsChange)
     val gridModifier = if (onColumnsChange != null) {
@@ -247,6 +265,7 @@ fun MediaGrid(
             stickyHeader(key = "day-${section.day}", contentType = "day") {
                 DayHeader(
                     section = section,
+                    today = today,
                     selecting = selecting && onToggleDay != null,
                     allSelected = section.items.all { it.handle in selection },
                     onToggle = { onToggleDay?.invoke(section) },
@@ -280,16 +299,14 @@ fun AlbumTile(album: AlbumInfo, title: String, onClick: () -> Unit, modifier: Mo
                 .background(MaterialTheme.colorScheme.surfaceContainerHigh),
             contentAlignment = Alignment.Center,
         ) {
+            AlbumPlaceholder(album)
             if (album.cover != nz.mega.sdk.MegaApiJava.INVALID_HANDLE) {
-                SubcomposeAsyncImage(
+                AsyncImage(
                     model = remember(album.cover) { ImageRequest.Builder(context).data(NodeImage(album.cover)).build() },
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize(),
-                    error = { AlbumPlaceholder(album) },
                 )
-            } else {
-                AlbumPlaceholder(album)
             }
             if (album.isExported) {
                 Ic(
@@ -300,7 +317,10 @@ fun AlbumTile(album: AlbumInfo, title: String, onClick: () -> Unit, modifier: Mo
                 )
             }
         }
-        Text(title, style = MaterialTheme.typography.titleSmall, maxLines = 1, modifier = Modifier.padding(top = 8.dp, start = 4.dp))
+        Text(
+            title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(top = 8.dp, start = 4.dp),
+        )
         Text(
             androidx.compose.ui.res.pluralStringResource(R.plurals.n_items, album.count, album.count),
             style = MaterialTheme.typography.bodySmall,
