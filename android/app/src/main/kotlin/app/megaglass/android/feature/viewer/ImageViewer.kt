@@ -140,7 +140,8 @@ fun ImageViewerScreen(route: ImageViewer) {
     LaunchedEffect(route) {
         val types = setOf(FileType.IMAGE, FileType.VIDEO)
         val (list, index) = catching { loadEntries(route.source, route.handle, types) }.getOrDefault(emptyList<MediaEntry>() to 0)
-        start = index
+        val alone = index < 0
+        start = index.coerceAtLeast(0)
         entries = list
         // The menu can move, rename or hide the item: reload on node changes, so that the pager does not show it after that (UX-2).
         if (route.source is MediaSource.Local || route.source is MediaSource.FolderLink) return@LaunchedEffect
@@ -149,7 +150,7 @@ fun ImageViewerScreen(route: ImageViewer) {
             .debounce(300).conflate()
             .collect {
                 // A failed reload keeps the current list; only an empty result closes the viewer.
-                catching { loadEntries(route.source, route.handle, types) }.onSuccess { (l, _) ->
+                catching { loadEntries(route.source, route.handle, types, startAlone = alone) }.onSuccess { (l, _) ->
                     entries = l
                     if (l.isEmpty()) nav.backFrom(route)
                 }

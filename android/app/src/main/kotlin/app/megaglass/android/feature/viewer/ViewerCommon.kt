@@ -85,8 +85,10 @@ private fun File.toEntry() = MediaEntry(
 /**
  * Items of [source] with a type in [types], and the index of the start item.
  * The start item is [handle] for cloud sources, or the file at MediaSource.Local.path.
+ * A cloud item that is not in the list (for example a hidden one) shows alone, with the index -1.
+ * Without [startAlone], for a reload, the list stays as it is. No items: the start item is gone.
  */
-suspend fun loadEntries(source: MediaSource, handle: Long, types: Set<FileType>): Pair<List<MediaEntry>, Int> =
+suspend fun loadEntries(source: MediaSource, handle: Long, types: Set<FileType>, startAlone: Boolean = true): Pair<List<MediaEntry>, Int> =
     withContext(Dispatchers.IO) {
         val graph = MegaGlassApp.graph
         val settings = graph.settings.current
@@ -105,35 +107,37 @@ suspend fun loadEntries(source: MediaSource, handle: Long, types: Set<FileType>)
                 }
                 media.filter { it.node.type in types }.map { it.node.toEntry(false) }
             }
-            MediaSource.Single -> listOfNotNull(graph.mega.api.getNodeByHandle(handle)?.takeUnless { graph.mega.api.isInRubbish(it) }?.toItem(graph.mega.api, withCounts = false)?.toEntry(false))
+            MediaSource.Single -> emptyList()
             is MediaSource.Local -> {
                 val start = File(source.path)
-                val dir = if (start.isDirectory) start else start.parentFile
-                dir?.listFiles().orEmpty()
-                    .filter { it.isFile && !it.name.startsWith(".") && FileType.of(it.name) in types }
+                start.parentFile?.listFiles().orEmpty()
+                    .filter { it.isFile && (it == start || !it.name.startsWith(".")) && FileType.of(it.name) in types }
                     .sortedBy { it.name.lowercase() }
                     .map { it.toEntry() }
             }
         }
         val startKey = if (source is MediaSource.Local) "f:" + File(source.path).absolutePath else "h:$handle"
-        var index = list.indexOfFirst { it.key == startKey }
-        if (index < 0 && source !is MediaSource.Local) {
-            // The start item is not in the list (other type or filtered): show it alone.
-            val api = if (source is MediaSource.FolderLink) graph.mega.folderApi else graph.mega.api
-            // A start item that is now in the Rubbish bin does not come back alone after a reload (UX-2).
-            val single = api.getNodeByHandle(handle)?.takeUnless { api.isInRubbish(it) }?.toItem(api, withCounts = false)?.toEntry(source is MediaSource.FolderLink)
-            return@withContext if (single != null) listOf(single) to 0 else list to 0
+        val index = list.indexOfFirst { it.key == startKey }
+        when {
+            index >= 0 -> list to index
+            source is MediaSource.Local -> emptyList<MediaEntry>() to 0
+            !startAlone -> list to 0
+            else -> {
+                val api = if (source is MediaSource.FolderLink) graph.mega.folderApi else graph.mega.api
+                val node = api.getNodeByHandle(handle)?.takeUnless { api.isInRubbish(it) }
+                listOfNotNull(node?.toItem(api, withCounts = false)?.toEntry(source is MediaSource.FolderLink)) to -1
+            }
         }
-        if (index < 0) index = 0
-        list to index
     }
 
 private fun children(api: MegaApiJava, parent: Long, order: SortOrder, types: Set<FileType>, showHidden: Boolean, folderLink: Boolean): List<MediaEntry> {
     val node = api.getNodeByHandle(parent) ?: return emptyList()
+    // A file has the access of its folder: one SDK call, not one for each file (MEGAGLASS-PERF-007).
+    val access = api.getAccess(node)
     return api.getChildren(node, order.sdkOrder)
         .asSequence()
-        .filter { it.isFile && (showHidden || !it.isMarkedSensitive) && FileType.of(it.name ?: "") in types }
-        .map { it.toItem(api, withCounts = false).toEntry(folderLink) }
+        .filter { it.isFile && (showHidden || !it.isMarkedSensitive) && FileType.of(displayName(it.name ?: "")) in types }
+        .map { it.toItem(api, withCounts = false, access = access).toEntry(folderLink) }
         .toList()
 }
 
