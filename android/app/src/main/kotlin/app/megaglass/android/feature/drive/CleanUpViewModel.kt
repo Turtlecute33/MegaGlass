@@ -9,16 +9,21 @@ import app.megaglass.android.core.mega.CleanUpFilter
 import app.megaglass.android.core.mega.cleanUp
 import app.megaglass.android.core.util.catching
 import app.megaglass.android.core.util.userMessage
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import nz.mega.sdk.MegaShare
 import java.util.Collections
 
 data class CleanUpState(
-    val folderName: String = "",
+    /** The folder is in an incoming share: its other members lose the files that move. */
+    val shared: Boolean = false,
     /** Null while the scan runs. */
     val files: List<CleanUpFile>? = null,
     val scanned: Int = 0,
@@ -35,8 +40,8 @@ data class CleanUpState(
     val moveError: String? = null,
     val finished: Boolean = false,
 ) {
-    val checked: List<CleanUpFile> get() = matches.filter { it.handle !in unchecked }
-    val checkedSize: Long get() = checked.sumOf { it.size }
+    val checked: List<CleanUpFile> by lazy { matches.filter { it.handle !in unchecked } }
+    val checkedSize: Long by lazy { checked.sumOf { it.size } }
 }
 
 /** Reads one folder tree once, then filters the files in memory. Nothing is deleted for good. */
@@ -46,6 +51,7 @@ class CleanUpViewModel(private val folder: Long) : ViewModel() {
     private val _state = MutableStateFlow(CleanUpState())
     val state: StateFlow<CleanUpState> = _state.asStateFlow()
     private var scanJob: Job? = null
+    private var filterJob: Job? = null
 
     init {
         scan()
@@ -57,23 +63,26 @@ class CleanUpViewModel(private val folder: Long) : ViewModel() {
         _state.update { it.copy(files = null, scanned = 0, scanError = null, matches = emptyList(), originals = emptyMap(), unchecked = emptySet()) }
         scanJob = viewModelScope.launch {
             catching {
-                val name = graph.nodes.item(folder)?.name.orEmpty()
-                _state.update { it.copy(folderName = name) }
-                graph.nodes.cleanUpScan(folder, graph.settings.current.showHidden) { n -> _state.update { it.copy(scanned = n) } }
-            }.onSuccess { files ->
-                _state.update { st ->
-                    val r = files.cleanUp(st.filter, now())
-                    st.copy(files = files, matches = r.matches, originals = r.originals)
-                }
+                val access = graph.nodes.item(folder)?.access ?: MegaShare.ACCESS_OWNER
+                _state.update { it.copy(shared = access < MegaShare.ACCESS_OWNER) }
+                val files = graph.nodes.cleanUpScan(folder, graph.settings.current.showHidden) { n -> _state.update { it.copy(scanned = n) } }
+                files to withContext(Dispatchers.Default) { files.cleanUp(_state.value.filter, now()) }
+            }.onSuccess { (files, r) ->
+                _state.update { it.copy(files = files, matches = r.matches, originals = r.originals) }
             }.onFailure { e ->
                 _state.update { it.copy(scanError = graph.context.resources.userMessage(e)) }
             }
         }
     }
 
-    fun setFilter(filter: CleanUpFilter) = _state.update { st ->
-        val r = st.files.orEmpty().cleanUp(filter, now())
-        st.copy(filter = filter, matches = r.matches, originals = r.originals, unchecked = emptySet())
+    /** The fields show [filter] at once; the list follows, because a large folder takes time. */
+    fun setFilter(filter: CleanUpFilter) {
+        _state.update { it.copy(filter = filter, unchecked = emptySet()) }
+        filterJob?.cancel()
+        filterJob = viewModelScope.launch {
+            val r = withContext(Dispatchers.Default) { _state.value.files.orEmpty().cleanUp(filter, now()) }
+            _state.update { it.copy(matches = r.matches, originals = r.originals) }
+        }
     }
 
     fun toggle(file: CleanUpFile) = _state.update {
@@ -111,6 +120,8 @@ class CleanUpViewModel(private val folder: Long) : ViewModel() {
                     val r = files.cleanUp(cur.filter, now())
                     cur.copy(files = files, matches = r.matches, originals = r.originals, moving = null, moveError = text)
                 }
+                // The screen closed: nothing shows moveError.
+                if (!viewModelScope.isActive) graph.messenger.show(text)
             }
         }
     }

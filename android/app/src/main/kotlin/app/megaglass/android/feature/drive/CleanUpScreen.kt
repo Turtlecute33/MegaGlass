@@ -46,6 +46,7 @@ import app.megaglass.android.ui.components.ConfirmDialog
 import app.megaglass.android.ui.components.EmptyState
 import app.megaglass.android.ui.components.LoadingBox
 import app.megaglass.android.ui.components.NodeThumbnail
+import app.megaglass.android.ui.components.rememberDialogAllowed
 import app.megaglass.android.ui.nav.CleanUp
 import app.megaglass.android.ui.nav.LocalNavigator
 import nz.mega.sdk.MegaShare
@@ -128,7 +129,8 @@ fun CleanUpScreen(route: CleanUp) {
         val n = state.checked.size
         ConfirmDialog(
             title = pluralStringResource(R.plurals.clean_up_confirm_title, n, n),
-            text = pluralStringResource(R.plurals.clean_up_confirm_text, n, n, Format.size(state.checkedSize)),
+            text = if (state.shared) stringResource(R.string.shared_rubbish_text)
+            else pluralStringResource(R.plurals.clean_up_confirm_text, n, n, Format.size(state.checkedSize)),
             confirmLabel = stringResource(R.string.clean_up_move),
             destructive = true,
             icon = R.drawable.ic_delete,
@@ -137,7 +139,7 @@ fun CleanUpScreen(route: CleanUp) {
         )
     }
     state.moveError?.let { text ->
-        AlertDialog(
+        if (rememberDialogAllowed()) AlertDialog(
             onDismissRequest = vm::dismissMoveError,
             title = { Text(stringResource(R.string.error_title)) },
             text = { Text(text) },

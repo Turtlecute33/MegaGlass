@@ -300,7 +300,8 @@ class NodeRepository(private val mega: Mega) {
             }
             onProgress(out.size)
         }
-        out
+        // A file that moved to another folder during the scan is there twice.
+        out.distinctBy { it.handle }
     }
 
     suspend fun deletePermanently(handles: Collection<Long>) = forEach(handles) { node ->
