@@ -192,6 +192,8 @@ class TransferManager(
     var onActive: (() -> Unit)? = null
     var onError: ((String) -> Unit)? = null
     var retryOffline: (suspend (Long) -> Unit)? = null
+    /** Pause all or Resume all: the app keeps it, because the SDK forgets it when the process stops. */
+    var onPaused: (suspend (Boolean) -> Unit)? = null
 
     /** One unit of [pending] work. [done] counts once, and not after the session ended. */
     private inner class Pending {
@@ -611,10 +613,11 @@ class TransferManager(
 
     fun pauseAll(pause: Boolean) {
         scope.launch(Dispatchers.IO) {
-            catching { api.await { pauseTransfers(pause, it) } }.onFailure { onError?.invoke(res.userMessage(it)) }
-            if (synchronized(lock) { records.keys.any { it < 0 } }) {
-                catching { mega.folderApi.await { pauseTransfers(pause, it) } }.onFailure { onError?.invoke(res.userMessage(it)) }
-            }
+            catching {
+                api.await { pauseTransfers(pause, it) }
+                onPaused?.invoke(pause)
+            }.onFailure { onError?.invoke(res.userMessage(it)) }
+            catching { mega.folderApiIfStarted?.await { pauseTransfers(pause, it) } }.onFailure { onError?.invoke(res.userMessage(it)) }
             markDirty()
             if (!pause && !isIdleNow) onActive?.invoke()
         }
@@ -762,6 +765,8 @@ class TransferManager(
 
     fun beginSession() {
         synchronized(lock) { accepting = true }
+        // The state also shows a pause that the session starts with.
+        markDirty()
     }
 
     fun endSession() {

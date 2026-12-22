@@ -104,6 +104,9 @@ class Mega(context: Context) {
      */
     val folderApi: MegaGlassApi by folderApiInstance
 
+    /** [folderApi] when a folder link was open in this process. Does not start it. */
+    val folderApiIfStarted: MegaGlassApi? get() = if (folderApiInstance.isInitialized()) folderApi else null
+
     private val folderTransfers = object : MegaTransferListenerInterface {
         override fun onTransferStart(api: MegaApiJava, transfer: MegaTransfer) {
             transferSink?.onTransferStart(api, transfer)

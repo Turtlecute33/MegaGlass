@@ -157,6 +157,8 @@ class Session(
                         mega.useDeviceId()
                         val sent = withTimeoutOrNull(LOGIN_TIMEOUT_MS) { api.await { fastLogin(saved, it) } }
                         if (sent == null) throw MegaException(MegaError.API_EAGAIN, res.getString(R.string.auth_timed_out))
+                        // After the login, which resets it, and before the SDK resumes the queue.
+                        if (settings.current.transfersPaused) api.await { pauseTransfers(true, it) }
                         fetchNodes()
                     } catch (e: Exception) {
                         // A timed-out request continues in the SDK, and Retry would send a second

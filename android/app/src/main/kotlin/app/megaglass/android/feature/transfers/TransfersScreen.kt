@@ -93,7 +93,8 @@ fun TransfersScreen() {
                     title = { Text(stringResource(R.string.transfers)) },
                     navigationIcon = { BackButton { nav.back() } },
                     actions = {
-                        if (!state.isIdle) {
+                        // Also with an empty queue when something is paused: the pause holds the next transfers.
+                        if (!state.isIdle || state.downloadsPaused || state.uploadsPaused) {
                             IconAction(
                                 if (paused) R.drawable.ic_play_arrow else R.drawable.ic_pause,
                                 stringResource(if (paused) R.string.resume_all else R.string.pause_all),

@@ -80,6 +80,7 @@ class AppGraph(val context: Context) {
         transfers.onActive = { TransferJobService.schedule(context) }
         transfers.onError = { messenger.show(it) }
         transfers.retryOffline = { offline.makeAvailable(listOf(it)) }
+        transfers.onPaused = { paused -> settings.update { it.copy(transfersPaused = paused) } }
         CameraUploads.install(this)
         // The SDK resumes the uploads of an earlier run when the nodes are current; the copies
         // that no upload reads are left over from failed or cancelled uploads, or from a stop
@@ -121,7 +122,7 @@ class AppGraph(val context: Context) {
     private suspend fun clearUserData() {
         // A step that writes or that checks its result can fail, for example with full storage. The
         // steps after it still remove their data, and the first error goes to the session at the end.
-        val settingsCleared = catching { settings.update { it.copy(cameraUploads = false, cuSince = 0) } }
+        val settingsCleared = catching { settings.update { it.copy(cameraUploads = false, cuSince = 0, transfersPaused = false) } }
         CameraUploads.cancel(context)
         transfers.endSession()
         messenger.clear()
