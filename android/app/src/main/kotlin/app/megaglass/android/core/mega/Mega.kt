@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import mega.privacy.android.data.filewrapper.FileWrapper
 import nz.mega.sdk.MegaApiJava
@@ -333,14 +334,29 @@ class Mega(context: Context) {
     suspend fun clearCaches() {
         // Before the lock: an open folder link sees the new owner and stops its load, which can
         // hold the lock for a long time (a large link or no network).
-        folderOwner.value++
-        folderSessionLock.withLock {
-            if (folderApiInstance.isInitialized() && folderApi.isLoggedIn != 0) {
-                withTimeoutOrNull(LOGOUT_TIMEOUT_MS) { catching { folderApi.await { localLogout(it) } } }
-            }
-            clearFolderCache()
-        }
+        folderOwner.update { it + 1 }
+        folderSessionLock.withLock { if (!endFolderSession()) clearFolderCache() }
+        _syncActivity.value = emptyMap()
         baseDir.listFiles()?.forEach { it.deleteRecursively() }
+    }
+
+    /** Ends the folder link of [owner], if no other folder link took over since. */
+    suspend fun closeFolder(owner: Long) {
+        folderSessionLock.withLock { if (folderOwner.value == owner) endFolderSession() }
+    }
+
+    /**
+     * Logs [folderApi] out and deletes its files. False when the logout did not end in time: the
+     * files stay, because the SDK can still use them. Call only with [folderSessionLock] held.
+     * (isLoggedIn is always 0 for a folder link, so it cannot tell whether a link is open.)
+     */
+    suspend fun endFolderSession(): Boolean {
+        if (folderApiInstance.isInitialized()) {
+            val ended = withTimeoutOrNull(LOGOUT_TIMEOUT_MS) { catching { folderApi.await { localLogout(it) } }.isSuccess }
+            if (ended != true) return false
+        }
+        withContext(Dispatchers.IO) { clearFolderCache() }
+        return true
     }
 
     /**
@@ -361,7 +377,7 @@ class Mega(context: Context) {
         all.reclaimThreshold = 0
         all.reclaimTarget = 0
         api.await { fileServiceReclaim(all, it) }
-        if (folderApiInstance.isInitialized() && folderApi.isLoggedIn != 0) folderApi.await { fileServiceReclaim(all, it) }
+        if (folderApiInstance.isInitialized() && folderApi.rootNode != null) folderApi.await { fileServiceReclaim(all, it) }
     }
 
     /**

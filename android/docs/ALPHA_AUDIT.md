@@ -148,8 +148,9 @@ and checked before builds. A fresh checkout must run both SDK scripts as documen
   app-data deletion removes originals.
 - Completion delivery uses an in-process FIFO mailbox; it is not a durable event log. Under a
   prolonged stalled observer its backlog can grow. Disk-image trimming has a recent-reader
-  grace period and is a soft budget. Viewer, open-with and link copies have the same kind of
-  budget (512 MB each, oldest first), applied at start and after each viewer download.
+  grace period and is a soft budget. Viewer and open-with copies have the same kind of budget
+  (512 MB each, oldest first), applied at start and after each viewer download. Link copies go
+  when the link closes, and at the next start after a process stop.
 - Only one public folder SDK session can be active. Superseded entries report that the link must
   be reopened. Native two-way sync runs while the process lives; a continuous Android sync
   service is not implemented. Chat/calls are intentionally excluded. Navigation remains based

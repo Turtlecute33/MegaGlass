@@ -48,6 +48,7 @@ import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withLock
 import nz.mega.sdk.MegaEvent
 import java.io.File
 import java.io.IOException
@@ -102,9 +103,12 @@ class AppGraph(val context: Context) {
                     if (!files.capturesDir.list().isNullOrEmpty()) showSaved(files.rescueCaptures(transfers.uploadingPaths()))
                 }
         }
-        // Decrypted copies of cloud files stay only up to a size limit.
+        // Decrypted copies of cloud files stay only up to a size limit. Those of public links stay
+        // only while the link is open, and no link is open in a new process.
         scope.launch(Dispatchers.IO) {
-            listOf("preview", "open", "links").forEach { trimImageCache(File(context.cacheDir, it), PreviewCache.BUDGET) }
+            File(context.cacheDir, "links").deleteRecursively()
+            mega.folderSessionLock.withLock { mega.clearFolderCache() }
+            listOf("preview", "open").forEach { trimImageCache(File(context.cacheDir, it), PreviewCache.BUDGET) }
         }
         // The SDK stops all syncs when it cannot use its database.
         scope.launch {
