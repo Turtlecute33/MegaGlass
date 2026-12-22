@@ -26,20 +26,23 @@ public class MegaGlassApi extends MegaApiJava {
         megaApi.setStatsId(id);
     }
 
-    /** Receives each sync that the SDK adds or loads. */
-    public interface SyncAddedListener {
+    /** The sync callbacks that MegaApiJava does not forward. They come on the SDK thread. */
+    public interface SyncListener {
+        /**
+         * A sync was added or loaded. The SDK loads the saved syncs when the nodes are fetched and
+         * resumes them later, when the nodes are current; this call comes between the two. The
+         * sync object is valid only during the call.
+         */
         void onSyncAdded(MegaSync sync);
+
+        /** The state of all syncs together changed, for example "stalled". */
+        void onGlobalSyncStateChanged();
     }
 
     /** The SDK keeps only a weak reference to a listener object. */
-    private MegaListener syncAdded;
+    private MegaListener syncCallbacks;
 
-    /**
-     * MegaApiJava does not forward onSyncAdded. The SDK loads the saved syncs when the nodes are
-     * fetched and resumes them later, when the nodes are current; {@code listener} runs between
-     * the two, on the SDK thread. The sync object is valid only during the call.
-     */
-    public void setSyncAddedListener(SyncAddedListener listener) {
+    public void setSyncListener(SyncListener listener) {
         MegaListener forwarding = new MegaListener() {
             @Override
             public void onSyncAdded(MegaApi api, MegaSync sync) {
@@ -50,8 +53,13 @@ public class MegaGlassApi extends MegaApiJava {
                     android.util.Log.w("MegaGlassApi", "onSyncAdded failed: " + e.getClass().getSimpleName());
                 }
             }
+
+            @Override
+            public void onGlobalSyncStateChanged(MegaApi api) {
+                listener.onGlobalSyncStateChanged();
+            }
         };
-        syncAdded = forwarding;
+        syncCallbacks = forwarding;
         megaApi.addListener(forwarding);
     }
 
@@ -59,11 +67,6 @@ public class MegaGlassApi extends MegaApiJava {
     public void setSyncState(long backupId, MegaSync.SyncRunningState state,
                              MegaRequestListenerInterface listener) {
         megaApi.setSyncRunState(backupId, state, requestListener(listener));
-    }
-
-    /** Same as above, without waiting for the result. */
-    public void setSyncState(long backupId, MegaSync.SyncRunningState state) {
-        megaApi.setSyncRunState(backupId, state);
     }
 
     public void removeSync(long backupId, MegaRequestListenerInterface listener) {

@@ -13,6 +13,7 @@ import app.megaglass.android.core.camera.CameraUploads
 import app.megaglass.android.core.mega.SessionState
 import app.megaglass.android.feature.contacts.ContactDirectory
 import app.megaglass.android.feature.photos.PhotosRepository
+import app.megaglass.android.feature.sync.syncsStoppedText
 import app.megaglass.android.feature.viewer.PreviewCache
 import app.megaglass.android.feature.viewer.PlaybackService
 import app.megaglass.android.core.Messenger
@@ -104,6 +105,12 @@ class AppGraph(val context: Context) {
         // Decrypted copies of cloud files stay only up to a size limit.
         scope.launch(Dispatchers.IO) {
             listOf("preview", "open", "links").forEach { trimImageCache(File(context.cacheDir, it), PreviewCache.BUDGET) }
+        }
+        // The SDK stops all syncs when it cannot use its database.
+        scope.launch {
+            mega.events.filter { it.type == MegaEvent.EVENT_FATAL_ERROR && mega.hasSyncs() }.collect { event ->
+                syncsStoppedText(event.number.toInt())?.let { messenger.show(context.getString(it)) }
+            }
         }
         // Thumbnails of changed files are stale.
         scope.launch {

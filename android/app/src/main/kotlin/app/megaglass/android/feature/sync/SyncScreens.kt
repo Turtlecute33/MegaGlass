@@ -52,6 +52,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import app.megaglass.android.MegaGlassApp
 import app.megaglass.android.R
+import app.megaglass.android.core.mega.SyncActivity
 import app.megaglass.android.core.storage.displayName
 import app.megaglass.android.feature.drive.FolderPickerDialog
 import app.megaglass.android.feature.settings.NoticeCard
@@ -84,6 +85,7 @@ fun SyncsScreen(vm: SyncViewModel = viewModel()) {
     val context = LocalContext.current
     val resources = LocalResources.current
     val state by vm.state.collectAsStateWithLifecycle()
+    val activity by vm.activity.collectAsStateWithLifecycle()
     val storage = rememberStorageAccess()
     var step by remember { mutableStateOf<AddStep?>(null) }
     var removing by remember { mutableStateOf<SyncItem?>(null) }
@@ -175,7 +177,7 @@ fun SyncsScreen(vm: SyncViewModel = viewModel()) {
             else -> items(syncs, key = { it.backupId }) { item ->
                 SyncCard(
                     item = item,
-                    activity = state.activity[item.backupId],
+                    activity = activity[item.backupId],
                     onOpenCloud = { nav.navigate(Folder(item.remoteHandle)) },
                     onPause = { vm.pause(item) },
                     // Resume only with all-files access (see Mega.holdSyncsWithoutAccess).
@@ -253,9 +255,9 @@ fun SyncsScreen(vm: SyncViewModel = viewModel()) {
                 if (list.isEmpty()) Text(stringResource(R.string.sync_stalled_none), color = MaterialTheme.colorScheme.onSurfaceVariant)
                 list.forEach { stall ->
                     Column(Modifier.padding(vertical = 12.dp)) {
-                        Text(stall.reason, style = MaterialTheme.typography.titleSmall)
-                        if (stall.localPath.isNotEmpty()) PathRow(R.drawable.ic_phone_android, stall.localPath)
-                        if (stall.cloudPath.isNotEmpty()) PathRow(R.drawable.ic_cloud, stall.cloudPath)
+                        Text(stringResource(stall.text), style = MaterialTheme.typography.titleSmall)
+                        stall.localPaths.forEach { PathRow(R.drawable.ic_phone_android, it) }
+                        stall.cloudPaths.forEach { PathRow(R.drawable.ic_cloud, it) }
                     }
                     HorizontalDivider()
                 }
@@ -284,14 +286,15 @@ private fun SyncCard(
     onRemove: () -> Unit,
 ) {
     var menu by remember { mutableStateOf(false) }
-    val busy = activity != null && (activity.scanning || activity.syncing)
+    val busy = item.state == SyncRunState.RUNNING && activity != null && (activity.scanning || activity.syncing)
     val (statusText, statusColor) = when {
         item.error != null -> item.error to MaterialTheme.colorScheme.error
         item.state == SyncRunState.PAUSED -> stringResource(R.string.sync_paused) to MaterialTheme.colorScheme.onSurfaceVariant
-        item.state == SyncRunState.LOADING -> stringResource(R.string.sync_loading) to MaterialTheme.colorScheme.onSurfaceVariant
         item.state == SyncRunState.DISABLED -> stringResource(R.string.sync_disabled) to MaterialTheme.colorScheme.error
-        activity?.scanning == true -> stringResource(R.string.sync_scanning) to MaterialTheme.colorScheme.primary
-        activity?.syncing == true ->
+        // A running sync without a report is not up to date yet.
+        item.state == SyncRunState.LOADING || activity == null -> stringResource(R.string.sync_loading) to MaterialTheme.colorScheme.onSurfaceVariant
+        activity.scanning -> stringResource(R.string.sync_scanning) to MaterialTheme.colorScheme.primary
+        activity.syncing ->
             stringResource(R.string.sync_syncing, activity.uploads, activity.downloads) to MaterialTheme.colorScheme.primary
         else -> stringResource(R.string.sync_up_to_date) to AppTheme.extra.success
     }

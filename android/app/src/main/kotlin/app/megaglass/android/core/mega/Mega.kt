@@ -2,6 +2,7 @@ package app.megaglass.android.core.mega
 
 import android.content.Context
 import android.os.Environment
+import androidx.compose.runtime.Immutable
 import app.megaglass.android.BuildConfig
 import app.megaglass.android.core.util.catching
 import app.megaglass.android.core.util.invalidationEmitter
@@ -11,6 +12,8 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -64,7 +67,9 @@ class NodeChange(
     fun touches(handle: Long) = all || handle in handles || handle in parents
 }
 
-data class SyncChange(val backupId: Long, val stats: MegaSyncStats?)
+/** What a sync does now. */
+@Immutable
+data class SyncActivity(val scanning: Boolean, val syncing: Boolean, val uploads: Int, val downloads: Int)
 
 /**
  * Owns the MEGA SDK instance and turns its listener callbacks into flows and suspend calls.
@@ -154,8 +159,13 @@ class Mega(context: Context) {
     /** Albums (sets) or their elements changed. */
     val sets: SharedFlow<Unit> = _sets
 
-    private val _syncs = MutableSharedFlow<SyncChange>(extraBufferCapacity = 64)
-    val syncs: SharedFlow<SyncChange> = _syncs
+    private val _syncs = MutableSharedFlow<Unit>(extraBufferCapacity = 16)
+    /** The list of syncs, the state of one, or the "stalled" state changed. */
+    val syncs: SharedFlow<Unit> = _syncs
+
+    private val _syncActivity = MutableStateFlow<Map<Long, SyncActivity>>(emptyMap())
+    /** The last activity of each running sync, by backup ID. A sync that did not report yet since its start has none. */
+    val syncActivity: StateFlow<Map<Long, SyncActivity>> = _syncActivity
 
     private val _events = MutableSharedFlow<MegaEvent>(extraBufferCapacity = 32)
     val events: SharedFlow<MegaEvent> = _events
@@ -230,7 +240,7 @@ class Mega(context: Context) {
 
         override fun onEvent(api: MegaApiJava, event: MegaEvent?) {
             // Only the events the app reads, so frequent network-activity events cannot fill the buffer.
-            if (event != null && (event.type == MegaEvent.EVENT_NODES_CURRENT || event.type == MegaEvent.EVENT_ACCOUNT_BLOCKED)) _events.tryEmit(event)
+            if (event != null && event.type in USED_EVENTS) _events.tryEmit(event)
         }
 
         override fun onSetsUpdate(api: MegaApiJava, sets: ArrayList<MegaSet>?) {
@@ -241,29 +251,42 @@ class Mega(context: Context) {
             _sets.tryEmit(Unit)
         }
 
-        override fun onGlobalSyncStateChanged(api: MegaApiJava) {
-            _syncs.tryEmit(SyncChange(-1, null))
-        }
-
         override fun onSyncDeleted(api: MegaApiJava, sync: MegaSync) {
-            _syncs.tryEmit(SyncChange(sync.backupId, null))
+            _syncActivity.update { it - sync.backupId }
+            _syncs.tryEmit(Unit)
         }
 
         override fun onSyncStatsUpdated(api: MegaApiJava, syncStats: MegaSyncStats) {
-            _syncs.tryEmit(SyncChange(syncStats.backupId, syncStats))
+            val activity = SyncActivity(syncStats.isScanning, syncStats.isSyncing, syncStats.uploadCount, syncStats.downloadCount)
+            _syncActivity.update { it + (syncStats.backupId to activity) }
         }
 
         override fun onSyncStateChanged(api: MegaApiJava, sync: MegaSync) {
             holdSync(sync)
-            _syncs.tryEmit(SyncChange(sync.backupId, null))
+            if (sync.runState != MegaSync.SyncRunningState.RUNSTATE_RUNNING.swigValue()) _syncActivity.update { it - sync.backupId }
+            _syncs.tryEmit(Unit)
+        }
+
+        /** Not forwarded by the SDK bridge: see [syncListener]. */
+        override fun onGlobalSyncStateChanged(api: MegaApiJava) {}
+    }
+
+    private val syncListener = object : MegaGlassApi.SyncListener {
+        // Saved syncs come here before the SDK resumes them.
+        override fun onSyncAdded(sync: MegaSync) {
+            holdSync(sync)
+            _syncs.tryEmit(Unit)
+        }
+
+        override fun onGlobalSyncStateChanged() {
+            _syncs.tryEmit(Unit)
         }
     }
 
     init {
         MegaApiJava.setLogLevel(MegaApiJava.LOG_LEVEL_ERROR)
         api.addListener(listener)
-        // Saved syncs: before the SDK resumes them.
-        api.setSyncAddedListener(::holdSync)
+        api.setSyncListener(syncListener)
     }
 
     /** True when a sync of [localPath] needs all-files access: the folder is in shared storage. */
@@ -279,9 +302,11 @@ class Mega(context: Context) {
         if (state == MegaSync.SyncRunningState.RUNSTATE_SUSPENDED.swigValue() ||
             state == MegaSync.SyncRunningState.RUNSTATE_DISABLED.swigValue()) return
         if (!needsAllFilesAccess(sync.localFolder) || Environment.isExternalStorageManager()) return
-        api.setSyncState(sync.backupId, MegaSync.SyncRunningState.RUNSTATE_SUSPENDED)
+        api.pauseSync(sync.backupId)
         syncsPausedForAccess.value = true
     }
+
+    fun hasSyncs(): Boolean = api.syncs.keepAlive { it.size() > 0 }
 
     /** Pauses the syncs that need all-files access when it is missing. Call when the app comes to the front. */
     fun holdSyncsWithoutAccess() {
@@ -358,6 +383,7 @@ class Mega(context: Context) {
         val INVALID_HANDLE: Long = MegaApiJava.INVALID_HANDLE
         private const val LOGOUT_TIMEOUT_MS = 15_000L
         private const val DEVICE_ID_FILE = "device-id"
+        private val USED_EVENTS = setOf(MegaEvent.EVENT_NODES_CURRENT, MegaEvent.EVENT_ACCOUNT_BLOCKED, MegaEvent.EVENT_FATAL_ERROR)
     }
 }
 

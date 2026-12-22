@@ -1,27 +1,30 @@
 package app.megaglass.android.feature.sync
 
 import app.megaglass.android.core.util.catching
+import app.megaglass.android.core.util.userMessage
 
+import androidx.annotation.StringRes
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import app.megaglass.android.MegaGlassApp
 import app.megaglass.android.R
 import app.megaglass.android.core.mega.MegaException
+import app.megaglass.android.core.mega.SyncActivity
 import app.megaglass.android.core.mega.await
 import app.megaglass.android.core.mega.keepAlive
 import app.megaglass.android.core.storage.displayName
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.debounce
-import kotlinx.coroutines.flow.filter
-import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import nz.mega.sdk.MegaSync
 import nz.mega.sdk.MegaSyncStall
+import nz.mega.sdk.MegaSyncStall.SyncPathProblem
 import java.io.File
 
 enum class SyncRunState { RUNNING, PAUSED, LOADING, DISABLED }
@@ -41,14 +44,10 @@ data class SyncItem(
 )
 
 @Immutable
-data class SyncActivity(val scanning: Boolean, val syncing: Boolean, val uploads: Int, val downloads: Int)
-
-@Immutable
-data class StallItem(val reason: String, val localPath: String, val cloudPath: String)
+data class StallItem(@StringRes val text: Int, val localPaths: List<String>, val cloudPaths: List<String>)
 
 data class SyncsState(
     val syncs: List<SyncItem>? = null,
-    val activity: Map<Long, SyncActivity> = emptyMap(),
     val stalled: Boolean = false,
     /** Some syncs are paused because all-files access is missing. */
     val accessMissing: Boolean = false,
@@ -62,35 +61,24 @@ class SyncViewModel : ViewModel() {
 
     private val _state = MutableStateFlow(SyncsState())
     val state: StateFlow<SyncsState> = _state.asStateFlow()
+    val activity: StateFlow<Map<Long, SyncActivity>> get() = graph.mega.syncActivity
+    private var loadJob: Job? = null
 
     init {
         load()
-        viewModelScope.launch {
-            graph.mega.syncs.collect { change ->
-                val stats = change.stats
-                if (stats != null) {
-                    _state.update {
-                        it.copy(
-                            activity = it.activity + (stats.backupId to SyncActivity(
-                                stats.isScanning, stats.isSyncing, stats.uploadCount, stats.downloadCount,
-                            )),
-                        )
-                    }
-                }
-            }
-        }
-        viewModelScope.launch {
-            graph.mega.syncs.filter { it.stats == null }.debounce(300).collect { load() }
-        }
+        viewModelScope.launch { graph.mega.syncs.debounce(300).collect { load() } }
     }
 
-    fun load() = viewModelScope.launch {
-        val (items, stalled) = withContext(Dispatchers.IO) {
-            val list = api.syncs
-            list.keepAlive { (0 until it.size()).map { i -> it.get(i).toItem() } } to api.isSyncStalled
+    fun load() {
+        loadJob?.cancel()
+        loadJob = viewModelScope.launch {
+            val (items, stalled) = withContext(Dispatchers.IO) {
+                val list = api.syncs
+                list.keepAlive { (0 until it.size()).map { i -> it.get(i).toItem() } } to api.isSyncStalled
+            }
+            val accessMissing = !graph.files.hasAllFilesAccess && items.any { it.needsAccess }
+            _state.value = SyncsState(items, stalled, accessMissing)
         }
-        val accessMissing = !graph.files.hasAllFilesAccess && items.any { it.needsAccess }
-        _state.update { it.copy(syncs = items, stalled = stalled, accessMissing = accessMissing) }
     }
 
     private fun MegaSync.toItem(): SyncItem {
@@ -134,7 +122,7 @@ class SyncViewModel : ViewModel() {
         viewModelScope.launch {
             try {
                 catching { withContext(Dispatchers.IO) { block() } }
-                    .onFailure { graph.messenger.show(it.syncMessage() ?: "Sync operation failed") }
+                    .onFailure { graph.messenger.show(it.syncMessage()) }
                 load()
             } finally {
                 busy.remove(item.backupId)
@@ -149,9 +137,9 @@ class SyncViewModel : ViewModel() {
         }
     }.fold(onSuccess = { load(); null }, onFailure = { load(); it.syncMessage() })
 
-    /** The sync reason of a failed sync request (for example "Active sync below path"), else the API error. */
-    private fun Throwable.syncMessage(): String? =
-        (this as? MegaException)?.syncError?.takeIf { it != 0 }?.let(MegaSync::getMegaSyncErrorCode) ?: message
+    /** The sync reason of a failed sync request (for example "Active sync below path"), else the text of the error. */
+    private fun Throwable.syncMessage(): String =
+        (this as? MegaException)?.syncError?.takeIf { it != 0 }?.let(MegaSync::getMegaSyncErrorCode) ?: graph.context.resources.userMessage(this)
 
     /** Items that the sync cannot resolve alone (name clashes, permissions, ...). */
     suspend fun stalls(): List<StallItem> = withContext(Dispatchers.IO) {
@@ -161,22 +149,15 @@ class SyncViewModel : ViewModel() {
             val list = r.megaSyncStallList ?: return@keepAlive emptyList()
             (0 until list.size()).map { i ->
                 val s = list.get(i)
-                StallItem(
-                    reason = stallReason(s.reason()),
-                    localPath = if (s.pathCount(false) > 0) displayName(s.path(false, 0).orEmpty()) else "",
-                    cloudPath = if (s.pathCount(true) > 0) displayName(s.path(true, 0).orEmpty()) else "",
-                )
+                val problems = listOf(false, true).flatMap { cloud ->
+                    (0 until s.pathCount(cloud).toInt()).map { SyncPathProblem.swigToEnum(s.pathProblem(cloud, it)) }
+                }
+                StallItem(stallText(s.reason(), problems), s.paths(cloud = false), s.paths(cloud = true))
             }
         }
     }
 
-    /** "LocalAndRemoteChangedSinceLastSyncedState_userMustChoose" -> "Local and remote changed since last synced state, user must choose". */
-    private fun stallReason(reason: MegaSyncStall.SyncStallReason): String {
-        val words = reason.toString()
-            .replace('_', ' ')
-            .replace(Regex("(?<=[a-z])(?=[A-Z])"), " ")
-            .lowercase()
-            .trim()
-        return words.replaceFirstChar { it.uppercase() }
-    }
+    /** A move has two paths on a side; each of them can be empty. */
+    private fun MegaSyncStall.paths(cloud: Boolean): List<String> =
+        (0 until pathCount(cloud).toInt()).map { displayName(path(cloud, it).orEmpty()) }.filter { it.isNotEmpty() }
 }
