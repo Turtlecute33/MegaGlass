@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -23,6 +24,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MediumFlexibleTopAppBar
 import androidx.compose.material3.RadioButton
@@ -42,6 +46,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.megaglass.android.R
@@ -136,7 +145,11 @@ fun SettingRowView(row: SettingRow, index: Int, count: Int, modifier: Modifier =
         is SettingRow.Toggle -> SegmentedListItem(
             onClick = { row.onChange(!row.checked) },
             shapes = shapes,
-            modifier = modifier,
+            // The Switch only shows the state: the row is the switch for TalkBack.
+            modifier = modifier.semantics {
+                role = Role.Switch
+                toggleableState = ToggleableState(row.checked)
+            },
             enabled = row.enabled,
             leadingContent = leading,
             supportingContent = row.summary?.let { { Text(it) } },
@@ -257,6 +270,20 @@ fun NoticeCard(
             Ic(icon, null, Modifier.size(20.dp))
             Text(text, style = MaterialTheme.typography.bodyMedium)
         }
+    }
+}
+
+/** The main button of a form. While [busy] it shows a spinner, and TalkBack still reads [text]. */
+@Composable
+fun FormButton(text: String, busy: Boolean, enabled: Boolean, onClick: () -> Unit) {
+    Button(
+        onClick = onClick,
+        enabled = enabled && !busy,
+        modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).semantics { if (busy) contentDescription = text },
+        shapes = ButtonDefaults.shapes(),
+    ) {
+        if (busy) LoadingIndicator(Modifier.size(28.dp), color = MaterialTheme.colorScheme.primary)
+        else Text(text, style = MaterialTheme.typography.titleMedium)
     }
 }
 

@@ -30,11 +30,9 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
-import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -395,19 +393,6 @@ fun SessionsScreen() {
             onConfirm = { close(s.handle) },
             onDismiss = { kill = null },
         )
-    }
-}
-
-@Composable
-private fun FormButton(text: String, busy: Boolean, enabled: Boolean, onClick: () -> Unit) {
-    Button(
-        onClick = onClick,
-        enabled = enabled && !busy,
-        modifier = Modifier.fillMaxWidth().height(56.dp),
-        shapes = ButtonDefaults.shapes(),
-    ) {
-        if (busy) LoadingIndicator(Modifier.size(28.dp), color = MaterialTheme.colorScheme.onPrimary)
-        else Text(text, style = MaterialTheme.typography.titleMedium)
     }
 }
 

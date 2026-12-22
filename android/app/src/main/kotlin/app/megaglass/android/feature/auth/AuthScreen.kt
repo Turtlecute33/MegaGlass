@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
@@ -38,7 +39,6 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -74,6 +74,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import app.megaglass.android.R
+import app.megaglass.android.feature.settings.FormButton
 import app.megaglass.android.feature.settings.NoticeCard
 import app.megaglass.android.ui.components.BackButton
 import app.megaglass.android.ui.components.Ic
@@ -164,11 +165,11 @@ private fun Welcome(notice: String?, onLogin: () -> Unit, onSignup: () -> Unit) 
             NoticeCard(R.drawable.ic_warning, notice)
         }
         Spacer(Modifier.height(64.dp))
-        Button(onClick = onLogin, modifier = Modifier.fillMaxWidth().height(56.dp), shapes = ButtonDefaults.shapes()) {
+        Button(onClick = onLogin, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp), shapes = ButtonDefaults.shapes()) {
             Text(stringResource(R.string.auth_login), style = MaterialTheme.typography.titleMedium)
         }
         Spacer(Modifier.height(12.dp))
-        OutlinedButton(onClick = onSignup, modifier = Modifier.fillMaxWidth().height(56.dp)) {
+        OutlinedButton(onClick = onSignup, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)) {
             Text(stringResource(R.string.auth_create_account), style = MaterialTheme.typography.titleMedium)
         }
         Spacer(Modifier.height(24.dp))
@@ -203,19 +204,6 @@ private fun ErrorText(error: String?) {
             style = MaterialTheme.typography.bodyMedium,
             modifier = Modifier.padding(vertical = 8.dp),
         )
-    }
-}
-
-@Composable
-private fun PrimaryButton(text: String, busy: Boolean, enabled: Boolean, onClick: () -> Unit) {
-    Button(
-        onClick = onClick,
-        enabled = enabled && !busy,
-        modifier = Modifier.fillMaxWidth().height(56.dp),
-        shapes = ButtonDefaults.shapes(),
-    ) {
-        if (busy) LoadingIndicator(Modifier.size(28.dp), color = MaterialTheme.colorScheme.onPrimary)
-        else Text(text, style = MaterialTheme.typography.titleMedium)
     }
 }
 
@@ -290,7 +278,7 @@ private fun Login(state: AuthState, notice: String?, vm: AuthViewModel) {
     ErrorText(state.error)
     TextButton(onClick = { vm.go(AuthStep.FORGOT) }) { Text(stringResource(R.string.auth_forgot)) }
     Spacer(Modifier.height(16.dp))
-    PrimaryButton(stringResource(R.string.auth_login), state.busy, canSubmit, submit)
+    FormButton(stringResource(R.string.auth_login), state.busy, canSubmit, submit)
 }
 
 @Composable
@@ -303,7 +291,7 @@ private fun TwoFactor(state: AuthState, vm: AuthViewModel) {
     })
     ErrorText(state.error)
     Spacer(Modifier.height(24.dp))
-    PrimaryButton(stringResource(R.string.auth_verify), state.busy, code.length == 6) { vm.submitCode(code) }
+    FormButton(stringResource(R.string.auth_verify), state.busy, code.length == 6) { vm.submitCode(code) }
 }
 
 /** Six boxes for a one-time code; a hidden text field takes the input (and autofill). */
@@ -385,7 +373,7 @@ private fun Signup(state: AuthState, vm: AuthViewModel) {
     }
     ErrorText(state.error)
     Spacer(Modifier.height(16.dp))
-    PrimaryButton(stringResource(R.string.auth_create_account), state.busy, valid) { vm.signup(first, last, email, password) }
+    FormButton(stringResource(R.string.auth_create_account), state.busy, valid) { vm.signup(first, last, email, password) }
     Spacer(Modifier.height(32.dp))
 }
 
@@ -419,7 +407,7 @@ private fun Forgot(state: AuthState, vm: AuthViewModel) {
     EmailField(email, { email = it })
     ErrorText(state.error)
     Spacer(Modifier.height(24.dp))
-    PrimaryButton(stringResource(R.string.auth_send_link), state.busy, email.contains('@')) { vm.forgot(email) }
+    FormButton(stringResource(R.string.auth_send_link), state.busy, email.contains('@')) { vm.forgot(email) }
 }
 
 @Composable
@@ -444,7 +432,7 @@ private fun Info(
         Text(text, style = MaterialTheme.typography.bodyLarge, textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant)
         ErrorText(state.error)
         Spacer(Modifier.height(32.dp))
-        FilledTonalButton(onClick = onAction, enabled = !state.busy, modifier = Modifier.fillMaxWidth().height(52.dp)) { Text(action) }
+        FilledTonalButton(onClick = onAction, enabled = !state.busy, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) { Text(action) }
         if (secondary != null && onSecondary != null) {
             TextButton(onClick = onSecondary) { Text(secondary) }
         }
