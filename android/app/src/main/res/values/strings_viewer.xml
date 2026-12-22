@@ -10,12 +10,15 @@
     <string name="viewer_back_10">Back 10 seconds</string>
     <string name="viewer_forward_10">Forward 10 seconds</string>
     <string name="viewer_rotate">Rotate</string>
+    <string name="viewer_speed">Playback speed</string>
+    <string name="viewer_seek">Playback position</string>
     <string name="viewer_toggle_controls">Show or hide the controls</string>
     <string name="viewer_shuffle">Shuffle</string>
     <string name="viewer_repeat">Repeat</string>
     <string name="viewer_queue">Up next</string>
     <string name="viewer_now_playing">Now playing</string>
     <string name="viewer_stream_error">Cannot start streaming. Try again.</string>
+    <string name="viewer_playback_error">This file cannot be played.</string>
     <string name="viewer_transfer_limit">The MEGA transfer limit is used up. Playback works again in about %1$d min.</string>
     <string name="viewer_page">Page %1$d of %2$d</string>
     <string name="viewer_pdf_error">This PDF cannot be opened. It may be damaged or protected with a password.</string>

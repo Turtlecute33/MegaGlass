@@ -4,6 +4,7 @@ import app.megaglass.android.core.util.catching
 
 import android.content.ComponentName
 import android.net.Uri
+import androidx.annotation.OptIn
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -55,6 +56,8 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.common.util.Util
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import app.megaglass.android.MegaGlassApp
@@ -164,13 +167,13 @@ fun AudioPlayerScreen(route: AudioPlayer) {
     }
 }
 
+@OptIn(UnstableApi::class)
 @Composable
 private fun AudioContent(player: Player) {
     val ui = remember(player) { PlayerUi(player) }
     DisposableEffect(player) {
         player.addListener(ui.listener)
         ui.update()
-        ui.error = player.playerError?.let { it.message ?: it.errorCodeName }
         onDispose { player.removeListener(ui.listener) }
     }
     LaunchedEffect(ui) {
@@ -226,14 +229,14 @@ private fun AudioContent(player: Player) {
                         Ic(R.drawable.ic_skip_previous_fill, stringResource(R.string.viewer_previous), Modifier.size(32.dp))
                     }
                     FilledIconButton(
-                        onClick = { if (player.isPlaying) player.pause() else player.play() },
+                        onClick = { Util.handlePlayPauseButtonAction(player) },
                         modifier = Modifier.size(88.dp),
-                        shape = if (ui.isPlaying) MaterialShapes.Cookie9Sided.toShape() else MaterialShapes.Circle.toShape(),
+                        shape = if (ui.showPlay) MaterialShapes.Circle.toShape() else MaterialShapes.Cookie9Sided.toShape(),
                         colors = IconButtonDefaults.filledIconButtonColors(),
                     ) {
                         Ic(
-                            if (ui.isPlaying) R.drawable.ic_pause else R.drawable.ic_play_arrow_fill,
-                            stringResource(if (ui.isPlaying) R.string.viewer_pause else R.string.viewer_play),
+                            if (ui.showPlay) R.drawable.ic_play_arrow_fill else R.drawable.ic_pause,
+                            stringResource(if (ui.showPlay) R.string.viewer_play else R.string.viewer_pause),
                             Modifier.size(44.dp),
                         )
                     }
@@ -254,14 +257,16 @@ private fun AudioContent(player: Player) {
                         )
                     }
                 }
-                ui.error?.let { message ->
+                ui.error?.let { e ->
                     Spacer(Modifier.height(16.dp))
-                    Text(message, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error, textAlign = TextAlign.Center)
-                    TextButton(onClick = {
-                        ui.error = null
-                        player.prepare()
-                        player.play()
-                    }) { Text(stringResource(R.string.retry)) }
+                    val local = PlaybackQueue[current?.mediaId]?.isLocal == true
+                    Text(
+                        stringResource(playbackErrorText(e, local)),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.error,
+                        textAlign = TextAlign.Center,
+                    )
+                    TextButton(onClick = { Util.handlePlayButtonAction(player) }) { Text(stringResource(R.string.retry)) }
                 }
                 if (queue.size > 1) {
                     Spacer(Modifier.height(24.dp))

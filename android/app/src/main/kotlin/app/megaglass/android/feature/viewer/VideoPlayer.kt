@@ -1,9 +1,11 @@
 package app.megaglass.android.feature.viewer
 
 import android.content.pm.ActivityInfo
+import android.content.res.Configuration
 import android.net.Uri
 import androidx.activity.compose.LocalActivity
 import androidx.annotation.OptIn
+import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -14,14 +16,18 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -53,12 +59,18 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalAccessibilityManager
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -69,6 +81,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.common.util.Util
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.compose.ContentFrame
@@ -91,12 +104,13 @@ import java.io.File
 class PlayerUi(val player: Player) {
     var isPlaying by mutableStateOf(false)
     var buffering by mutableStateOf(true)
-    var ended by mutableStateOf(false)
+    /** The button shows Play: paused, ended or failed. Not while the player loads data to go on. */
+    var showPlay by mutableStateOf(false)
     var duration by mutableLongStateOf(0)
     var position by mutableLongStateOf(0)
     var buffered by mutableLongStateOf(0)
     var speed by mutableFloatStateOf(1f)
-    var error by mutableStateOf<String?>(null)
+    var error by mutableStateOf<PlaybackException?>(null)
     var currentIndex by mutableIntStateOf(0)
     var itemCount by mutableIntStateOf(0)
     var shuffle by mutableStateOf(false)
@@ -111,15 +125,13 @@ class PlayerUi(val player: Player) {
             }
             update()
         }
-        override fun onPlayerError(error: PlaybackException) {
-            this@PlayerUi.error = error.message ?: error.errorCodeName
-        }
     }
 
+    @OptIn(UnstableApi::class)
     fun update() {
         isPlaying = player.isPlaying
         buffering = player.playbackState == Player.STATE_BUFFERING
-        ended = player.playbackState == Player.STATE_ENDED
+        showPlay = Util.shouldShowPlayButton(player)
         duration = player.duration.coerceAtLeast(0)
         position = player.currentPosition.coerceAtLeast(0)
         buffered = player.bufferedPosition.coerceAtLeast(0)
@@ -129,9 +141,21 @@ class PlayerUi(val player: Player) {
         shuffle = player.shuffleModeEnabled
         repeatMode = player.repeatMode
         // The error goes away when playback recovers by any control, not only by Retry.
-        if (player.playerError == null) error = null
+        error = player.playerError
     }
 }
+
+/** The text for the user; the text of [e] is for developers. A [local] file does not stream. */
+@StringRes
+internal fun playbackErrorText(e: PlaybackException, local: Boolean): Int {
+    val io = e.errorCode in PlaybackException.ERROR_CODE_IO_UNSPECIFIED until PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED
+    return if (io && !local) R.string.viewer_stream_error else R.string.viewer_playback_error
+}
+
+/** Dark behind the white controls, also on a bright picture. The bars fade out only at their edge. */
+private val CONTROL_SCRIM = Color.Black.copy(alpha = 0.55f)
+private val TOP_SCRIM = Brush.verticalGradient(0f to Color.Black.copy(alpha = 0.7f), 0.75f to Color.Black.copy(alpha = 0.5f), 1f to Color.Transparent)
+private val BOTTOM_SCRIM = Brush.verticalGradient(0f to Color.Transparent, 0.25f to Color.Black.copy(alpha = 0.5f), 1f to Color.Black.copy(alpha = 0.7f))
 
 private val SPEEDS = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f)
 
@@ -209,7 +233,6 @@ fun VideoPlayerScreen(route: VideoPlayer) {
     }
     LaunchedEffect(uri) {
         val u = uri ?: return@LaunchedEffect
-        ui.error = null
         player.setMediaItem(MediaItem.fromUri(u), resumeAt)
         player.prepare()
         player.playWhenReady = true
@@ -223,33 +246,48 @@ fun VideoPlayerScreen(route: VideoPlayer) {
     }
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) { player.pause() }
 
+    // A stream from the SDK server (http) fails when the transfer limit is used up. The
+    // wait at the time of the failure tells the user more than the error of the player.
+    val limitWait = remember(ui.error) { if (ui.error != null && uri?.scheme == "http") api.bandwidthOverquotaDelay else 0L }
+    val error = loadError ?: ui.error?.let {
+        if (limitWait > 0) stringResource(R.string.viewer_transfer_limit, waitMinutes(limitWait))
+        else stringResource(playbackErrorText(it, local = uri?.scheme == "file"))
+    }
+    val loading = error == null && (uri == null || ui.buffering && !ui.showPlay)
+
     val view = LocalView.current
     // The screen stays on only while the video plays or loads.
-    val keepOn = (ui.isPlaying || ui.buffering) && loadError == null
+    val keepOn = ui.isPlaying || loading
     DisposableEffect(view, keepOn) {
         view.keepScreenOn = keepOn
         onDispose { view.keepScreenOn = false }
     }
     val activity = LocalActivity.current
-    var landscape by remember { mutableStateOf(false) }
-    DisposableEffect(landscape) {
-        activity?.requestedOrientation =
-            if (landscape) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+    val configuration = LocalConfiguration.current
+    var orientation by remember { mutableIntStateOf(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED) }
+    DisposableEffect(orientation) {
+        activity?.requestedOrientation = orientation
         onDispose { activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED }
     }
 
     var controls by remember { mutableStateOf(true) }
     var touched by remember { mutableIntStateOf(0) }
+    var dragging by remember { mutableStateOf(false) }
+    var speedOpen by remember { mutableStateOf(false) }
+    // The controls must not go away under the finger, or together with the open menu.
+    val busy = dragging || speedOpen
     // The system "Time to take action" setting can make the delay longer.
     val a11y = LocalAccessibilityManager.current
     val hideDelay = a11y?.calculateRecommendedTimeoutMillis(3500, containsIcons = true, containsControls = true) ?: 3500
     val toggleLabel = stringResource(R.string.viewer_toggle_controls)
-    LaunchedEffect(controls, ui.isPlaying, touched, hideDelay) {
-        if (controls && ui.isPlaying) {
+    LaunchedEffect(controls, ui.isPlaying, touched, busy, hideDelay) {
+        if (controls && ui.isPlaying && !busy) {
             delay(hideDelay)
             controls = false
         }
     }
+    // The video ended, failed, or another app or the headphones paused it.
+    LaunchedEffect(ui.showPlay) { if (ui.showPlay) controls = true }
     ImmersiveSystemBars(hidden = !controls)
 
     CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides Color.White) {
@@ -260,6 +298,7 @@ fun VideoPlayerScreen(route: VideoPlayer) {
                         onTap = { controls = !controls },
                         onDoubleTap = { offset ->
                             if (offset.x < size.width / 2) player.seekBack() else player.seekForward()
+                            controls = true
                             touched++
                         },
                     )
@@ -272,16 +311,15 @@ fun VideoPlayerScreen(route: VideoPlayer) {
         ) {
             ContentFrame(player = player, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
 
-            // A stream from the SDK server (http) fails when the transfer limit is used up. The
-            // wait at the time of the failure tells the user more than the error of the player.
-            val limitWait = remember(ui.error) { if (ui.error != null && uri?.scheme == "http") api.bandwidthOverquotaDelay else 0L }
-            val limitText = if (limitWait > 0) stringResource(R.string.viewer_transfer_limit, waitMinutes(limitWait)) else null
-            val error = loadError ?: ui.error?.let { limitText ?: it }
             if (error != null) {
                 Column(Modifier.align(Alignment.Center).padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     Ic(R.drawable.ic_error, null, Modifier.size(48.dp))
                     Spacer(Modifier.height(12.dp))
-                    Text(error, style = MaterialTheme.typography.bodyLarge)
+                    Text(
+                        error,
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                        style = MaterialTheme.typography.bodyLarge,
+                    )
                     Spacer(Modifier.height(16.dp))
                     Button(onClick = {
                         resumeAt = player.currentPosition
@@ -291,7 +329,8 @@ fun VideoPlayerScreen(route: VideoPlayer) {
                         attempt++
                     }) { Text(stringResource(R.string.retry)) }
                 }
-            } else if (ui.buffering || uri == null) {
+            } else if (loading && !controls) {
+                // With the controls, the play button shows it.
                 LoadingIndicator(Modifier.align(Alignment.Center).size(72.dp), color = Color.White)
             }
 
@@ -299,8 +338,9 @@ fun VideoPlayerScreen(route: VideoPlayer) {
                 Box(Modifier.fillMaxSize()) {
                     Row(
                         Modifier.fillMaxWidth().align(Alignment.TopCenter)
-                            .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.7f), Color.Transparent)))
-                            .statusBarsPadding().padding(4.dp),
+                            .background(TOP_SCRIM)
+                            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
+                            .padding(4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         IconAction(R.drawable.ic_arrow_back, stringResource(R.string.back), { nav.back() })
@@ -311,12 +351,14 @@ fun VideoPlayerScreen(route: VideoPlayer) {
                             overflow = TextOverflow.MiddleEllipsis,
                             modifier = Modifier.weight(1f).padding(horizontal = 4.dp),
                         )
-                        SpeedMenu(ui.speed) {
+                        SpeedMenu(ui.speed, speedOpen, onOpen = { speedOpen = it }) {
                             player.setPlaybackSpeed(it)
                             touched++
                         }
-                        IconAction(R.drawable.ic_screen_rotation, stringResource(R.string.viewer_rotate), {
-                            landscape = !landscape
+                        // Android 16 and later ignore the request on larger screens.
+                        if (configuration.smallestScreenWidthDp < 600) IconAction(R.drawable.ic_screen_rotation, stringResource(R.string.viewer_rotate), {
+                            orientation = if (configuration.orientation == Configuration.ORIENTATION_LANDSCAPE) ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+                            else ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
                             touched++
                         })
                     }
@@ -327,29 +369,34 @@ fun VideoPlayerScreen(route: VideoPlayer) {
                             horizontalArrangement = Arrangement.spacedBy(32.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            IconAction(R.drawable.ic_replay_10, stringResource(R.string.viewer_back_10), {
-                                player.seekBack()
-                                touched++
-                            })
+                            Box(Modifier.background(CONTROL_SCRIM, CircleShape)) {
+                                IconAction(R.drawable.ic_replay_10, stringResource(R.string.viewer_back_10), {
+                                    player.seekBack()
+                                    touched++
+                                })
+                            }
+                            val playLabel = stringResource(if (ui.showPlay) R.string.viewer_play else R.string.viewer_pause)
                             FilledIconButton(
                                 onClick = {
-                                    if (ui.ended) player.seekTo(0)
-                                    if (player.isPlaying) player.pause() else player.play()
+                                    Util.handlePlayPauseButtonAction(player)
                                     touched++
                                 },
-                                modifier = Modifier.size(80.dp),
-                                colors = IconButtonDefaults.filledIconButtonColors(containerColor = Color.White.copy(alpha = 0.2f), contentColor = Color.White),
+                                modifier = Modifier.size(80.dp).semantics { contentDescription = playLabel },
+                                enabled = uri != null,
+                                colors = IconButtonDefaults.filledIconButtonColors(
+                                    containerColor = CONTROL_SCRIM, contentColor = Color.White,
+                                    disabledContainerColor = CONTROL_SCRIM, disabledContentColor = Color.White,
+                                ),
                             ) {
-                                Ic(
-                                    if (ui.isPlaying) R.drawable.ic_pause else R.drawable.ic_play_arrow_fill,
-                                    stringResource(if (ui.isPlaying) R.string.viewer_pause else R.string.viewer_play),
-                                    Modifier.size(44.dp),
-                                )
+                                if (loading) LoadingIndicator(Modifier.size(44.dp), color = Color.White)
+                                else Ic(if (ui.showPlay) R.drawable.ic_play_arrow_fill else R.drawable.ic_pause, null, Modifier.size(44.dp))
                             }
-                            IconAction(R.drawable.ic_forward_10, stringResource(R.string.viewer_forward_10), {
-                                player.seekForward()
-                                touched++
-                            })
+                            Box(Modifier.background(CONTROL_SCRIM, CircleShape)) {
+                                IconAction(R.drawable.ic_forward_10, stringResource(R.string.viewer_forward_10), {
+                                    player.seekForward()
+                                    touched++
+                                })
+                            }
                         }
                     }
 
@@ -359,9 +406,11 @@ fun VideoPlayerScreen(route: VideoPlayer) {
                             player.seekTo(it)
                             touched++
                         },
+                        onDragging = { dragging = it },
                         modifier = Modifier.align(Alignment.BottomCenter)
-                            .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.7f))))
-                            .navigationBarsPadding().padding(horizontal = 16.dp, vertical = 12.dp),
+                            .background(BOTTOM_SCRIM)
+                            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
                     )
                 }
             }
@@ -371,16 +420,19 @@ fun VideoPlayerScreen(route: VideoPlayer) {
 
 /** Seek slider with the buffered range behind it and the times on both sides. */
 @Composable
-fun SeekBar(ui: PlayerUi, onSeek: (Long) -> Unit, modifier: Modifier = Modifier, dark: Boolean = true) {
+fun SeekBar(ui: PlayerUi, onSeek: (Long) -> Unit, modifier: Modifier = Modifier, dark: Boolean = true, onDragging: (Boolean) -> Unit = {}) {
     var dragging by remember { mutableStateOf(false) }
     var dragValue by remember { mutableFloatStateOf(0f) }
     val duration = ui.duration
     val fraction = if (dragging) dragValue else if (duration > 0) ui.position.toFloat() / duration else 0f
+    val positionText = Format.duration(((if (dragging) dragValue * duration else ui.position.toFloat()) / 1000).toLong())
+    val durationText = if (duration > 0) Format.duration(duration / 1000) else ""
+    val seekLabel = stringResource(R.string.viewer_seek)
     Column(modifier.fillMaxWidth()) {
         Box(contentAlignment = Alignment.Center) {
             LinearProgressIndicator(
                 progress = { if (duration > 0) ui.buffered.toFloat() / duration else 0f },
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp).height(4.dp),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp).height(4.dp).clearAndSetSemantics {},
                 color = (if (dark) Color.White else MaterialTheme.colorScheme.onSurface).copy(alpha = 0.35f),
                 trackColor = Color.Transparent,
                 drawStopIndicator = {},
@@ -390,10 +442,17 @@ fun SeekBar(ui: PlayerUi, onSeek: (Long) -> Unit, modifier: Modifier = Modifier,
                 onValueChange = {
                     dragging = true
                     dragValue = it
+                    onDragging(true)
                 },
                 onValueChangeFinished = {
                     onSeek((dragValue * duration).toLong())
                     dragging = false
+                    onDragging(false)
+                },
+                // Without this, TalkBack reads a percentage.
+                modifier = Modifier.semantics {
+                    contentDescription = seekLabel
+                    stateDescription = "$positionText / $durationText"
                 },
                 enabled = duration > 0,
                 colors = if (dark) SliderDefaults.colors(
@@ -404,31 +463,28 @@ fun SeekBar(ui: PlayerUi, onSeek: (Long) -> Unit, modifier: Modifier = Modifier,
             )
         }
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
-            Text(
-                Format.duration(((if (dragging) dragValue * duration else ui.position.toFloat()) / 1000).toLong()),
-                style = MaterialTheme.typography.labelMedium,
-            )
+            Text(positionText, style = MaterialTheme.typography.labelMedium)
             Spacer(Modifier.weight(1f))
-            Text(if (duration > 0) Format.duration(duration / 1000) else "", style = MaterialTheme.typography.labelMedium)
+            Text(durationText, style = MaterialTheme.typography.labelMedium)
         }
     }
 }
 
 @Composable
-private fun SpeedMenu(speed: Float, onSpeed: (Float) -> Unit) {
-    var open by remember { mutableStateOf(false) }
+private fun SpeedMenu(speed: Float, open: Boolean, onOpen: (Boolean) -> Unit, onSpeed: (Float) -> Unit) {
     Box {
-        TextButton(onClick = { open = true }) {
-            Ic(R.drawable.ic_speed, null, Modifier.size(18.dp), Color.White)
+        TextButton(onClick = { onOpen(true) }) {
+            Ic(R.drawable.ic_speed, stringResource(R.string.viewer_speed), Modifier.size(18.dp), Color.White)
             Spacer(Modifier.width(4.dp))
             Text(speedLabel(speed), color = Color.White)
         }
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+        DropdownMenu(expanded = open, onDismissRequest = { onOpen(false) }) {
             SPEEDS.forEach { s ->
                 DropdownMenuItem(
+                    modifier = Modifier.semantics { selected = s == speed },
                     text = { Text(speedLabel(s)) },
                     onClick = {
-                        open = false
+                        onOpen(false)
                         onSpeed(s)
                     },
                     trailingIcon = if (s == speed) { { Ic(R.drawable.ic_check) } } else null,
