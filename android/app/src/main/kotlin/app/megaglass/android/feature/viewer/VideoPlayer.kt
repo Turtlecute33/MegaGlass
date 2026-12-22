@@ -83,6 +83,7 @@ import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.common.util.Util
 import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.compose.ContentFrame
 import app.megaglass.android.MegaGlassApp
@@ -213,7 +214,8 @@ fun VideoPlayerScreen(route: VideoPlayer) {
     }
 
     val player = remember {
-        ExoPlayer.Builder(context)
+        // A second decoder can play a video that the first one cannot open.
+        ExoPlayer.Builder(context, DefaultRenderersFactory(context).setEnableDecoderFallback(true))
             // Takes audio focus: background audio and other apps pause while the video plays.
             .setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true)
             // Pauses when headphones disconnect, so that the audio does not go to the speaker.
