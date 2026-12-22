@@ -51,7 +51,9 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
@@ -97,6 +99,7 @@ import app.megaglass.android.ui.nav.VideoPlayer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.launch
 import java.io.File
 
@@ -171,8 +174,10 @@ fun VideoPlayerScreen(route: VideoPlayer) {
     var title by remember { mutableStateOf("") }
     var loadError by remember { mutableStateOf<String?>(null) }
     var attempt by remember { mutableIntStateOf(0) }
-    // Retry goes on at the time of the failure, not at 0:00.
-    var resumeAt by remember { mutableLongStateOf(0L) }
+    // Where the video goes on after Retry, and when the user comes back from a screen that covered
+    // the player: that ends the player, and a new one starts.
+    var resumeAt by rememberSaveable { mutableLongStateOf(0L) }
+    var playing by rememberSaveable { mutableStateOf(true) }
     val notFound = stringResource(R.string.viewer_not_found)
     val serverError = stringResource(R.string.viewer_stream_error)
 
@@ -237,7 +242,14 @@ fun VideoPlayerScreen(route: VideoPlayer) {
         val u = uri ?: return@LaunchedEffect
         player.setMediaItem(MediaItem.fromUri(u), resumeAt)
         player.prepare()
-        player.playWhenReady = true
+        player.playWhenReady = playing
+    }
+    LaunchedEffect(ui) {
+        // Without a duration the player has not loaded the video yet, and its position means nothing.
+        snapshotFlow { if (ui.duration > 0) ui.position to !ui.showPlay else null }.filterNotNull().collect { (position, plays) ->
+            resumeAt = position
+            playing = plays
+        }
     }
     // The timer runs only while the video plays. At other times, player events update the state.
     LaunchedEffect(ui, ui.isPlaying) {
@@ -324,7 +336,7 @@ fun VideoPlayerScreen(route: VideoPlayer) {
                     )
                     Spacer(Modifier.height(16.dp))
                     Button(onClick = {
-                        resumeAt = player.currentPosition
+                        playing = true
                         loadError = null
                         ui.error = null
                         uri = null
