@@ -79,7 +79,8 @@ suspend fun uploadUris(uris: List<Uri>, parent: Long, shared: Boolean) {
                     graph.transfers.upload(listOf(source), parent)
                     started++
                 } catch (e: Exception) {
-                    if (source.temporary) withContext(Dispatchers.IO) { File(source.path).parentFile?.deleteRecursively() }
+                    // Not in withContext: it does not run after a cancel.
+                    if (source.temporary) File(source.path).parentFile?.deleteRecursively()
                     throw e
                 }
             }
