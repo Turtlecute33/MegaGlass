@@ -24,6 +24,7 @@
     <string name="upload_folder">Upload folder</string>
     <string name="take_photo">Take photo</string>
     <string name="no_camera_app">No app can take photos</string>
+    <string name="no_picker_app">No app can choose files</string>
     <string name="open_waiting_paused">Downloads are paused. This continues when you resume them.</string>
     <string name="photo_saved_to_gallery">Could not upload the photo. It is saved in Pictures/MegaGlass.</string>
     <plurals name="captures_saved">

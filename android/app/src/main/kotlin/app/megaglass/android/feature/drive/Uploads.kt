@@ -3,7 +3,6 @@ package app.megaglass.android.feature.drive
 import app.megaglass.android.core.util.catching
 import app.megaglass.android.core.util.userMessage
 
-import android.content.ActivityNotFoundException
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -169,15 +168,15 @@ fun rememberUploader(parent: Long): Uploader {
     }
 
     return remember {
+        fun pick(start: () -> Unit) {
+            if (!graph.lock.startOutside(start)) graph.messenger.show(resources.getString(R.string.no_picker_app))
+        }
         Uploader(
-            pickFiles = {
-                graph.lock.expectReturn()
-                files.launch(arrayOf("*/*"))
-            },
+            pickFiles = { pick { files.launch(arrayOf("*/*")) } },
             pickFolder = {
                 storage.ensure {
-                    graph.lock.expectReturn()
-                    folder.launch(null)
+                    if (storage.granted) pick { folder.launch(null) }
+                    else graph.messenger.show(resources.getString(R.string.folder_upload_needs_access))
                 }
             },
             photo = {
@@ -189,10 +188,7 @@ fun rememberUploader(parent: Long): Uploader {
                 val f = File(dir, "IMG_$stamp.jpg")
                 photoPath = f.absolutePath
                 graph.files.claimCapture(f)
-                try {
-                    graph.lock.expectReturn()
-                    camera.launch(graph.files.shareUri(f))
-                } catch (_: ActivityNotFoundException) {
+                if (!graph.lock.startOutside { camera.launch(graph.files.shareUri(f)) }) {
                     dir.deleteRecursively()
                     photoPath = null
                     graph.messenger.show(resources.getString(R.string.no_camera_app))
