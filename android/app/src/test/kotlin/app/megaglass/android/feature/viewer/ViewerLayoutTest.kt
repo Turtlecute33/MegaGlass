@@ -4,6 +4,19 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ViewerLayoutTest {
+    @Test fun onlyUtf8TextIsEditable() {
+        assertEquals("è\r\n" to true, decodeText("è\r\n".toByteArray()))
+        assertEquals("" to true, decodeText(ByteArray(0)))
+        // The mark stays: a save must not change the start of the file.
+        assertEquals("\uFEFFa" to true, decodeText("\uFEFFa".toByteArray()))
+        for (charset in listOf(Charsets.UTF_16LE, Charsets.UTF_16BE)) {
+            assertEquals("abè" to false, decodeText("abè".toByteArray(charset)))
+            assertEquals("è漢" to false, decodeText("\uFEFFè漢".toByteArray(charset)))
+        }
+        assertEquals("ab\u0000c" to false, decodeText("ab\u0000c".toByteArray()))
+        assertEquals("perché" to false, decodeText("perché".toByteArray(Charsets.ISO_8859_1)))
+    }
+
     @Test fun transferLimitWaitIsInFullMinutes() {
         assertEquals(1L, waitMinutes(1))
         assertEquals(1L, waitMinutes(60))

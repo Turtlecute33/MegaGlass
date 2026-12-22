@@ -27,6 +27,7 @@ import app.megaglass.android.core.storage.LocalFiles
 import app.megaglass.android.core.storage.OfflineStore
 import app.megaglass.android.core.storage.SessionStore
 import app.megaglass.android.core.storage.Settings
+import app.megaglass.android.core.storage.TextDrafts
 import app.megaglass.android.core.storage.trimImageCache
 import app.megaglass.android.core.transfers.Purpose
 import app.megaglass.android.core.transfers.TransferJobService
@@ -49,6 +50,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.withLock
+import nz.mega.sdk.MegaApiJava
 import nz.mega.sdk.MegaEvent
 import java.io.File
 import java.io.IOException
@@ -60,6 +62,7 @@ class AppGraph(val context: Context) {
     val settings = Settings(context, scope)
     val folderSorts = FolderSorts(context)
     val files = LocalFiles(context)
+    val drafts = TextDrafts(File(context.filesDir, "drafts"), scope)
     val images = MegaImages(context, mega)
     val nodes = NodeRepository(mega)
     val transfers = TransferManager(
@@ -92,6 +95,11 @@ class AppGraph(val context: Context) {
         scope.launch(Dispatchers.IO, start = CoroutineStart.UNDISPATCHED) {
             mega.events.first { it.type == MegaEvent.EVENT_NODES_CURRENT }
             files.cleanUploadTemp(transfers.uploadingPaths())
+            // A draft belongs to one version of a file: a save of another device, or one that the SDK resumed, replaced it.
+            drafts.keepOnly { key ->
+                val node = mega.api.getNodeByHandle(MegaApiJava.base64ToHandle(key))
+                node != null && mega.api.getParentNode(node)?.isFolder == true
+            }
             // The same for photos from "Take photo": no screen shows them, so they go to the
             // gallery. Each time the app comes to the foreground: the camera app can save a photo
             // after this process started, when the process that waited for it had stopped.
@@ -156,6 +164,7 @@ class AppGraph(val context: Context) {
         images.clear()
         PhotosRepository.clear()
         val offlineCleared = catching { offline.clear() }
+        drafts.clear()
         files.openDir.deleteRecursively()
         File(context.cacheDir, "preview").deleteRecursively()
         File(context.cacheDir, "links").deleteRecursively()
