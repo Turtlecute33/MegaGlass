@@ -117,7 +117,7 @@ class AppGraph(val context: Context) {
         // only while the link is open, and no link is open in a new process.
         scope.launch(Dispatchers.IO) {
             File(context.cacheDir, "links").deleteRecursively()
-            mega.folderSessionLock.withLock { mega.clearFolderCache() }
+            mega.folderSessionLock.withLock { mega.endFolderSession() }
             listOf("preview", "open").forEach { trimImageCache(File(context.cacheDir, it), PreviewCache.BUDGET) }
             images.trim()
         }

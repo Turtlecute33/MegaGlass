@@ -369,7 +369,7 @@ class Mega(context: Context) {
      * files ("Open with" copies stay in the open cache, which has a size limit). Call only
      * with [folderSessionLock] held and [folderApi] logged out.
      */
-    fun clearFolderCache() {
+    private fun clearFolderCache() {
         folderDir.listFiles()?.forEach { it.deleteRecursively() }
         folderCopies.forEach { it.deleteRecursively() }
     }
