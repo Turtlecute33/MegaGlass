@@ -21,7 +21,6 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -164,7 +163,7 @@ class TransferManager(
     val state: StateFlow<TransfersState> = _state.asStateFlow()
 
     /** Same as `state.value.isIdle`, without the delay of the snapshot. */
-    val isIdleNow: Boolean get() = synchronized(lock) { records.isEmpty() && batches.isEmpty() && pending == 0 }
+    val isIdleNow: Boolean get() = synchronized(lock) { records.isEmpty() && batches.isEmpty() && pending.isEmpty() }
 
     /** Transfers run or can start: the background job must keep the process alive. */
     val needsJob: Boolean get() = !isIdleNow && !state.value.allPaused
@@ -180,15 +179,13 @@ class TransferManager(
      * Work that the queue does not show yet: an upload while its local copy is made, and a
      * transfer from its start request until the SDK reports it. The transfer job counts it.
      */
-    private var pending = 0
-    /** The jobs that make local copies for uploads now. Cancel all stops them too. */
-    private val preparations = HashSet<Job>()
+    private val pending = HashSet<Pending>()
 
     private val _completed = MutableSharedFlow<TransferItem>(extraBufferCapacity = 256)
     // SDK callbacks cannot suspend. A single drain preserves completion order without dropping
     // events when an observer is writing metadata or updating a foreground notification.
     private val completionQueue = Channel<Pair<Int, TransferItem>>(Channel.UNLIMITED)
-    /** Changes when a session ends, so that late work of that session does not count for the next one. */
+    /** Changes when a session ends, so that its late completions do not go to the next one. */
     private var epoch = 0
     /** False between two sessions. Changes only with [lock] held. */
     @Volatile private var accepting = true
@@ -204,19 +201,15 @@ class TransferManager(
     /** Pause all or Resume all: the app keeps it, because the SDK forgets it when the process stops. */
     var onPaused: (suspend (Boolean) -> Unit)? = null
 
-    /** One unit of [pending] work. [done] counts once, and not after the session ended. */
-    private inner class Pending {
-        private var open = true
-        private val session = synchronized(lock) { pending++; epoch }
-        init { markDirty() }
+    /** One unit of [pending] work, until [done]. [cancel] also stops a transfer that the SDK has not started yet. */
+    private inner class Pending(val appData: String, val cancel: () -> Unit) {
+        init {
+            synchronized(lock) { pending += this }
+            markDirty()
+        }
 
         fun done() {
-            synchronized(lock) {
-                if (!open || session != epoch) return
-                open = false
-                pending--
-            }
-            markDirty()
+            if (synchronized(lock) { pending.remove(this) }) markDirty()
         }
     }
 
@@ -226,13 +219,11 @@ class TransferManager(
      */
     suspend fun <T> preparing(block: suspend () -> T): T = coroutineScope {
         val job = coroutineContext.job
-        val work = Pending()
-        synchronized(lock) { preparations += job }
+        val work = Pending("") { job.cancel() }
         onActive?.invoke()
         try {
             block()
         } finally {
-            synchronized(lock) { preparations -= job }
             work.done()
         }
     }
@@ -481,8 +472,8 @@ class TransferManager(
                 internalTransfers = viewerCopies.size,
                 viewerProgress = viewerCopies.associate { it.localPath to it.progress },
                 syncing = syncs.size,
-                preparing = pending + batches.size,
-                allPaused = records.isNotEmpty() && pending == 0 && (batches.isEmpty() || downloadsPaused) &&
+                preparing = pending.size + batches.size,
+                allPaused = records.isNotEmpty() && pending.isEmpty() && (batches.isEmpty() || downloadsPaused) &&
                     records.values.all { paused(it.item) },
             )
         }
@@ -508,7 +499,7 @@ class TransferManager(
             }
             val node = nodes.single()
             val token = MegaCancelToken.createInstance()
-            val work = Pending()
+            val work = Pending(purpose, token::cancel)
             try {
                 // A batch folder's appData belongs to every file, and its unnamed container has
                 // no appData. A single-node transfer reports completion for the whole folder.
@@ -531,7 +522,7 @@ class TransferManager(
     private fun downloadBatch(items: MegaDownloadItemList, onEnd: (() -> Unit)? = null) {
         check(accepting) { "The session has ended" }
         val token = MegaCancelToken.createInstance()
-        val work = Pending()
+        val work = Pending(Purpose.DOWNLOAD, token::cancel)
         try {
             api.startDownloadBatch(items, token,
                 MegaTransfer.COLLISION_CHECK_FINGERPRINT, MegaTransfer.COLLISION_RESOLUTION_NEW_WITH_N,
@@ -563,7 +554,7 @@ class TransferManager(
         val path = target.absolutePath
         val token = MegaCancelToken.createInstance()
         if (synchronized(lock) { targets.putIfAbsent(path, token) } != null) throw AlreadyPreparingException()
-        val work = Pending()
+        val work = Pending(purpose, token::cancel)
         try {
             VerifiedFiles.forget(target)
             source.startDownload(node, parent.absolutePath + File.separator, target.name, purpose, true, token,
@@ -613,7 +604,7 @@ class TransferManager(
                     setFileName(name)
                 }
                 val token = MegaCancelToken.createInstance()
-                val work = Pending()
+                val work = Pending(purpose, token::cancel)
                 try {
                     api.startUpload(s.path, node, token, options, cancellationListener(token, work, reservation))
                 } catch (e: Exception) {
@@ -667,9 +658,7 @@ class TransferManager(
     }
 
     /** Cancels the uploads started for [purpose]: camera uploads stop when their work stops (Wi-Fi lost, not charging). */
-    fun cancelUploads(purpose: String) {
-        synchronized(lock) { records.filterValues { it.item.direction == Direction.UPLOAD && it.item.purpose == purpose }.keys.toList() }.forEach(::cancel)
-    }
+    fun cancelUploads(purpose: String) = cancelWhere { Purpose.of(it) == purpose }
 
     /** Cancels the uploads for [purpose] in the SDK queue whose local path matches, also those resumed from an earlier process. */
     fun cancelUploads(purpose: String, path: (String) -> Boolean) {
@@ -677,8 +666,13 @@ class TransferManager(
             ?.forEach { cancel(key(api, it.tag)) }
     }
 
-    fun cancelPurposePrefix(prefix: String) {
-        synchronized(lock) { records.filterValues { it.item.appData.startsWith(prefix) }.keys.toList() }.forEach(::cancel)
+    fun cancelPurposePrefix(prefix: String) = cancelWhere { it.startsWith(prefix) }
+
+    /** Cancels the pending work and the transfers with an appData that [matches]. */
+    private fun cancelWhere(matches: (String) -> Boolean) {
+        // The pending work first: it can move into the queue, and a copy for an upload can start one.
+        synchronized(lock) { pending.filter { matches(it.appData) } }.forEach { it.cancel() }
+        synchronized(lock) { records.filterValues { matches(it.item.appData) }.keys.toList() }.forEach(::cancel)
     }
 
     /** Local paths of the uploads in the queue. */
@@ -689,9 +683,8 @@ class TransferManager(
         api.getTransfers(MegaTransfer.TYPE_DOWNLOAD)?.map { it.toItem(key(api, it.tag)) }.orEmpty()
 
     fun cancelAll() {
-        // The copies first, so that they do not start new uploads.
-        synchronized(lock) { preparations.toList() }.forEach { it.cancel() }
-        synchronized(lock) { (records.keys + batches).toList() }.forEach(::cancel)
+        cancelWhere { true }
+        synchronized(lock) { batches.toList() }.forEach(::cancel)
     }
 
     /**
@@ -800,12 +793,11 @@ class TransferManager(
         synchronized(lock) {
             accepting = false
             epoch++
-            pending = 0
         }
         _resumed.value = false
         cancelAll()
         synchronized(lock) {
-            records.clear(); finished.clear(); batches.clear(); targets.clear(); reservedNames.clear(); retrying.clear(); tokens.clear()
+            pending.clear(); records.clear(); finished.clear(); batches.clear(); targets.clear(); reservedNames.clear(); retrying.clear(); tokens.clear()
             _state.value = TransfersState()
         }
     }
