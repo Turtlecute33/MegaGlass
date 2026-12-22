@@ -248,8 +248,9 @@ class LocalFiles(private val context: Context) {
     /**
      * Moves the photos that no upload reads ([inUse]) to the gallery: their upload failed, was
      * cancelled, or never started. Photos of this process ([claimCapture]) stay, and so do photos
-     * of the last minutes: the camera can return them to a new process. With [all] (logout),
-     * every photo goes, and empty folders stay. Returns how many it moved.
+     * of the last minutes: the camera can return them to a new process, and their folder screen
+     * uploads them when the session is ready. With [all] (logout), every photo goes, and empty
+     * folders stay. Returns how many it moved.
      */
     @Synchronized
     fun rescueCaptures(inUse: Set<String>, all: Boolean = false): Int {
@@ -299,8 +300,8 @@ class LocalFiles(private val context: Context) {
     }
 
     private companion object {
-        /** A photo saved this recently can still be on its way to the upload. */
-        const val RECENT_CAPTURE_MS = 2 * 60_000L
+        /** A photo saved this recently can still be on its way to the upload: a slow login takes minutes. */
+        const val RECENT_CAPTURE_MS = 10 * 60_000L
         /** A capture folder without a photo this recent: the camera app can still be open. */
         const val OPEN_CAPTURE_MS = 60 * 60_000L
     }
