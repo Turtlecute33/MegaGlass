@@ -191,11 +191,15 @@ object VerifiedFiles {
     }
 
     /** As [contains], and renews the time of the copy, so that a trim removes it last. */
-    fun reuse(file: File, size: Long): Boolean = contains(file, size).also { valid ->
-        if (valid) {
+    fun reuse(file: File, size: Long): Boolean {
+        if (!contains(file, size)) return false
+        val time = file.lastModified()
+        // Without free space the copy keeps its old time, and stays valid.
+        runCatching {
             file.setLastModified(System.currentTimeMillis())
             mark(file)
-        }
+        }.onFailure { file.setLastModified(time) }
+        return true
     }
 
     fun forget(file: File) { marker(file).delete() }

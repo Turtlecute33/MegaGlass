@@ -182,6 +182,19 @@ class SafeFilesTest {
         assertFalse(part.exists())
     }
 
+    @Test fun aReusedCopyStaysValidWhenItsTimeCannotBeRenewed() {
+        val file = temp.newFile("used.pdf").apply { writeBytes(ByteArray(100)); setLastModified(1_700_000_000_000) }
+        VerifiedFiles.mark(file)
+        // No new file can be made, as on a full disk.
+        temp.root.setWritable(false)
+        try {
+            assertTrue(VerifiedFiles.reuse(file, 100))
+            assertTrue(VerifiedFiles.contains(file, 100))
+        } finally {
+            temp.root.setWritable(true)
+        }
+    }
+
     @Test fun aReusedCopyStaysVerifiedAndGoesLast() {
         val now = System.currentTimeMillis()
         val used = temp.newFile("used.pdf").apply { writeBytes(ByteArray(100)); setLastModified(now - 900_000) }
