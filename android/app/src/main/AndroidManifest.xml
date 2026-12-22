@@ -53,13 +53,12 @@
         android:memtagMode="sync"
         android:networkSecurityConfig="@xml/network_security_config"
         android:supportsRtl="true"
-        android:theme="@style/Theme.MegaGlass"
-        tools:targetApi="37">
+        android:theme="@style/Theme.MegaGlass">
 
         <!-- Empty affinity: no other app can join this task (SEC-SURFACE-2). -->
         <activity
             android:name=".MainActivity"
-            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|density|uiMode|fontScale|fontWeightAdjustment|locale|layoutDirection|keyboard|navigation|assetsPaths"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|density|uiMode|fontScale|fontWeightAdjustment|locale|layoutDirection|keyboard|navigation|assetsPaths|colorMode|grammaticalGender"
             android:exported="true"
             android:launchMode="singleTask"
             android:taskAffinity=""
@@ -68,15 +67,21 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-            <!-- mega.nz file, folder, and album links -->
+            <!-- File, folder, and album links on the hosts of MEGA_HOSTS (MegaLink.kt) -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="https" />
+                <data android:scheme="http" />
                 <data android:host="mega.nz" />
+                <data android:host="www.mega.nz" />
                 <data android:host="mega.co.nz" />
+                <data android:host="www.mega.co.nz" />
                 <data android:host="mega.io" />
+                <data android:host="www.mega.io" />
+                <data android:host="mega.app" />
+                <data android:host="www.mega.app" />
                 <data android:pathPrefix="/file/" />
                 <data android:pathPrefix="/folder/" />
                 <data android:pathPrefix="/collection/" />

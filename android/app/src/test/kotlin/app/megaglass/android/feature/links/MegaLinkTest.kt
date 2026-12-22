@@ -6,7 +6,7 @@ import org.junit.Test
 class MegaLinkTest {
     @Test fun supportedHostsNormalizeToHttps() {
         assertEquals(MegaLink.File("https://mega.nz/file/handle#key"), parseMegaLink("https://mega.nz:443/file/handle#key"))
-        for (host in listOf("mega.nz", "www.mega.nz", "mega.co.nz", "www.mega.io")) {
+        for (host in listOf("mega.nz", "www.mega.nz", "mega.co.nz", "www.mega.io", "mega.app", "www.mega.app")) {
             assertEquals(MegaLink.File("https://mega.nz/file/handle#key"), parseMegaLink("http://$host/file/handle#key"))
         }
     }
@@ -19,6 +19,15 @@ class MegaLinkTest {
             "https://mega.nz/unrelated/file/handle#key", "https://mega.nz/file/",
             "https://mega.nz/#!!key", "https://mega.nz/file/../secret#key",
         )) assertTrue(url, parseMegaLink(url) is MegaLink.Invalid)
+    }
+
+    /** The browser opens these pages: [MegaLink.url] keeps the whole address. */
+    @Test fun otherPagesOfTheWebsiteAreNotShares() {
+        for (url in listOf("https://mega.nz/", "https://mega.nz/#pro", "https://mega.nz/#confirmabc", "https://mega.nz/recover?a=b#c")) {
+            assertEquals(MegaLink.Invalid(url), parseMegaLink(url))
+        }
+        assertEquals(MegaLink.Invalid("https://mega.nz/#recover"), parseMegaLink("mega://#recover"))
+        assertEquals(MegaLink.File("https://mega.nz/file/handle#cancelkey"), parseMegaLink("https://mega.nz/file/handle#cancelkey"))
     }
 
     @Test fun sharedTextsOpenTheirFirstMegaLink() {

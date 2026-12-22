@@ -18,6 +18,9 @@ sealed interface MegaLink {
     data class Invalid(override val url: String) : MegaLink
 }
 
+/** The hosts of the MEGA website. The link filter in the manifest has the same list. */
+internal val MEGA_HOSTS = setOf("mega.nz", "mega.co.nz", "mega.io", "mega.app").flatMapTo(HashSet()) { listOf(it, "www.$it") }
+
 /** True when the link has no decryption key. */
 fun MegaLink.needsKey(): Boolean = when (this) {
     is MegaLink.File -> keyOf(url).isEmpty()
@@ -72,17 +75,16 @@ fun findMegaLink(text: String): String? =
 internal const val MAX_SHARED_TEXT = 16_384
 
 /**
- * Parses https://mega.nz links (also mega.co.nz, www., and mega:// forms):
+ * Parses https://mega.nz links (also the other [MEGA_HOSTS] and mega:// forms):
  * /file/h#k, #!h!k, /folder/h#k[/folder/s | /file/s], #F!h!k[!s], /collection/h#k, #P!….
  */
 fun parseMegaLink(raw: String): MegaLink {
     var u = raw.trim()
     if (u.startsWith("mega://", ignoreCase = true)) u = "https://mega.nz/" + u.substring(7).removePrefix("/")
     val uri = try { java.net.URI(u) } catch (_: java.net.URISyntaxException) { return MegaLink.Invalid(u) }
-    val hosts = setOf("mega.nz", "mega.co.nz", "mega.io", "www.mega.nz", "www.mega.co.nz", "www.mega.io")
     val scheme = uri.scheme?.lowercase()
     val standardPort = uri.port == -1 || scheme == "https" && uri.port == 443 || scheme == "http" && uri.port == 80
-    if (scheme !in setOf("http", "https") || uri.host?.lowercase() !in hosts || uri.rawUserInfo != null || !standardPort) {
+    if (scheme !in setOf("http", "https") || uri.host?.lowercase() !in MEGA_HOSTS || uri.rawUserInfo != null || !standardPort) {
         return MegaLink.Invalid(u)
     }
     val rawPath = uri.rawPath.orEmpty().ifEmpty { "/" }

@@ -6,13 +6,18 @@ import android.content.ActivityNotFoundException
 import android.net.Uri
 import android.os.Bundle
 import android.view.WindowManager
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.core.content.IntentCompat
+import androidx.core.net.toUri
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
+import app.megaglass.android.core.util.catching
+import app.megaglass.android.feature.links.MEGA_HOSTS
+import app.megaglass.android.feature.links.MegaLink
 import app.megaglass.android.feature.links.findMegaLink
+import app.megaglass.android.feature.links.parseMegaLink
 import app.megaglass.android.ui.AppRoot
 import app.megaglass.android.ui.IncomingAction
 import app.megaglass.android.ui.theme.edgeToEdge
@@ -37,7 +42,10 @@ class MainActivity : ComponentActivity() {
         if (savedInstanceState == null) {
             // A new activity is not the return from a picker: that return always has a saved state.
             MegaGlassApp.graph.lock.cancelReturn()
-            handle(intent)
+            if (!handle(intent)) {
+                finish()
+                return
+            }
         }
 
         lifecycleScope.launch {
@@ -61,54 +69,60 @@ class MainActivity : ComponentActivity() {
         handle(intent)
     }
 
-    private fun handle(intent: Intent?) {
-        intent ?: return
-        val uri = intent.data
-        if (intent.action == Intent.ACTION_VIEW && uri != null && isMegaLink(uri.toString()) &&
-            (listOf("recover", "confirm", "verify", "cancel").any { uri.fragment.orEmpty().startsWith(it) } ||
-                listOf("/recover", "/register", "/confirm").any { uri.path.orEmpty().startsWith(it) })) {
-            // These account flows are implemented by MEGA's website. The root-path link filter
-            // also matches them, so explicitly exclude this activity to prevent a redirect loop.
-            val browser = Intent.createChooser(Intent(Intent.ACTION_VIEW, uri), null)
-                .putExtra(Intent.EXTRA_EXCLUDE_COMPONENTS, arrayOf(ComponentName(this, MainActivity::class.java)))
-            try { startActivity(browser) } catch (_: ActivityNotFoundException) {
-                android.widget.Toast.makeText(this, R.string.no_app_to_open, android.widget.Toast.LENGTH_LONG).show()
-            }
-            return
-        }
+    /** False when this activity has nothing to show: the browser opens the page, or a share has no file and no link. */
+    private fun handle(intent: Intent): Boolean {
         // Debug builds only: open one cloud folder by path, for tests that must not show other content.
         if (BuildConfig.DEBUG) {
             intent.getStringExtra(EXTRA_DEBUG_OPEN_PATH)?.let {
                 incoming.value = IncomingAction.OpenPath(it)
-                return
+                return true
             }
         }
-        val action = when (intent.action) {
-            Intent.ACTION_VIEW -> intent.dataString?.takeIf(::isMegaLink)?.let { IncomingAction.OpenLink(it) }
-            Intent.ACTION_SEND -> IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)
-                ?.let { IncomingAction.Upload(listOf(it)) } ?: sharedText(intent)
-            Intent.ACTION_SEND_MULTIPLE -> IntentCompat.getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)
-                ?.takeIf { it.isNotEmpty() }?.let { IncomingAction.Upload(it) }
-            ACTION_TRANSFERS -> IncomingAction.ShowTransfers
-            else -> null
-        }
+        // Another app can put values of any type into the extras: they are like no extras.
+        val action = catching { incomingAction(intent) }.getOrNull()
         // A launcher tap or a text without a link must not drop an action that waits for the unlock.
-        if (action != null) incoming.value = action
+        if (action != null) {
+            incoming.value = action
+            return true
+        }
+        return when (intent.action) {
+            Intent.ACTION_VIEW -> !openInBrowser(intent)
+            Intent.ACTION_SEND, Intent.ACTION_SEND_MULTIPLE -> {
+                Toast.makeText(this, R.string.share_nothing, Toast.LENGTH_LONG).show()
+                false
+            }
+            else -> true
+        }
+    }
+
+    private fun incomingAction(intent: Intent): IncomingAction? = when (intent.action) {
+        Intent.ACTION_VIEW -> intent.dataString?.takeIf { parseMegaLink(it) !is MegaLink.Invalid }?.let(IncomingAction::OpenLink)
+        Intent.ACTION_SEND -> intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+            ?.let { IncomingAction.Upload(listOf(it)) } ?: sharedLink(intent)
+        Intent.ACTION_SEND_MULTIPLE -> intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java)
+            ?.filterNotNull()?.takeIf { it.isNotEmpty() }?.let(IncomingAction::Upload) ?: sharedLink(intent)
+        ACTION_TRANSFERS -> IncomingAction.ShowTransfers
+        else -> null
     }
 
     /** A shared text, for example a link from a browser or a chat: opens the first MEGA link in it. */
-    private fun sharedText(intent: Intent): IncomingAction? {
-        val link = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()?.let(::findMegaLink)
-        if (link == null) android.widget.Toast.makeText(this, R.string.share_nothing, android.widget.Toast.LENGTH_LONG).show()
-        return link?.let { IncomingAction.OpenLink(it) }
-    }
+    private fun sharedLink(intent: Intent): IncomingAction? =
+        intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()?.let(::findMegaLink)?.let(IncomingAction::OpenLink)
 
-    private fun isMegaLink(url: String): Boolean {
-        val u = Uri.parse(url)
-        if (u.scheme?.lowercase() !in setOf("http", "https", "mega")) return false
-        if (u.scheme.equals("mega", ignoreCase = true)) return true
-        val host = u.host?.lowercase() ?: return false
-        return host in setOf("mega.nz", "www.mega.nz", "mega.co.nz", "www.mega.co.nz", "mega.io", "www.mega.io")
+    /**
+     * Opens a page of the MEGA website that is not a share, for example account recovery. False for
+     * all other addresses. The link filter also matches these pages, so the chooser leaves out this
+     * activity to prevent a redirect loop.
+     */
+    private fun openInBrowser(intent: Intent): Boolean {
+        val uri = parseMegaLink(intent.dataString.orEmpty()).url.toUri()
+        if (uri.scheme?.lowercase() !in setOf("http", "https") || uri.host?.lowercase() !in MEGA_HOSTS) return false
+        val browser = Intent.createChooser(Intent(Intent.ACTION_VIEW, uri), null)
+            .putExtra(Intent.EXTRA_EXCLUDE_COMPONENTS, arrayOf(ComponentName(this, MainActivity::class.java)))
+        try { startActivity(browser) } catch (_: ActivityNotFoundException) {
+            Toast.makeText(this, R.string.no_app_to_open, Toast.LENGTH_LONG).show()
+        }
+        return true
     }
 
     companion object {
