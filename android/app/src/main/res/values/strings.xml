@@ -61,7 +61,7 @@
     <string name="logging_out">Logging out…</string>
     <string name="account_blocked">Account blocked</string>
     <string name="logout">Log out</string>
-    <string name="resume_failed">Cannot connect to MEGA</string>
+    <string name="resume_failed">Cannot open your account</string>
 
     <!-- Transfers notification -->
     <string name="channel_transfers">Transfers</string>

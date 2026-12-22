@@ -6,6 +6,8 @@ import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.annotation.DrawableRes
+import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -14,11 +16,13 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
@@ -44,16 +48,20 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
+import androidx.compose.ui.window.SecureFlagPolicy
 import androidx.core.view.WindowCompat
-import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.navigation3.rememberViewModelStoreNavEntryDecorator
@@ -84,7 +92,6 @@ import app.megaglass.android.ui.theme.MegaGlassTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.merge
@@ -106,18 +113,24 @@ fun AppRoot(incoming: MutableStateFlow<IncomingAction?>) {
     val settings by graph.settings.state.collectAsStateWithLifecycle()
     val session by graph.session.state.collectAsStateWithLifecycle()
     val locked by graph.lock.locked.collectAsStateWithLifecycle()
-
-    // Offline files while the resume waits or failed; a ready session or a logout closes them (MEGAGLASS-UX-002).
-    var showOffline by remember { mutableStateOf(false) }
     val screen = session.screenKey()
-    val resuming = screen == "loading" || screen == "failed"
-    LaunchedEffect(resuming) { if (!resuming) showOffline = false }
+    val ended = screen == "closing" || screen == "out"
+
+    // Offline files, also without a ready session (MEGAGLASS-UX-002). Back at the root or a logout closes them.
+    var showOffline by remember { mutableStateOf(false) }
+    LaunchedEffect(ended) { if (ended) showOffline = false }
+    // A normal start is shorter than this delay, so the button does not show for a moment then.
+    var offerOffline by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        delay(5_000)
+        offerOffline = true
+    }
 
     MegaGlassTheme(settings) {
         Surface(color = MaterialTheme.colorScheme.surface) {
             Box(Modifier.fillMaxSize()) {
                 CompositionLocalProvider(LocalAppLocked provides (locked && graph.lock.isEnabled)) {
-                    if (showOffline && resuming) {
+                    if (showOffline && !ended) {
                         OfflineOnlyHost(onClose = { showOffline = false })
                     } else AnimatedContent(
                         targetState = screen,
@@ -128,9 +141,29 @@ fun AppRoot(incoming: MutableStateFlow<IncomingAction?>) {
                             "starting" -> Box(Modifier.fillMaxSize())
                             "closing" -> ClosingSession()
                             "out" -> AuthScreen()
-                            "loading" -> LoadingSession(session as? SessionState.Loading, onOffline = { showOffline = true })
-                            "blocked" -> BlockedScreen((session as? SessionState.Blocked)?.message.orEmpty())
-                            "failed" -> ResumeFailedScreen((session as? SessionState.Failed)?.message.orEmpty(), onOffline = { showOffline = true })
+                            "loading" -> LoadingSession(session as? SessionState.Loading, offerOffline, onOffline = { showOffline = true })
+                            "blocked" -> SessionProblem(
+                                icon = R.drawable.ic_block,
+                                title = R.string.account_blocked,
+                                message = (session as? SessionState.Blocked)?.message.orEmpty(),
+                                container = MaterialTheme.colorScheme.errorContainer,
+                                content = MaterialTheme.colorScheme.onErrorContainer,
+                                onRetry = null,
+                                onOffline = { showOffline = true },
+                            )
+                            "failed" -> {
+                                val failed = session as? SessionState.Failed
+                                SessionProblem(
+                                    icon = R.drawable.ic_cloud_off,
+                                    title = R.string.resume_failed,
+                                    message = failed?.message.orEmpty(),
+                                    container = MaterialTheme.colorScheme.secondaryContainer,
+                                    content = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    onRetry = { graph.session.start() },
+                                    // After a logout that could not remove the files, they must not open again.
+                                    onOffline = if (failed?.cleanup == true) null else { { showOffline = true } },
+                                )
+                            }
                             else -> ReadyContent(incoming)
                         }
                     }
@@ -144,6 +177,8 @@ fun AppRoot(incoming: MutableStateFlow<IncomingAction?>) {
                         properties = DialogProperties(
                             dismissOnBackPress = false,
                             dismissOnClickOutside = false,
+                            // A screen recording must not show which digits light up.
+                            securePolicy = SecureFlagPolicy.SecureOn,
                             usePlatformDefaultWidth = false,
                             decorFitsSystemWindows = false,
                         ),
@@ -204,8 +239,7 @@ private fun ReadyContent(incoming: MutableStateFlow<IncomingAction?>) {
             graph.transfers.state.filter { it.active.isNotEmpty() },
             graph.settings.state.filter { it.cameraUploads && !cameraUploadsWereOn },
         ).first()
-        combine(lifecycle.currentStateFlow, graph.lock.locked) { state, locked -> state.isAtLeast(Lifecycle.State.RESUMED) && !locked }
-            .first { it }
+        graph.lock.awaitOpen(lifecycle)
         notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
     }
 
@@ -239,7 +273,7 @@ private fun ReadyContent(incoming: MutableStateFlow<IncomingAction?>) {
 }
 
 /**
- * Offline files without a ready session (MEGAGLASS-UX-002). A stack and ViewModels of its own,
+ * Offline files, also without a ready session (MEGAGLASS-UX-002). A stack and ViewModels of its own,
  * which open only local routes. AppRoot keeps it below the lock.
  */
 @Composable
@@ -275,74 +309,70 @@ private fun OfflineButton(onClick: () -> Unit) {
     if (offline.isNotEmpty()) TextButton(onClick = onClick) { Text(stringResource(R.string.offline_open)) }
 }
 
+/** The layout of the session screens. It scrolls in a short window (landscape, large text), so that all the actions stay reachable. */
+@Composable
+private fun SessionColumn(content: @Composable ColumnScope.() -> Unit) = Column(
+    Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState()).padding(32.dp),
+    verticalArrangement = Arrangement.Center,
+    horizontalAlignment = Alignment.CenterHorizontally,
+    content = content,
+)
+
+/** What the session does now; TalkBack reads each change. */
+@Composable
+private fun SessionProgress(@StringRes text: Int) {
+    LoadingIndicator(Modifier.size(96.dp))
+    Spacer(Modifier.height(24.dp))
+    Text(
+        stringResource(text),
+        style = MaterialTheme.typography.titleMedium,
+        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+    )
+}
+
 /** The server logout and the local cleanup can take some seconds (up to 15 s offline). */
 @Composable
-private fun ClosingSession() {
-    Column(
-        Modifier.fillMaxSize().padding(32.dp),
-        verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        LoadingIndicator(Modifier.size(96.dp))
+private fun ClosingSession() = SessionColumn { SessionProgress(R.string.logging_out) }
+
+@Composable
+private fun LoadingSession(state: SessionState.Loading?, offerOffline: Boolean, onOffline: () -> Unit) = SessionColumn {
+    SessionProgress(if (state?.stage == SessionState.Stage.FETCH_NODES) R.string.loading_files else R.string.logging_in)
+    val progress = state?.progress
+    if (progress != null) {
+        Spacer(Modifier.height(16.dp))
+        LinearWavyProgressIndicator(progress = { progress }, modifier = Modifier.width(200.dp))
+    }
+    if (offerOffline) {
         Spacer(Modifier.height(24.dp))
-        Text(stringResource(R.string.logging_out), style = MaterialTheme.typography.titleMedium)
+        OfflineButton(onOffline)
     }
 }
 
+/** The session cannot start, or the account is blocked (no [onRetry]). Without [onOffline] the offline files stay closed. */
 @Composable
-private fun LoadingSession(state: SessionState.Loading?, onOffline: () -> Unit) {
-    var offerOffline by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) {
-        delay(5_000)
-        offerOffline = true
-    }
-    Column(
-        Modifier.fillMaxSize().padding(32.dp),
-        verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        LoadingIndicator(Modifier.size(96.dp))
-        Spacer(Modifier.height(24.dp))
-        Text(
-            stringResource(if (state?.stage == SessionState.Stage.FETCH_NODES) R.string.loading_files else R.string.logging_in),
-            style = MaterialTheme.typography.titleMedium,
-        )
-        val progress = state?.progress
-        if (progress != null) {
-            Spacer(Modifier.height(16.dp))
-            LinearWavyProgressIndicator(progress = { progress }, modifier = Modifier.width(200.dp))
-        }
-        if (offerOffline) {
-            Spacer(Modifier.height(24.dp))
-            OfflineButton(onOffline)
-        }
-    }
-}
-
-@Composable
-private fun ResumeFailedScreen(message: String, onOffline: () -> Unit) {
+private fun SessionProblem(
+    @DrawableRes icon: Int,
+    @StringRes title: Int,
+    message: String,
+    container: Color,
+    content: Color,
+    onRetry: (() -> Unit)?,
+    onOffline: (() -> Unit)?,
+) {
     val scope = rememberCoroutineScope()
     var confirmLogout by remember { mutableStateOf(false) }
-    // Scrolls when the window is short (landscape, large text), so that all the actions stay reachable.
-    Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(32.dp),
-        verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Box(
-            Modifier.size(96.dp).background(MaterialTheme.colorScheme.secondaryContainer, MaterialTheme.shapes.extraLarge),
-            contentAlignment = Alignment.Center,
-        ) { Ic(R.drawable.ic_cloud_off, null, Modifier.size(48.dp), MaterialTheme.colorScheme.onSecondaryContainer) }
+    SessionColumn {
+        Box(Modifier.size(96.dp).background(container, MaterialTheme.shapes.extraLarge), contentAlignment = Alignment.Center) {
+            Ic(icon, null, Modifier.size(48.dp), content)
+        }
         Spacer(Modifier.height(24.dp))
-        Text(stringResource(R.string.resume_failed), style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center)
+        Text(stringResource(title), style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center)
         Spacer(Modifier.height(8.dp))
         Text(message, textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.height(24.dp))
-        Button(onClick = { MegaGlassApp.graph.session.start() }) { Text(stringResource(R.string.retry)) }
-        OfflineButton(onOffline)
-        TextButton(onClick = { confirmLogout = true }) {
-            Text(stringResource(R.string.logout))
-        }
+        if (onRetry != null) Button(onClick = onRetry) { Text(stringResource(R.string.retry)) }
+        if (onOffline != null) OfflineButton(onOffline)
+        TextButton(onClick = { confirmLogout = true }) { Text(stringResource(R.string.logout)) }
     }
     if (confirmLogout) {
         ConfirmDialog(
@@ -354,27 +384,5 @@ private fun ResumeFailedScreen(message: String, onOffline: () -> Unit) {
             onConfirm = { scope.launch { MegaGlassApp.graph.session.logout() } },
             onDismiss = { confirmLogout = false },
         )
-    }
-}
-
-@Composable
-private fun BlockedScreen(message: String) {
-    val scope = rememberCoroutineScope()
-    // Scrolls when the window is short (landscape, large text), so that all the actions stay reachable.
-    Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(32.dp),
-        verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Box(
-            Modifier.size(96.dp).background(MaterialTheme.colorScheme.errorContainer, MaterialTheme.shapes.extraLarge),
-            contentAlignment = Alignment.Center,
-        ) { Ic(R.drawable.ic_block, null, Modifier.size(48.dp), MaterialTheme.colorScheme.onErrorContainer) }
-        Spacer(Modifier.height(24.dp))
-        Text(stringResource(R.string.account_blocked), style = MaterialTheme.typography.headlineSmall)
-        Spacer(Modifier.height(8.dp))
-        Text(message, textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Spacer(Modifier.height(24.dp))
-        Button(onClick = { scope.launch { MegaGlassApp.graph.session.logout() } }) { Text(stringResource(R.string.logout)) }
     }
 }

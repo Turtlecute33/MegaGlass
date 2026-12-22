@@ -45,8 +45,11 @@ sealed interface SessionState {
     data class Loading(val stage: Stage, val progress: Float?) : SessionState
     data object Ready : SessionState
     data class Blocked(val message: String) : SessionState
-    /** The saved session could not be resumed (for example no network); it is kept for a retry. */
-    data class Failed(val message: String) : SessionState
+    /**
+     * The saved session could not be resumed (for example no network); it is kept for a retry. With
+     * [cleanup], a logout could not remove the local data, and a retry removes it.
+     */
+    data class Failed(val message: String, val cleanup: Boolean = false) : SessionState
 
     enum class Stage { LOGIN, FETCH_NODES }
 }
@@ -133,7 +136,11 @@ class Session(
         if (_state.value != SessionState.Starting) return
         startJob = scope.launch(Dispatchers.IO, start = CoroutineStart.LAZY) {
             lifecycle.withLock {
-                if (cleanupRequired) { clearLocal(); return@launch }
+                if (cleanupRequired) {
+                    _state.value = SessionState.Closing
+                    clearLocal()
+                    return@launch
+                }
                 val saved = catching { withContext(Dispatchers.IO) { store.load() } }.getOrElse {
                     _state.value = SessionState.Failed(res.getString(R.string.session_read_failed))
                     return@launch
@@ -330,7 +337,7 @@ class Session(
             _state.value = SessionState.LoggedOut
         } catch (e: Exception) {
             if (e is CancellationException) throw e
-            _state.value = SessionState.Failed(res.getString(R.string.session_cleanup_failed))
+            _state.value = SessionState.Failed(res.getString(R.string.session_cleanup_failed), cleanup = true)
         }
     }
 
