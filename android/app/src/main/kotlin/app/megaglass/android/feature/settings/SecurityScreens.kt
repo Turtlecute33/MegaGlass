@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -100,6 +101,7 @@ import kotlinx.coroutines.withContext
 import nz.mega.sdk.MegaAccountSession
 import nz.mega.sdk.MegaApiJava
 import nz.mega.sdk.MegaError
+import java.io.FileNotFoundException
 
 private val lockTimeouts = listOf(0, 30, 60, 300, 1800)
 
@@ -770,28 +772,49 @@ fun RecoveryKeyScreen() {
     val context = LocalContext.current
     val resources = LocalResources.current
     val scope = rememberCoroutineScope()
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
     var password by remember { mutableStateOf("") }
     var key by remember { mutableStateOf<String?>(null) }
+    // The key for the open file picker. Not on the screen: the return from the picker does not lock.
+    var saving by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
 
     val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri ->
-        val k = key
+        val k = saving
+        saving = null
         if (uri == null || k == null) return@rememberLauncherForActivityResult
         scope.launch {
+            // After a long time in the picker the app locks at the return.
+            graph.lock.awaitOpen(lifecycle)
             catching {
                 withContext(Dispatchers.IO) {
-                    context.contentResolver.openOutputStream(uri, "wt")?.use { it.write(k.toByteArray()) } ?: error("No output")
+                    context.contentResolver.openOutputStream(uri, "wt")?.use { it.write(k.toByteArray()) } ?: throw FileNotFoundException()
                 }
             }.onSuccess {
-                markExported()
                 graph.messenger.show(resources.getString(R.string.security_key_saved))
                 markExported()
             }.onFailure { graph.messenger.show(resources.userMessage(it)) }
         }
     }
 
-    if (key != null) SecureWindow()
+    SecureWindow()
+
+    fun show() {
+        // The Done key works also while the check runs.
+        if (busy || password.isEmpty()) return
+        busy = true
+        error = null
+        scope.launch {
+            val exported = withContext(Dispatchers.IO) { if (api.checkPassword(password)) api.exportMasterKey() else null }
+            if (exported == null) error = resources.getString(R.string.security_wrong_password)
+            else {
+                key = exported
+                password = ""
+            }
+            busy = false
+        }
+    }
 
     FormScaffold(stringResource(R.string.security_recovery_key)) {
         val k = key
@@ -799,22 +822,13 @@ fun RecoveryKeyScreen() {
             Hero(R.drawable.ic_vpn_key)
             Text(stringResource(R.string.security_recovery_key_text), color = MaterialTheme.colorScheme.onSurfaceVariant)
             Gap(24)
-            PasswordInput(password, { password = it }, stringResource(R.string.security_current_password), imeAction = ImeAction.Done)
-            if (error != null) Text(error!!, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 8.dp))
+            PasswordInput(
+                password, { password = it }, stringResource(R.string.security_current_password),
+                imeAction = ImeAction.Done, onDone = { show() },
+            )
+            FormError(error)
             Gap(24)
-            FormButton(stringResource(R.string.security_show_key), busy, password.isNotEmpty()) {
-                busy = true
-                error = null
-                scope.launch {
-                    val exported = withContext(Dispatchers.IO) { if (api.checkPassword(password)) api.exportMasterKey() else null }
-                    if (exported == null) error = resources.getString(R.string.security_wrong_password)
-                    else {
-                        key = exported
-                        password = ""
-                    }
-                    busy = false
-                }
-            }
+            FormButton(stringResource(R.string.security_show_key), busy, password.isNotEmpty()) { show() }
         } else {
             NoticeCard(R.drawable.ic_warning, stringResource(R.string.security_key_warning), Modifier.padding(top = 8.dp))
             Gap(24)
@@ -825,12 +839,17 @@ fun RecoveryKeyScreen() {
                     copySensitive(context, k, expire = true)
                     scope.launch { markExported() }
                     graph.messenger.show(resources.getString(R.string.security_copied_secret))
-                }, modifier = Modifier.weight(1f).height(52.dp)) {
+                }, modifier = Modifier.weight(1f).heightIn(min = 52.dp)) {
                     Ic(R.drawable.ic_content_copy, null, Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
                     Text(stringResource(R.string.security_copy))
                 }
-                Button(onClick = { graph.lock.expectReturn(); save.launch("MEGA-RECOVERYKEY.txt") }, modifier = Modifier.weight(1f).height(52.dp)) {
+                Button(onClick = {
+                    if (graph.lock.startOutside { save.launch("MEGA-RECOVERYKEY.txt") }) {
+                        saving = k
+                        key = null
+                    } else graph.messenger.show(resources.getString(R.string.no_app_to_open))
+                }, modifier = Modifier.weight(1f).heightIn(min = 52.dp)) {
                     Ic(R.drawable.ic_save, null, Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
                     Text(stringResource(R.string.save))
