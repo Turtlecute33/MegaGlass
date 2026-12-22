@@ -37,8 +37,11 @@ import java.nio.charset.CharacterCodingException
 import java.nio.charset.Charset
 import java.nio.charset.CodingErrorAction
 
-/** Files above this size open read-only in a line list, which stays fast for long logs. */
-private const val EDIT_LIMIT = 512 * 1024
+/**
+ * Files above this size open read-only in a line list, which stays fast for long logs. The editor
+ * lays out all of its text for each key press: about 0.1 s at this size, and 0.5 s at two times it.
+ */
+private const val EDIT_LIMIT = 128 * 1024
 
 /**
  * The text of a file, and true when a save cannot damage it: only UTF-8. UTF-16 text without a byte
