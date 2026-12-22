@@ -56,13 +56,14 @@ enum class SearchScope(val sdkLocation: Int) {
 /**
  * For the modification orders the SDK sorts folders by name, because folders have no
  * modification time. The app shows the creation date of a folder, so here folders sort by that
- * date. Folders stay before files. Null for the other orders, which need no change.
+ * date. Folders stay before files, and items with the same time sort by name. Null for the
+ * other orders, which need no change.
  */
 fun SortOrder.dateComparator(): Comparator<NodeItem>? = when (this) {
     SortOrder.MODIFIED_DESC -> compareBy<NodeItem> { !it.isFolder }.thenByDescending { it.modified }
     SortOrder.MODIFIED_ASC -> compareBy<NodeItem> { !it.isFolder }.thenBy { it.modified }
     else -> null
-}
+}?.thenBy(String.CASE_INSENSITIVE_ORDER) { it.name }
 
 /** The items in [order], with folders by date for the modification orders (see dateComparator). */
 fun List<NodeItem>.sortedFor(order: SortOrder): List<NodeItem> = order.dateComparator()?.let(::sortedWith) ?: this
@@ -72,6 +73,28 @@ fun List<NodeItem>.sortedFor(order: SortOrder): List<NodeItem> = order.dateCompa
  * because the app sorts these lists itself. A list in pages needs [SortOrder.sdkOrder].
  */
 val SortOrder.listOrder: Int get() = if (dateComparator() != null) MegaApiJava.ORDER_NONE else sdkOrder
+
+/** [SortOrder.sdkOrder] for a list of folders only: by creation date for the modification orders (see [dateComparator]). */
+private val SortOrder.folderOrder: Int get() = when (this) {
+    SortOrder.MODIFIED_DESC -> MegaApiJava.ORDER_CREATION_DESC
+    SortOrder.MODIFIED_ASC -> MegaApiJava.ORDER_CREATION_ASC
+    else -> sdkOrder
+}
+
+/** The upper time limit of a search that has only a lower one, in seconds since epoch. */
+private const val MAX_TIME = Long.MAX_VALUE / 1000
+
+/**
+ * The SDK queries of a search: true for the folders, false for the files, null for both in one
+ * query. The date of a folder is its creation date, and one SDK query cannot use that date for
+ * folders and the modification date for files. So a search [byDate] reads the folders first and
+ * then the files. A [filesOnly] type filter finds no folders.
+ */
+internal fun searchParts(foldersOnly: Boolean, filesOnly: Boolean, byDate: Boolean): List<Boolean?> = when {
+    foldersOnly -> listOf(true)
+    byDate && !filesOnly -> listOf(true, false)
+    else -> listOf(null)
+}
 
 /**
  * Reads [page] (offset to items) page by page and keeps the items that pass [keep], until
@@ -398,26 +421,33 @@ class NodeRepository(private val mega: Mega) {
         showHidden: Boolean = false,
         limit: Long = 0,
     ): List<NodeItem> = io {
-        val filter = MegaSearchFilter.createInstance()
-        if (query.isNotBlank()) filter.byName(query.trim())
-        if (parent != null) filter.byLocationHandle(parent) else filter.byLocation(scope.sdkLocation)
-        if (category != MegaApiJava.FILE_TYPE_DEFAULT) filter.byCategory(category)
-        if (foldersOnly) filter.byNodeType(MegaNode.TYPE_FOLDER)
-        if (favouritesOnly) filter.byFavourite(MegaSearchFilter.BOOL_FILTER_ONLY_TRUE)
-        // ONLY_TRUE excludes sensitive nodes and nodes in sensitive folders (ONLY_FALSE returns only sensitive ones).
-        if (!showHidden) filter.bySensitivity(MegaSearchFilter.BOOL_FILTER_ONLY_TRUE)
-        if (modifiedAfter > 0) filter.byModificationTime(modifiedAfter, Long.MAX_VALUE / 1000)
         // SEARCH_TARGET_ALL also covers the Rubbish bin; deleted items do not belong in the results.
         val keep = { n: MegaNode -> parent != null || scope != SearchScope.ALL || !api.isInRubbish(n) }
-        val nodes = if (limit > 0) {
-            // The next pages take the place of the removed Rubbish bin matches (MEGAGLASS-UX-009).
-            keptPages(limit, { offset ->
-                cancellable { token -> api.search(filter, order.sdkOrder, token, nz.mega.sdk.MegaSearchPage.createInstance(offset, limit)) }
-            }, keep)
-        } else {
-            cancellable { token -> api.search(filter, order.listOrder, token, null) }.filter(keep)
-        }
-        nodes.map { it.toItem(api) }.sortedFor(order)
+        val byDate = modifiedAfter > 0 || limit > 0 && order.dateComparator() != null
+        val nodes = searchParts(foldersOnly, category != MegaApiJava.FILE_TYPE_DEFAULT, byDate).flatMap { folders ->
+            val filter = MegaSearchFilter.createInstance()
+            if (query.isNotBlank()) filter.byName(query.trim())
+            if (parent != null) filter.byLocationHandle(parent) else filter.byLocation(scope.sdkLocation)
+            if (category != MegaApiJava.FILE_TYPE_DEFAULT) filter.byCategory(category)
+            if (folders != null) filter.byNodeType(if (folders) MegaNode.TYPE_FOLDER else MegaNode.TYPE_FILE)
+            if (favouritesOnly) filter.byFavourite(MegaSearchFilter.BOOL_FILTER_ONLY_TRUE)
+            // ONLY_TRUE excludes sensitive nodes and nodes in sensitive folders (ONLY_FALSE returns only sensitive ones).
+            if (!showHidden) filter.bySensitivity(MegaSearchFilter.BOOL_FILTER_ONLY_TRUE)
+            if (modifiedAfter > 0) {
+                if (folders == true) filter.byCreationTime(modifiedAfter, MAX_TIME) else filter.byModificationTime(modifiedAfter, MAX_TIME)
+            }
+            if (limit > 0) {
+                // The next pages take the place of the removed Rubbish bin matches (MEGAGLASS-UX-009).
+                val sdkOrder = if (folders == true) order.folderOrder else order.sdkOrder
+                keptPages(limit, { offset ->
+                    cancellable { token -> api.search(filter, sdkOrder, token, nz.mega.sdk.MegaSearchPage.createInstance(offset, limit)) }
+                }, keep)
+            } else {
+                cancellable { token -> api.search(filter, order.listOrder, token, null) }.filter(keep)
+            }
+        }.distinctBy { it.handle } // A new node between two pages moves the offset: an item can come twice.
+        val shown = if (limit > 0) nodes.take(limit.toInt()) else nodes
+        shown.map { it.toItem(api) }.sortedFor(order)
     }
 
     suspend fun favourites(order: SortOrder, showHidden: Boolean): List<NodeItem> =

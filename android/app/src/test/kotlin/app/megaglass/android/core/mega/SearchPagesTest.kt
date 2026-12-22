@@ -42,4 +42,16 @@ class SearchPagesTest {
         assertTrue(keptPages(10, { search.page(it, 10) }, ::inCloud).isEmpty())
         assertEquals(listOf(0L), search.offsets)
     }
+
+    @Test fun aSearchByDateReadsFoldersAndFilesApart() {
+        assertEquals(listOf(true, false), searchParts(foldersOnly = false, filesOnly = false, byDate = true))
+        assertEquals(listOf(null), searchParts(foldersOnly = false, filesOnly = false, byDate = false))
+    }
+
+    @Test fun aTypeFilterNeedsOneQuery() {
+        for (byDate in listOf(true, false)) {
+            assertEquals(listOf(true), searchParts(foldersOnly = true, filesOnly = false, byDate = byDate))
+            assertEquals(listOf(null), searchParts(foldersOnly = false, filesOnly = true, byDate = byDate))
+        }
+    }
 }
