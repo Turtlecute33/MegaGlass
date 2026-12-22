@@ -64,7 +64,7 @@ class PlaybackService : MediaSessionService() {
             }
         })
         val open = PendingIntent.getActivity(
-            this, 3, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+            this, 3, Intent(this, MainActivity::class.java).setAction(MainActivity.ACTION_PLAYER), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         session = MediaSession.Builder(this, player)
             .setSessionActivity(open)
@@ -213,6 +213,8 @@ object PlaybackQueue {
     }
 
     operator fun get(mediaId: String?): MediaEntry? = mediaId?.let(entries.value::get)
+
+    val isEmpty: Boolean get() = entries.value.isEmpty()
 
     /** Waits until no track of the queue matches [uses], so that the files or the link of these tracks can go. */
     suspend fun awaitGone(uses: (MediaEntry) -> Boolean) {

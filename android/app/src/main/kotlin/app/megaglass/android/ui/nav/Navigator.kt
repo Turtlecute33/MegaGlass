@@ -216,12 +216,12 @@ class AppNavigator(
 /** Routes that show or play one file. */
 private fun Route.isViewer() = this is FullScreen || this is AudioPlayer
 
-/** Routes that use only local files: the offline screens and the viewers of [AppNavigator.openLocal]. */
+/** Routes that need no session: the offline screens, the viewers of [AppNavigator.openLocal] and the audio that plays. */
 private fun Route.isLocal() = when (this) {
     Offline, is OfflineFolder -> true
     is ImageViewer -> source is MediaSource.Local
     is VideoPlayer -> localPath != null
-    is AudioPlayer -> localPath != null
+    is AudioPlayer -> localPath != null || this == AudioPlayer.PLAYING
     is PdfViewer -> localPath != null
     is TextEditor -> localPath != null
     else -> false

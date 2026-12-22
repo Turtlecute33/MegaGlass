@@ -80,10 +80,12 @@ import app.megaglass.android.core.storage.StartPage
 import app.megaglass.android.feature.auth.AuthScreen
 import app.megaglass.android.feature.drive.UploadDestinationDialog
 import app.megaglass.android.feature.lock.LockScreen
+import app.megaglass.android.feature.viewer.PlaybackQueue
 import app.megaglass.android.ui.components.ConfirmDialog
 import app.megaglass.android.ui.components.Ic
 import app.megaglass.android.ui.components.LocalAppLocked
 import app.megaglass.android.ui.nav.AppNavigator
+import app.megaglass.android.ui.nav.AudioPlayer
 import app.megaglass.android.ui.nav.EntryContent
 import app.megaglass.android.ui.nav.LocalNavigator
 import app.megaglass.android.ui.nav.MainScaffold
@@ -104,11 +106,12 @@ import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 
-/** Something another app asked for: open a MEGA link, upload shared files, show transfers. */
+/** Something another app or a notification asked for: open a MEGA link, upload shared files, show the transfers or the player. */
 sealed interface IncomingAction {
     data class OpenLink(val url: String) : IncomingAction
     data class Upload(val uris: List<Uri>) : IncomingAction
     data object ShowTransfers : IncomingAction
+    data object ShowPlayer : IncomingAction
     /** Debug builds only: a cloud path such as "/Tests". */
     data class OpenPath(val path: String) : IncomingAction
 }
@@ -140,8 +143,9 @@ fun AppRoot(incoming: MutableStateFlow<IncomingAction?>) {
     }
 
     // Offline files, also without a ready session (MEGAGLASS-UX-002). Back at the root or a logout closes them.
-    var showOffline by remember { mutableStateOf(false) }
-    LaunchedEffect(ended) { if (ended) showOffline = false }
+    var offline by remember { mutableStateOf<AppNavigator?>(null) }
+    fun openOffline() = AppNavigator(graph, Tab.HOME, onExit = { offline = null }).also { offline = it }
+    LaunchedEffect(ended) { if (ended) offline = null }
     // A normal start is shorter than this delay, so the button does not show for a moment then.
     var offerOffline by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
@@ -149,17 +153,25 @@ fun AppRoot(incoming: MutableStateFlow<IncomingAction?>) {
         offerOffline = true
     }
 
-    // An incoming action waits for a ready session and for the unlock. The session screen shows meanwhile.
-    LaunchedEffect(action, ready) {
+    // An incoming action waits for a ready session and for the unlock. The session screen shows
+    // meanwhile. The player does not wait for a session, because offline files play without one.
+    LaunchedEffect(action, ready, ended) {
         val a = action ?: return@LaunchedEffect
-        showOffline = false
-        if (!ready) return@LaunchedEffect
+        if (a != IncomingAction.ShowPlayer) {
+            offline = null
+            if (!ready) return@LaunchedEffect
+        }
         graph.lock.awaitOpen(lifecycle)
         when (a) {
             is IncomingAction.OpenLink -> navigator.navigate(PublicLink(a.url))
             // Ends with the destination dialog in ReadyContent.
             is IncomingAction.Upload -> return@LaunchedEffect
             IncomingAction.ShowTransfers -> navigator.navigate(Transfers)
+            // After a process stop or a logout nothing plays, and the app only opens.
+            IncomingAction.ShowPlayer -> if (!ended && !PlaybackQueue.isEmpty) {
+                val nav = offline ?: if (ready) navigator else openOffline()
+                if (nav.currentRoute !is AudioPlayer) nav.navigate(AudioPlayer.PLAYING)
+            }
             is IncomingAction.OpenPath -> {
                 val api = graph.mega.api
                 val node = withContext(Dispatchers.IO) { api.getNodeByPath(a.path, api.rootNode) }
@@ -188,8 +200,9 @@ fun AppRoot(incoming: MutableStateFlow<IncomingAction?>) {
         Surface(color = MaterialTheme.colorScheme.surface) {
             Box(Modifier.fillMaxSize()) {
                 CompositionLocalProvider(LocalAppLocked provides (locked && graph.lock.isEnabled)) {
-                    if (showOffline && !ended) {
-                        OfflineOnlyHost(snackbar, onClose = { showOffline = false })
+                    val offlineNav = offline
+                    if (offlineNav != null && !ended) {
+                        OfflineOnlyHost(offlineNav, snackbar)
                     } else AnimatedContent(
                         targetState = screen,
                         transitionSpec = { fadeIn() togetherWith fadeOut() },
@@ -199,7 +212,7 @@ fun AppRoot(incoming: MutableStateFlow<IncomingAction?>) {
                             "starting" -> Box(Modifier.fillMaxSize())
                             "closing" -> ClosingSession()
                             "out" -> AuthScreen()
-                            "loading" -> LoadingSession(session as? SessionState.Loading, offerOffline, onOffline = { showOffline = true })
+                            "loading" -> LoadingSession(session as? SessionState.Loading, offerOffline, onOffline = { openOffline() })
                             "blocked" -> SessionProblem(
                                 icon = R.drawable.ic_block,
                                 title = R.string.account_blocked,
@@ -207,7 +220,7 @@ fun AppRoot(incoming: MutableStateFlow<IncomingAction?>) {
                                 container = MaterialTheme.colorScheme.errorContainer,
                                 content = MaterialTheme.colorScheme.onErrorContainer,
                                 onRetry = null,
-                                onOffline = { showOffline = true },
+                                onOffline = { openOffline() },
                             )
                             "failed" -> {
                                 val failed = session as? SessionState.Failed
@@ -219,7 +232,7 @@ fun AppRoot(incoming: MutableStateFlow<IncomingAction?>) {
                                     content = MaterialTheme.colorScheme.onSecondaryContainer,
                                     onRetry = { graph.session.start() },
                                     // After a logout that could not remove the files, they must not open again.
-                                    onOffline = if (failed?.cleanup == true) null else { { showOffline = true } },
+                                    onOffline = if (failed?.cleanup == true) null else { { openOffline() } },
                                 )
                             }
                             else -> {
@@ -230,7 +243,7 @@ fun AppRoot(incoming: MutableStateFlow<IncomingAction?>) {
                             }
                         }
                     }
-                    if (!ready && !showOffline) SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).navigationBarsPadding())
+                    if (!ready && offlineNav == null) SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).navigationBarsPadding())
                 }
                 if (locked && graph.lock.isEnabled) {
                     // Covers the app at once (no fade), so that its content does not show for a frame.
@@ -311,9 +324,7 @@ private fun ReadyContent(navigator: AppNavigator, snackbar: SnackbarHostState, u
  * which open only local routes. AppRoot keeps it below the lock.
  */
 @Composable
-private fun OfflineOnlyHost(snackbar: SnackbarHostState, onClose: () -> Unit) {
-    val graph = MegaGlassApp.graph
-    val nav = remember { AppNavigator(graph, Tab.HOME, onExit = onClose) }
+private fun OfflineOnlyHost(nav: AppNavigator, snackbar: SnackbarHostState) {
     val viewModels = remember { NavigationViewModels() }
     DisposableEffect(viewModels) { onDispose { viewModels.close() } }
     // Back at the root returns to the session screen; NavDisplay takes Back when it has more entries.

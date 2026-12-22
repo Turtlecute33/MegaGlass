@@ -104,6 +104,10 @@ fun AudioPlayerScreen(route: AudioPlayer) {
 
     LaunchedEffect(controller) {
         val c = controller ?: return@LaunchedEffect
+        if (route == AudioPlayer.PLAYING) {
+            if (c.mediaItemCount == 0) error = emptyText
+            return@LaunchedEffect
+        }
         if (started) return@LaunchedEffect
         val existing = (0 until c.mediaItemCount).firstOrNull { PlaybackQueue[c.getMediaItemAt(it).mediaId]?.key == requestedId }
         if (existing != null) {

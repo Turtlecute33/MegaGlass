@@ -101,8 +101,12 @@ sealed interface Route : NavKey
 @Serializable data class ImageViewer(val handle: Long, val source: MediaSource) : Route, FullScreen
 /** [localPath] plays a local file; otherwise the node streams from MEGA. */
 @Serializable data class VideoPlayer(val handle: Long, val folderLink: Boolean = false, val localPath: String? = null) : Route, FullScreen
-/** Plays [handle]; the other audio files of [source] form the queue. */
-@Serializable data class AudioPlayer(val handle: Long, val source: MediaSource = MediaSource.Single, val localPath: String? = null) : Route
+/** Plays [handle]; the other audio files of [source] form the queue. [PLAYING] shows the queue that plays now. */
+@Serializable data class AudioPlayer(val handle: Long, val source: MediaSource = MediaSource.Single, val localPath: String? = null) : Route {
+    companion object {
+        val PLAYING = AudioPlayer(-1)
+    }
+}
 @Serializable data class PdfViewer(val handle: Long, val localPath: String? = null, val folderLink: Boolean = false) : Route, FullScreen
 /** Full screen: a tap on the current tab would close the editor without asking about unsaved edits. */
 @Serializable data class TextEditor(val handle: Long, val localPath: String? = null, val folderLink: Boolean = false) : Route, FullScreen

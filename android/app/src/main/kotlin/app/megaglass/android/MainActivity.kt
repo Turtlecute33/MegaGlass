@@ -117,6 +117,7 @@ class MainActivity : ComponentActivity() {
         Intent.ACTION_SEND_MULTIPLE -> intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java)
             ?.filterNotNull()?.takeIf { it.isNotEmpty() }?.let(IncomingAction::Upload) ?: sharedLink(intent)
         ACTION_TRANSFERS -> IncomingAction.ShowTransfers
+        ACTION_PLAYER -> IncomingAction.ShowPlayer
         else -> null
     }
 
@@ -142,6 +143,7 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         const val ACTION_TRANSFERS = "app.megaglass.android.TRANSFERS"
+        const val ACTION_PLAYER = "app.megaglass.android.PLAYER"
         private const val EXTRA_DEBUG_OPEN_PATH = "debug_open_path"
         private const val PENDING_LINK = "pending_link"
         private const val PENDING_UPLOAD = "pending_upload"
