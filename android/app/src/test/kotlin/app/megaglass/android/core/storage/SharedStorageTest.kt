@@ -1,11 +1,18 @@
 package app.megaglass.android.core.storage
 
 import mega.privacy.android.data.filewrapper.FileWrapper
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
 
 class SharedStorageTest {
+    @get:Rule val temp = TemporaryFolder()
+
     private val pkg = "app.megaglass.android"
 
     private fun shared(path: String?) = FileWrapper.isSharedStorage(path, pkg)
@@ -50,5 +57,17 @@ class SharedStorageTest {
             "content://com.android.externalstorage.documents/tree/primary%3ADocuments",
             "relative/storage/emulated/0",
         )) assertFalse(path.toString(), shared(path))
+    }
+
+    @Test fun aFolderGivesAllItsNamesAndAFileGivesNone() {
+        val names = setOf("a.txt", ".hidden", "Übung 📷.jpg", "sub")
+        for (name in names - "sub") File(temp.root, name).writeText(name)
+        File(temp.root, "sub").mkdir()
+        val folder = FileWrapper.getFromUri(temp.root.path)
+        assertEquals(names, folder.childrenWithMetadata.map { it.name }.toSet())
+        assertEquals(names.map { File(temp.root, it).path }.toSet(), folder.childrenUris.toSet())
+        val file = FileWrapper.getFromUri(File(temp.root, "a.txt").path)
+        assertNull(file.childrenWithMetadata)
+        assertNull(file.childrenUris)
     }
 }

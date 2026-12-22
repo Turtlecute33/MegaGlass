@@ -16,8 +16,10 @@ import android.util.Log;
 import java.io.File;
 import java.io.FileNotFoundException;
 import java.io.IOException;
+import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
+import java.nio.file.NotDirectoryException;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.nio.file.attribute.BasicFileAttributes;
@@ -228,14 +230,11 @@ public final class FileWrapper {
     /** Paths or URIs of the children, or null if this is not a readable folder. */
     public List<String> getChildrenUris() {
         if (file != null) {
-            if (hidesFiles()) {
-                return null;
-            }
-            String[] names = file.list();
+            List<String> names = childNames();
             if (names == null) {
                 return null;
             }
-            List<String> uris = new ArrayList<>(names.length);
+            List<String> uris = new ArrayList<>(names.size());
             for (String childName : names) {
                 uris.add(new File(file, childName).getPath());
             }
@@ -529,15 +528,34 @@ public final class FileWrapper {
         }
     }
 
-    private List<ChildMetadata> listFiles() {
+    /**
+     * All names in this folder, or null. Not File.list(): after a read error it returns the names
+     * that it read before the error, and a sync takes the missing ones as deleted files.
+     */
+    private List<String> childNames() {
         if (hidesFiles()) {
             return null;
         }
-        String[] names = file.list();
+        try (DirectoryStream<Path> entries = Files.newDirectoryStream(file.toPath())) {
+            List<String> names = new ArrayList<>();
+            for (Path entry : entries) {
+                names.add(entry.getFileName().toString());
+            }
+            return names;
+        } catch (NotDirectoryException e) {
+            return null;
+        } catch (IOException | RuntimeException e) {
+            warn("childNames", e);
+            return null;
+        }
+    }
+
+    private List<ChildMetadata> listFiles() {
+        List<String> names = childNames();
         if (names == null) {
             return null;
         }
-        List<ChildMetadata> children = new ArrayList<>(names.length);
+        List<ChildMetadata> children = new ArrayList<>(names.size());
         for (String childName : names) {
             File child = new File(file, childName);
             String path = child.getPath();
