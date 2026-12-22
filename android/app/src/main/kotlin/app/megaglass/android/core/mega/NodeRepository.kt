@@ -357,10 +357,13 @@ class NodeRepository(private val mega: Mega) {
         io { api.await { setNodeDescription(require(handle), description.ifBlank { null }, it) } }
     }
 
-    /** Creates or updates the public link. [expireTime] is seconds since epoch, 0 for none (Pro only). */
-    suspend fun exportLink(handle: Long, expireTime: Int = 0): String = io {
+    /** The public link of the node; creates it when there is none. */
+    suspend fun exportLink(handle: Long): String = io {
         val node = require(handle)
-        val request = if (expireTime > 0) api.await { exportNode(node, expireTime, it) } else api.await { exportNode(node, it) }
+        if (node.isExpired) throw MegaException(MegaError.API_EEXPIRED, "The link expired. Remove the link, then share it again.")
+        // Keep the expiry date of an existing link: an export without a date makes the link permanent.
+        val expires = node.expirationTime
+        val request = if (expires > 0) api.await { exportNode(node, expires.toInt(), it) } else api.await { exportNode(node, it) }
         request.link
     }
 
