@@ -26,8 +26,6 @@ the official MEGA C++ SDK, the same engine as the MEGA apps, with desktop transf
 app has a native interface: Jetpack Compose with Material 3 Expressive on Android, SwiftUI with
 Liquid Glass on macOS, and WinUI 3 on Windows. Chat and meetings are not included.
 
-MegaGlass is alpha software. Keep a copy of important files.
-
 ## Features
 
 - **Cloud drive**: browse, search, sort, label, move, copy and rename files and folders.
@@ -133,7 +131,7 @@ All releases of the three apps are in this repo, also the releases from before t
 
 ## Known limitations
 
-- Alpha software: keep a copy of important files.
+- Keep a copy of important files.
 - The macOS app is not notarized, and the Windows app is not code-signed.
 - The MEGA SDK checks the pinned key of the MEGA API servers, but the transfer connections do not
   check TLS certificates, because the data is encrypted end to end. A full download checks the
